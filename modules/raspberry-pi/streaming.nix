@@ -1,0 +1,91 @@
+# Remote desktop streaming on the Pi: Sunshine (host) + Moonlight (client), Tailscale-only.
+#
+#   pi4.streaming.sunshine.enable = true;   # stream this Pi's Hyprland desktop to Moonlight
+#   pi4.streaming.moonlight.enable = true;  # moonlight-embedded: stream another host to this Pi
+#
+# Reality check on a Pi 4 with the mainline kernel: there is no hardware H.264 encoder (it's only
+# exposed by the vendor kernel), so Sunshine encodes in software on 4 Cortex-A72 cores: expect
+# ~720p/30 fps with some latency. Fine for occasional desktop access; for coding, SSH + tmux over
+# Tailscale is faster. Off by default because the cross build is large (Boost, FFmpeg, Node.js for
+# the web UI: ~240 derivations, mostly from source).
+#
+# Use: on the Pi, Hyprland starts Sunshine. In Moonlight (laptop/phone/Quest) add host `izels-pi4`
+# (Tailscale MagicDNS) and pair: open https://izels-pi4:47990 (login izelnakri / testing, change it
+# there) and enter the PIN Moonlight shows. All Sunshine ports are open on tailscale0 only.
+{ config, lib, pkgs, ... }:
+let
+  cfg = config.pi4.streaming;
+  port = 47989; # Sunshine's default base port; the others are fixed offsets from it
+  ports = offsets: map (o: port + o) offsets;
+  home = config.users.users.${cfg.user}.home;
+  state = "${home}/.config/sunshine";
+in
+{
+  options.pi4.streaming = {
+    sunshine.enable = lib.mkEnableOption "the Sunshine streaming host (Tailscale-only)";
+    moonlight.enable = lib.mkEnableOption "the moonlight-embedded streaming client";
+    user = lib.mkOption {
+      type = lib.types.str;
+      default = "izelnakri";
+      description = "Desktop user that runs Sunshine (needs virtual input devices).";
+    };
+  };
+
+  config = lib.mkMerge [
+    (lib.mkIf cfg.sunshine.enable {
+      services.sunshine = {
+        enable = true;
+        autoStart = false; # no graphical-session.target without UWSM: Hyprland starts it (exec-once)
+        capSysAdmin = true; # allows KMS capture as a fallback to wlroots screencopy
+        openFirewall = false; # would open every interface; see tailscale0 below
+        settings = {
+          sunshine_name = "izels-pi4";
+          # Writable state (the generated config itself lives in the read-only Nix store).
+          file_state = "${state}/sunshine_state.json";
+          credentials_file = "${state}/sunshine_state.json";
+          capture = "wlr"; # Hyprland's wlr-screencopy
+          # No HW encoder on the mainline Pi 4 kernel: tune x264 for latency over quality.
+          encoder = "software";
+          sw_preset = "superfast";
+          sw_tune = "zerolatency";
+          min_threads = 4;
+          # Reachable only via tailscale0 (firewall below), so the web UI may answer non-LAN origins.
+          origin_web_ui_allowed = "wan";
+        };
+        applications.apps = [ { name = "Desktop"; } ];
+      };
+
+      # Same ports the module would open, but only on the tailnet.
+      networking.firewall.interfaces.tailscale0 = {
+        allowedTCPPorts = ports [ (-5) 0 1 21 ];
+        allowedUDPPorts = ports [ 9 10 11 13 21 ];
+      };
+
+      # Virtual mouse/keyboard for the remote client.
+      users.users.${cfg.user}.extraGroups = [ "uinput" "input" ];
+
+      # Start with the user session and retry until Hyprland's Wayland socket exists (Hyprland's
+      # exec-once `dbus-update-activation-environment --systemd WAYLAND_DISPLAY ...` exports it).
+      # Kept here, not in the Hyprland config, so enabling streaming doesn't touch other images.
+      systemd.user.services.sunshine = {
+        wantedBy = [ "default.target" ];
+        startLimitIntervalSec = lib.mkForce 0; # retry indefinitely
+        serviceConfig = {
+          Restart = lib.mkForce "always";
+          RestartSec = lib.mkForce "10s";
+        };
+      };
+
+      # Web UI credentials on first start (pairing a Moonlight client needs the web UI).
+      systemd.user.services.sunshine.serviceConfig.ExecStartPre =
+        "-${pkgs.bash}/bin/sh -c 'mkdir -p ${state}; test -s ${state}/sunshine_state.json || "
+        + "${lib.getExe config.services.sunshine.package} credentials_file=${state}/sunshine_state.json "
+        + "--creds ${cfg.user} testing'";
+    })
+
+    (lib.mkIf cfg.moonlight.enable {
+      # moonlight-embedded: made for the Raspberry Pi; far lighter than moonlight-qt (no Qt 6).
+      environment.systemPackages = [ pkgs.moonlight-embedded ];
+    })
+  ];
+}

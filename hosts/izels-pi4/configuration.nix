@@ -5,6 +5,7 @@
     ../../modules/raspberry-pi/rootfs.nix # fileSystems."/": pi4.rootFs = "ext4" | "btrfs"
     ../../modules/raspberry-pi/bt-autopair.nix # pi4.bluetooth.autoPair
     ../../modules/raspberry-pi/displaylink.nix # pi4.displaylink.enable
+    ../../modules/raspberry-pi/streaming.nix # pi4.streaming.{sunshine,moonlight}.enable
   ];
 
   disabledModules = [
@@ -92,6 +93,11 @@
   # DisplayLink (modules/raspberry-pi/displaylink.nix). Off in the default images: enabling it
   # costs a one-time kernel + cross-rustc rebuild. Built separately as images.pi4-nas-btrfs-displaylink.
   pi4.displaylink.enable = lib.mkDefault false;
+  # Sunshine host + moonlight-embedded client, Tailscale-only (modules/raspberry-pi/streaming.nix).
+  # Off in the default images (large cross build; software encoding on the Pi 4). On in
+  # images.pi4-nas-btrfs-full.
+  pi4.streaming.sunshine.enable = lib.mkDefault false;
+  pi4.streaming.moonlight.enable = lib.mkDefault false;
 
   programs.hyprland = {
     enable = true;
