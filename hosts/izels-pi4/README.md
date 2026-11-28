@@ -46,8 +46,8 @@ If you run the btrfs card, set `pi4.rootFs = "btrfs";` in `configuration.nix` be
 
 PipeWire/WirePlumber (`modules/raspberry-pi/audio.nix`): HDMI audio + Bluetooth headsets with A2DP
 (music, SBC-XQ) and HFP (microphone, mSBC wideband). Pair once, headphones in pairing mode:
-`bt-pair <MAC>` (scan, pair without passkey, trust, connect; find the MAC with
-`bluetoothctl --timeout 20 scan on`). Mic: `wpctl status` → `wpctl set-profile <id> <headset-head-unit…>`.
+`bt-pair "JBL Tune Beam 2"` (by name, or `bt-pair <MAC>`; scan, pair without passkey, trust,
+connect; `bt-pair --find <name>` only prints the MAC). Mic: `wpctl status` → `wpctl set-profile <id> <headset-head-unit…>`.
 Headphones are not in `autoPair` on purpose (it would keep reconnecting them away from your phone/laptop).
 
 ## Streaming (Sunshine host + Moonlight client), Tailscale-only

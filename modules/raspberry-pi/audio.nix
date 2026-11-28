@@ -1,6 +1,6 @@
 # Audio on the Pi: PipeWire + WirePlumber, with Bluetooth headsets (A2DP playback + HFP mic).
 #
-# Pair a headset once, with it in pairing mode:   bt-pair <MAC>
+# Pair a headset once, with it in pairing mode:   bt-pair "JBL Tune Beam 2"   (or bt-pair <MAC>)
 # (scan, pair without passkey, trust, connect). BlueZ then trusts it and it reconnects when *you*
 # connect it. Headsets are not in pi4.bluetooth.autoPair on purpose: that service reconnects
 # whenever a device is disconnected and would steal the headphones from your phone/laptop.
@@ -10,18 +10,35 @@
 { lib, pkgs, ... }:
 let
   bt-pair = pkgs.writeShellScriptBin "bt-pair" ''
-    # bt-pair <MAC>: one-time pairing of a Bluetooth device (headphones, keyboard, ...).
+    # bt-pair <MAC | name>     one-time pairing (headphones, keyboard, ...): scan, pair without a
+    #                          passkey, trust, connect. A name matches case-insensitively, e.g.
+    #                          bt-pair "JBL Tune Beam 2"   (the device must be in pairing mode)
+    # bt-pair --find <name>    only print the MAC of the first nearby device matching <name>
     set -u
-    mac="''${1:-}"
-    if ! [[ "$mac" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]]; then
-      echo "usage: bt-pair <MAC>   (put the device in pairing mode first; find MACs with: bluetoothctl --timeout 20 scan on)" >&2
-      exit 2
-    fi
-    mac="''${mac^^}"
     btctl=${pkgs.bluez}/bin/bluetoothctl
+    usage() { echo "usage: bt-pair <MAC|name> | bt-pair --find <name>   (device in pairing mode)" >&2; exit 2; }
+    find_only=0
+    [ "''${1:-}" = "--find" ] && { find_only=1; shift; }
+    target="''${1:-}"; [ -n "$target" ] || usage
     $btctl power on >/dev/null
-    echo "scanning for $mac (20s)..."
-    $btctl --timeout 20 scan on >/dev/null 2>&1
+    if [[ "$target" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]]; then
+      mac="''${target^^}"
+      [ $find_only = 1 ] && { echo "$mac"; exit 0; }
+      echo "scanning for $mac (20s)..."
+      $btctl --timeout 20 scan on >/dev/null 2>&1
+    else
+      echo "scanning for a device named like \"$target\" (20s)..."
+      $btctl --timeout 20 scan on >/dev/null 2>&1
+      # "Device AA:BB:CC:DD:EE:FF Some Name" -> first case-insensitive name match
+      mac=$($btctl devices | grep -iF -- "$target" | head -1 | cut -d' ' -f2)
+      if [ -z "$mac" ]; then
+        echo "no device named like \"$target\" found. Nearby devices:" >&2
+        $btctl devices >&2
+        exit 1
+      fi
+      echo "found: $($btctl devices | grep -F "$mac" | cut -d' ' -f2-)"
+      [ $find_only = 1 ] && { echo "$mac"; exit 0; }
+    fi
     # bluetoothctl exits 0 even when pairing fails, so judge by its output.
     out=$($btctl --agent NoInputNoOutput --timeout 30 pair "$mac" 2>&1); echo "$out"
     if ! grep -qE "Pairing successful|AlreadyExists" <<<"$out"; then
