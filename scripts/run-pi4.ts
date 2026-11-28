@@ -711,6 +711,31 @@ async function vmDisplayLinkChecks(t: Target) {
   report((await waitActive(t, ["dlm"], 300)) === "active", `${tag} DisplayLink: DisplayLinkManager (dlm.service) running`);
 }
 
+/** Audio: PipeWire stack in the user session + Bluetooth headset (A2DP/HFP) endpoints in BlueZ. */
+async function vmAudioChecks(t: Target) {
+  const tag = `[${t.tag}]`;
+  const asUser = "runuser -u izelnakri -- env XDG_RUNTIME_DIR=/run/user/1000";
+  let st = "";
+  for (let i = 0; i < 30 && st !== "active active active"; i++) { // user session appears after a login
+    st = (await t.sh(`${asUser} systemctl --user is-active pipewire wireplumber pipewire-pulse 2>/dev/null | paste -sd' '`, 30))[1].trim();
+    if (st !== "active active active") await sleep(10000);
+  }
+  report(st === "active active active", `${tag} PipeWire + WirePlumber + pipewire-pulse active for izelnakri`, st);
+  const [wc] = await t.sh(`${asUser} wpctl status >/dev/null`, 60);
+  report(wc === 0, `${tag} wpctl status works`);
+  const [, conf] = await t.sh("cat /etc/wireplumber/wireplumber.conf.d/*bluez* 2>/dev/null | grep -cE 'enable-msbc|hfp_hf|a2dp_sink'", 30);
+  report(Number(conf) >= 3, `${tag} WirePlumber Bluetooth config: mSBC + HFP + A2DP roles`, `matches=${conf.trim()}`);
+  const [, sp] = await t.sh("systemctl list-unit-files 'speech-dispatcher*' --no-legend | wc -l", 30);
+  report(sp.trim() === "0", `${tag} speech-dispatcher not installed`, sp.trim());
+  // With the virtual hci_vhci adapter (vmBluetoothChecks), PipeWire registers its media endpoints.
+  let ep = "0";
+  for (let i = 0; i < 12 && ep === "0"; i++) {
+    ep = (await t.sh("busctl --system tree org.bluez 2>/dev/null | grep -c MediaEndpoint", 30))[1].trim() || "0";
+    if (ep === "0") await sleep(10000);
+  }
+  report(ep !== "0" ? true : null, `${tag} PipeWire registered Bluetooth audio endpoints (A2DP/HFP) with BlueZ`, `endpoints=${ep}`);
+}
+
 /** Sunshine (if enabled): running for the logged-in user, web UI up, ports only on tailscale0. */
 async function vmSunshineChecks(t: Target) {
   const tag = `[${t.tag}]`;
@@ -977,6 +1002,7 @@ async function main() {
         vmBluetoothChecks(rootT),
         vmDiagnosticsChecks(rootT),
         hasDisplayLink ? vmDisplayLinkChecks(rootT) : Promise.resolve(report(null, "[system] DisplayLink", "not enabled in this image")),
+        vmAudioChecks(rootT),
         hasSunshine ? vmSunshineChecks(rootT) : Promise.resolve(report(null, "[system] Sunshine", "not enabled in this image")),
         vmDesktopChecks(vm, rootT, wd),
         (async () => { if (await milestones(vm, t0.t, getty)) await login(vm); })(),

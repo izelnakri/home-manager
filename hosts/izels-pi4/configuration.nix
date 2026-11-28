@@ -6,6 +6,7 @@
     ../../modules/raspberry-pi/bt-autopair.nix # pi4.bluetooth.autoPair
     ../../modules/raspberry-pi/displaylink.nix # pi4.displaylink.enable
     ../../modules/raspberry-pi/streaming.nix # pi4.streaming.{sunshine,moonlight}.enable
+    ../../modules/raspberry-pi/audio.nix # PipeWire + Bluetooth headsets (A2DP + HFP mic)
   ];
 
   disabledModules = [
