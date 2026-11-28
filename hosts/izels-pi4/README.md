@@ -11,7 +11,8 @@ Login: `izelnakri` / `testing` (temporary — change with `passwd`). Root has th
 | Image | Root FS | Status |
 |---|---|---|
 | `make pi4-image` → `result-pi4-nas` | ext4 (default) | verified on the real Pi |
-| `make pi4-image-btrfs` → `result-pi4-nas-btrfs` | btrfs, zstd | verified in QEMU (all files root-owned, resize, services, Wi-Fi) |
+| `make pi4-image-btrfs` → `result-pi4-nas-btrfs` | btrfs, zstd | verified in QEMU: 48/49 + the 1 fixed check (all inodes root-owned, resize, services, Wi-Fi, Bluetooth, Hyprland config, keyboard auto-pair unit test) |
+| `nix build .#images.pi4-nas-btrfs-displaylink` | btrfs + DisplayLink | builds once (kernel + cross rustc for evdi), then cached |
 
 Flash (card must be removable + unmounted; ~3 min):
 
@@ -32,6 +33,11 @@ If you run the btrfs card, set `pi4.rootFs = "btrfs";` in `configuration.nix` be
   SUPER+Return/Q = foot, SUPER+R = nmtui, SUPER+M = exit. `NO_HYPRLAND=1` or Ctrl+Alt+F2 = text console.
 - Wi-Fi: `nmtui` or `nmcli dev wifi connect "<SSID>" --ask` (no sudo needed).
 - Bluetooth: `bluetoothctl` → `power on`, `scan on`.
+- Bluetooth keyboard ("Bluetooth 5.1 Keyboard", E6:7A:00:00:2C:8E, from the Quest 3): put it in
+  pairing mode once near the Pi; `bt-autopair` pairs (no passkey), trusts and connects it, and it
+  reconnects by itself afterwards. Add devices in `pi4.bluetooth.autoPair`. Log: `journalctl -u bt-autopair -f`.
+- DisplayLink: `pi4.displaylink.enable = true;` (evdi + DisplayLinkManager 6.3; 6.4 needs its zip
+  downloaded by hand, see `modules/raspberry-pi/displaylink.nix`). Off by default for build cost.
 - Diagnostics: 2 min after boot `/boot/pi4-diagnostics.txt` (FAT, readable from any card reader:
   nmcli, ip, dmesg, NetworkManager/Bluetooth journal, Hyprland log).
 
@@ -58,10 +64,13 @@ make run-pi4 ARGS="--tier uboot"  # U-Boot → extlinux → kernel only, ~1 min
 make pi4-vm                       # interactive serial console
 ```
 
-Fails fast on the first FAIL (`--keep-going` for a full report). The virt VM runs its check
-groups (Wi-Fi via mac80211_hwsim, Bluetooth, diagnostics, Hyprland via virtual keyboard +
-screenshot, serial login + sudo) concurrently. First boot under emulation is slow (~7 min to
-sshd), so use it for image/boot-chain changes and the native loop for config changes.
+Runs on Deno (`scripts/run-pi4.ts`, all I/O async). Fails fast on the first FAIL (`--keep-going`
+for a full report). Static stage includes a unit test of the keyboard auto-pair script against a
+mock `bluetoothctl` (seconds). The virt VM runs its check groups concurrently (Wi-Fi via
+mac80211_hwsim, Bluetooth, DisplayLink if enabled, diagnostics, Hyprland config + tty1 autostart +
+screenshot, serial login + sudo). A full run takes ~12–13 min on an idle laptop; run nothing
+heavy alongside (a kernel build slowed boots 5x). Use it for image/boot-chain changes and the
+native loop (`pi4-deploy` + `--ssh`, minutes) for config changes.
 
 ## Meta Quest 3 (Limbo, emulated)
 
