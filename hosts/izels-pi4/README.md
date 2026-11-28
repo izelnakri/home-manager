@@ -13,6 +13,7 @@ Login: `izelnakri` / `testing` (temporary — change with `passwd`). Root has th
 | `make pi4-image` → `result-pi4-nas` | ext4 (default) | verified on the real Pi |
 | `make pi4-image-btrfs` → `result-pi4-nas-btrfs` | btrfs, zstd | verified in QEMU: 48/49 + the 1 fixed check (all inodes root-owned, resize, services, Wi-Fi, Bluetooth, Hyprland config, keyboard auto-pair unit test) |
 | `nix build .#images.pi4-nas-btrfs-displaylink` | btrfs + DisplayLink | builds once (kernel + cross rustc for evdi), then cached |
+| `nix build .#images.pi4-nas-btrfs-full` | btrfs + DisplayLink + Sunshine/Moonlight | large one-time build (Boost, FFmpeg, Node.js) |
 
 Flash (card must be removable + unmounted; ~3 min):
 
@@ -40,6 +41,21 @@ If you run the btrfs card, set `pi4.rootFs = "btrfs";` in `configuration.nix` be
   downloaded by hand, see `modules/raspberry-pi/displaylink.nix`). Off by default for build cost.
 - Diagnostics: 2 min after boot `/boot/pi4-diagnostics.txt` (FAT, readable from any card reader:
   nmcli, ip, dmesg, NetworkManager/Bluetooth journal, Hyprland log).
+
+## Streaming (Sunshine host + Moonlight client), Tailscale-only
+
+`pi4.streaming.sunshine.enable` / `pi4.streaming.moonlight.enable` (on in `images.pi4-nas-btrfs-full`).
+Sunshine starts with your login (retries until Hyprland is up) and only listens through `tailscale0`.
+Pair: in Moonlight add host `izels-pi4`, open `https://izels-pi4:47990` (izelnakri / testing — change
+it there), enter the PIN. The mainline Pi 4 kernel has no HW H.264 encoder, so it's software x264
+(superfast/zerolatency): ~720p/30. For coding, `ssh izels-pi4` + tmux is faster than any stream.
+Client on the Pi: `moonlight pair <host>` / `moonlight stream <host>` (moonlight-embedded).
+
+## Storage
+
+57 GB card: ~6 GB used by the system (closure 5.6 GB), DisplayLink + streaming add ~1–2 GB.
+`/boot` (512 MB FAT) holds every generation's kernel/initrd (up to 10): run
+`sudo nix-collect-garbage -d` after many deploys, or lower `configurationLimit`.
 
 ## Stable SSH address (Tailscale)
 
