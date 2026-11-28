@@ -1,15 +1,42 @@
 # Audio on the Pi: PipeWire + WirePlumber, with Bluetooth headsets (A2DP playback + HFP mic).
 #
-# Pair a headset once (BlueZ then trusts it and it reconnects when *you* connect it):
-#   bluetoothctl   →  power on · scan on · pair <MAC> · trust <MAC> · connect <MAC>
-# WH-CH720N (bonded to the Quest 3): 00:A4:1C:B3:66:22. Not in pi4.bluetooth.autoPair on purpose:
-# that service reconnects whenever a device is disconnected and would steal the headphones from
-# your phone/laptop.
+# Pair a headset once, with it in pairing mode:   bt-pair <MAC>
+# (scan, pair without passkey, trust, connect). BlueZ then trusts it and it reconnects when *you*
+# connect it. Headsets are not in pi4.bluetooth.autoPair on purpose: that service reconnects
+# whenever a device is disconnected and would steal the headphones from your phone/laptop.
 #
 # Switch to the mic profile:  wpctl status  →  wpctl set-profile <device-id> <headset-head-unit…>
 # (or pick "Headset Head Unit (HFP)" in any PulseAudio mixer). HDMI audio works too (vc4-hdmi).
 { lib, pkgs, ... }:
+let
+  bt-pair = pkgs.writeShellScriptBin "bt-pair" ''
+    # bt-pair <MAC>: one-time pairing of a Bluetooth device (headphones, keyboard, ...).
+    set -u
+    mac="''${1:-}"
+    if ! [[ "$mac" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]]; then
+      echo "usage: bt-pair <MAC>   (put the device in pairing mode first; find MACs with: bluetoothctl --timeout 20 scan on)" >&2
+      exit 2
+    fi
+    mac="''${mac^^}"
+    btctl=${pkgs.bluez}/bin/bluetoothctl
+    $btctl power on >/dev/null
+    echo "scanning for $mac (20s)..."
+    $btctl --timeout 20 scan on >/dev/null 2>&1
+    # bluetoothctl exits 0 even when pairing fails, so judge by its output.
+    out=$($btctl --agent NoInputNoOutput --timeout 30 pair "$mac" 2>&1); echo "$out"
+    if ! grep -qE "Pairing successful|AlreadyExists" <<<"$out"; then
+      echo "pairing failed: is $mac in pairing mode and close to the Pi?" >&2
+      exit 1
+    fi
+    $btctl trust "$mac"
+    $btctl --timeout 15 connect "$mac"
+    $btctl info "$mac" | grep -E "Name|Paired|Trusted|Connected"
+    echo "done: it reconnects when you connect it; for the mic see: wpctl status"
+  '';
+in
 {
+  environment.systemPackages = [ bt-pair ];
+
   security.rtkit.enable = true; # realtime scheduling for PipeWire (fewer xruns on 4 A72 cores)
 
   services.pipewire = {
