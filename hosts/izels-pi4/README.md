@@ -42,6 +42,14 @@ If you run the btrfs card, set `pi4.rootFs = "btrfs";` in `configuration.nix` be
 - Diagnostics: 2 min after boot `/boot/pi4-diagnostics.txt` (FAT, readable from any card reader:
   nmcli, ip, dmesg, NetworkManager/Bluetooth journal, Hyprland log).
 
+## Audio + Bluetooth headphones (PipeWire)
+
+PipeWire/WirePlumber (`modules/raspberry-pi/audio.nix`): HDMI audio + Bluetooth headsets with A2DP
+(music, SBC-XQ) and HFP (microphone, mSBC wideband). Pair once:
+`bluetoothctl` → `power on` · `scan on` · `pair 00:A4:1C:B3:66:22` · `trust …` · `connect …`
+(WH-CH720N). Mic: `wpctl status` → `wpctl set-profile <id> <headset-head-unit…>`. Headphones are
+not in `autoPair` on purpose (it would keep reconnecting them away from your phone/laptop).
+
 ## Streaming (Sunshine host + Moonlight client), Tailscale-only
 
 `pi4.streaming.sunshine.enable` / `pi4.streaming.moonlight.enable` (on in `images.pi4-nas-btrfs-full`).
