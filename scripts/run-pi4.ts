@@ -711,6 +711,22 @@ async function vmDisplayLinkChecks(t: Target) {
   report((await waitActive(t, ["dlm"], 300)) === "active", `${tag} DisplayLink: DisplayLinkManager (dlm.service) running`);
 }
 
+/** Sunshine (if enabled): running for the logged-in user, web UI up, ports only on tailscale0. */
+async function vmSunshineChecks(t: Target) {
+  const tag = `[${t.tag}]`;
+  // The user service starts with the session (serial/tty1 login) and retries until Wayland exists.
+  let up = "";
+  for (let i = 0; i < 30 && !up; i++) {
+    up = (await t.sh("pgrep -u izelnakri -x sunshine >/dev/null && echo up", 30))[1].trim();
+    if (!up) await sleep(10000);
+  }
+  report(!!up, `${tag} Sunshine running for izelnakri`);
+  const [, fw] = await t.sh("nft list ruleset 2>/dev/null | grep -E '4798[49]|47990|48010' | grep -c tailscale0; " +
+                            "nft list ruleset 2>/dev/null | grep -E 'dport (47984|47989|47990|48010)' | grep -vc tailscale0", 30);
+  const [onTs, elsewhere] = fw.split("\n").map((x) => Number(x.trim()));
+  report(onTs > 0 && elsewhere === 0, `${tag} Sunshine ports open only on tailscale0`, `tailscale0 rules=${onTs}, other=${elsewhere}`);
+}
+
 /** Desktop: log in on tty1 with the virtual keyboard; the zsh login autostarts Hyprland. */
 async function vmDesktopChecks(vm: Vm, t: Target, wd: string) {
   const tag = `[${vm.tag}]`;
@@ -854,6 +870,7 @@ async function main() {
   const top = /init=(\S+)\/init/.exec(ext.append)?.[1];
   // Feature checks follow what the image actually contains (pi4.displaylink.enable etc.).
   const hasDisplayLink = !!top && await exists(path.join(top, "etc/systemd/system/dlm.service"));
+  const hasSunshine = !!top && await exists(path.join(top, "etc/systemd/user/sunshine.service"));
   if (top && await exists(top)) { // the image's system closure is in the local store after a build
     await btAutopairUnitTest(top);
     const dlm = path.join(top, "sw/bin/.DisplayLinkManager-wrapped");
@@ -960,6 +977,7 @@ async function main() {
         vmBluetoothChecks(rootT),
         vmDiagnosticsChecks(rootT),
         hasDisplayLink ? vmDisplayLinkChecks(rootT) : Promise.resolve(report(null, "[system] DisplayLink", "not enabled in this image")),
+        hasSunshine ? vmSunshineChecks(rootT) : Promise.resolve(report(null, "[system] Sunshine", "not enabled in this image")),
         vmDesktopChecks(vm, rootT, wd),
         (async () => { if (await milestones(vm, t0.t, getty)) await login(vm); })(),
       ]);
