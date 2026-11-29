@@ -94,6 +94,45 @@ VITURE One's ids appears, and Monado picks the VITURE builder (head = "VITURE On
 On the Pi 4 the GPU is too weak for a stereo 3D compositor at 3840x1080, so the Pi image keeps
 the 2D desktop + head-mouse; the laptop (or the Quest 3) is the place for the 3D workspace.
 
+## Development setups: Quest 3, VITURE, phone
+
+The Pi is the machine you work *on* (SSH + tmux + nvim); the headset/glasses/phone is the screen.
+Status: ✅ verified here, ⏳ verified once you try it (needs your hands/hardware).
+
+**Meta Quest 3, multiple screens, works today (no build).** Horizon OS runs Android apps as
+side-by-side panels you can place around you:
+- *Termux* (installed on your Quest): `pkg install openssh tmux`, then `ssh izelnakri@pi4-nas.lan`
+  (or `izels-pi4` once Tailscale runs on both). ✅ The Quest reaches the Pi's SSH server over
+  Wi-Fi (checked via adb: `SSH-2.0-OpenSSH_10.6`). Open 2–3 Termux/browser panels = 2–3 screens.
+- *Brave/Quest browser* panel for docs, GitHub, the Sunshine web UI.
+- *Moonlight* (sideload the Android APK) panel to see the Pi's Hyprland desktop: needs Sunshine,
+  i.e. the `pi4-nas-btrfs-full` image. ⏳
+- Keyboard: the paired Bluetooth keyboard works with the Quest too.
+The VITURE cable does **not** work with a Quest: the Quest has no video input, only Wi-Fi
+streaming.
+
+**Quest 3 as a real 3D Monado/OpenXR display (Matthew Croughan's Stardust XR way).** WiVRn
+streams a Monado session to the Quest over Wi-Fi (its client is on your Quest). It needs a
+host with a GPU video encoder, so the repaired Omnibook, not the Pi 4. ⏳ Requires the server and
+headset WiVRn versions to match: the Quest has 26.11, NixOS 26.05 ships 26.6.2, unstable 26.9;
+either override `services.wivrn.package` to 26.11 on the laptop or install the matching client
+APK. Then run Stardust XR (`stardust-xr-server`, `stardust-xr-flatland` for 2D Wayland apps as 3D
+panels) on the laptop with terminals that SSH into the Pi. ALVR (also on your Quest) is the
+SteamVR route; Immersed (installed) has no ARM agent, so not for the Pi.
+
+**VITURE glasses.** Wired from the Pi: VITURE's HDMI→USB-C cable (see above): one big 1080p
+screen with Hyprland workspaces; head-mouse with SUPER+G. Wired from the **Z Fold 5**: no adapter
+at all: its USB-C outputs video, so plug the glasses straight in and use **Samsung DeX** on them:
+multiple windows (Termux SSH sessions, Moonlight, browser), Bluetooth keyboard. ⏳ 3D head-tracked
+virtual monitors: Monado + our VITURE driver on the laptop (above).
+
+**Android phone as screen + keyboard for the Pi:**
+- Wi-Fi/Tailscale: Termux `ssh izelnakri@izels-pi4` (or `pi4-nas.lan`). ✅ (SSH path verified
+  with run-pi4 --ssh).
+- Bluetooth only, no network (see next section): pair within 5 min of boot, then the serial
+  console ("Serial Bluetooth Terminal") or `ssh izelnakri@10.44.0.1` over Bluetooth networking.
+- Phone as the Pi's keyboard: any Bluetooth HID keyboard app, paired the same way.
+
 ## Phone access over Bluetooth (`modules/raspberry-pi/bt-access.nix`, on by default)
 
 Nothing to configure on the Pi. Within **5 minutes of boot** (or after `bt-visible`), pair the
