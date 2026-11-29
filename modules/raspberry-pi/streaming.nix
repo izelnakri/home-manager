@@ -24,6 +24,15 @@ in
   options.pi4.streaming = {
     sunshine.enable = lib.mkEnableOption "the Sunshine streaming host (Tailscale-only)";
     moonlight.enable = lib.mkEnableOption "the moonlight-embedded streaming client";
+    sunshine.lan = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Also accept Moonlight on the local network (it then finds the Pi by itself, no
+        Tailscale). Off by default: on shared networks (campus Wi-Fi) anyone there could reach
+        the streaming web UI; change its password (izelnakri / testing) before turning this on.
+      '';
+    };
     user = lib.mkOption {
       type = lib.types.str;
       default = "izelnakri";
@@ -74,11 +83,50 @@ in
         applications.apps = [ { name = "Desktop"; } ];
       };
 
-      # Same ports the module would open, but only on the tailnet.
+      # Same ports the module would open, but only on the tailnet (+ the LAN with sunshine.lan).
       networking.firewall.interfaces.tailscale0 = {
         allowedTCPPorts = ports [ (-5) 0 1 21 ];
         allowedUDPPorts = ports [ 9 10 11 13 21 ];
       };
+      networking.firewall.allowedTCPPorts = lib.mkIf cfg.sunshine.lan (ports [ (-5) 0 1 21 ]);
+      networking.firewall.allowedUDPPorts = lib.mkIf cfg.sunshine.lan (ports [ 9 10 11 13 21 ]);
+
+      # The streaming web UI with a real certificate, tailnet-only: https://izels-pi4.<tailnet>.ts.net
+      # (no browser warning, unlike https://izels-pi4:47990's self-signed one). Needs HTTPS
+      # enabled once in the Tailscale admin console (DNS → HTTPS Certificates); until then this
+      # only logs a hint. The serve config persists in tailscaled's state.
+      systemd.services.sunshine-tailscale-serve = {
+        description = "Sunshine web UI on the tailnet over HTTPS (tailscale serve)";
+        after = [ "tailscaled.service" ];
+        wants = [ "tailscaled.service" ];
+        wantedBy = [ "multi-user.target" ];
+        path = [ config.services.tailscale.package ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+        };
+        script = ''
+          for _ in $(seq 60); do tailscale status --peers=false >/dev/null 2>&1 && break; sleep 5; done
+          tailscale serve --bg --https=443 https+insecure://localhost:${toString (port + 1)} ||
+            echo "not served yet: enable HTTPS certificates in the Tailscale admin console (DNS page)"
+        '';
+      };
+
+      # `pi4-moonlight-pair 1234`: pair a Moonlight client with the PIN it shows, from SSH or the
+      # Bluetooth serial console; no web UI login. Asks for the streaming password (testing).
+      environment.systemPackages = [
+        (pkgs.writeShellScriptBin "pi4-moonlight-pair" ''
+          pin=''${1:?usage: pi4-moonlight-pair PIN [device-name]  (the PIN Moonlight shows)}
+          name=''${2:-moonlight}
+          if ${lib.getExe pkgs.curl} -fsS -k -u ${cfg.user} -X POST https://localhost:${toString (port + 1)}/api/pin \
+              -d "{\"pin\":\"$pin\",\"name\":\"$name\"}" | grep -Eq '"status": ?"?true'; then # (Boost JSON: "status": "true")
+            echo "paired: Moonlight on $name can stream izels-pi4 now"
+          else
+            echo "not paired: wrong PIN/password, or Sunshine isn't running (journalctl --user -u sunshine)" >&2
+            exit 1
+          fi
+        '')
+      ];
 
       # Virtual mouse/keyboard for the remote client.
       users.users.${cfg.user}.extraGroups = [ "uinput" "input" ];

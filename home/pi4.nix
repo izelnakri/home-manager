@@ -4,15 +4,23 @@
 # them improves both machines.
 #
 # Wired in flake.nix (nixosConfigurations.pi4-nas, NixOS module: deploys + images build it).
-# Everything here is cross-compiled for the Pi, so: only small tools, nothing graphical
-# (Hyprland, foot... are system-wide in hosts/izels-pi4/configuration.nix).
+# Everything here is cross-compiled for the Pi, so: lean variants where a package drags in a
+# lot (brave without its Qt shim, nvim without Ruby/Python providers).
 { config, lib, pkgs, inputs, ... }:
 let
   palette = (inputs.nix-colors.lib.schemeFromYAML "parrots-of-paradise"
     (builtins.readFile ../static/parrots-of-paradise.yaml)).palette;
   withColors = file: import ../modules/functions/replace-color-references.nix (builtins.readFile file) palette;
+  # For the Pi (cross-built): nvim and gcc come prebuilt from the binary cache's native aarch64
+  # set of the same nixpkgs (a download, no compiling; nvim doesn't even cross-compile: its
+  # build loads a just-built aarch64 library into the build machine's Lua). Elsewhere (the
+  # x86_64 test VM): the usual pkgs.
+  cross = pkgs.stdenv.buildPlatform != pkgs.stdenv.hostPlatform;
+  cached = if cross then inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system} else pkgs;
 in
 {
+  imports = [ ./git.nix ]; # git + delta: the omnibook's, shared
+
   home.username = "izelnakri";
   home.homeDirectory = "/home/izelnakri";
   home.stateVersion = "26.05";
@@ -24,8 +32,36 @@ in
   };
   xdg.configFile."tmux/theme.conf".text = withColors ../static/.config/tmux/theme.conf;
 
+  home.packages = with pkgs; [
+    cached.neovim-unwrapped # nvim (the wrapper's Ruby/Python providers are only for remote plugins)
+    # What the nvim config's plugins use: telescope (rg, fd), fzf-native/avante (make + cc),
+    # mason (curl, unzip; its downloaded binaries run through nix-ld, host config).
+    ripgrep
+    fd
+    cached.gcc
+    gnumake
+    unzip
+    curl
+    sqlite # git's *.sqlite diff driver (home/git.nix)
+    pass
+    # brave without its Qt shim and speech-dispatcher (cross-building Qt 6 alone takes hours;
+    # brave uses GTK either way).
+    (brave.override {
+      qt6 = { qtbase = emptyDirectory; };
+      speechd-minimal = emptyDirectory;
+    })
+  ];
+  # The omnibook's nvim config (static/.config/nvim). There it's a link into the repo so
+  # lazy.nvim can write lazy-lock.json back; the Pi has no checkout, so: a writable copy,
+  # refreshed from the repo at every deploy (plugins install on first start, needs internet).
+  home.activation.nvimConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    run mkdir -p "$HOME/.config/nvim"
+    run cp -rT --no-preserve=mode,ownership ${../static/.config/nvim} "$HOME/.config/nvim"
+  '';
+
   home.sessionVariables = {
-    EDITOR = "vim";
+    BROWSER = "brave";
+    EDITOR = "nvim";
     PAGER = "less -R";
     DIRENV_LOG_FORMAT = ""; # direnv: no "loading .envrc" chatter
   };
@@ -39,24 +75,6 @@ in
 
   programs = {
     home-manager.enable = true;
-
-    git = {
-      enable = true;
-      settings = {
-        user = {
-          name = "Izel Nakri";
-          email = "contact@izelnakri.com";
-        };
-        alias = {
-          pu = "push";
-          co = "checkout";
-          cm = "commit";
-        };
-        diff.colorMoved = "default";
-        init.defaultBranch = "main";
-        pull.rebase = true;
-      };
-    };
 
     # Dev shells: `use flake` in a project's .envrc loads its toolchain on cd.
     direnv = {
@@ -78,7 +96,7 @@ in
       enable = true;
       settings = {
         SD_ROOT = "${config.home.homeDirectory}/scripts";
-        SD_EDITOR = "vim";
+        SD_EDITOR = "nvim";
         SD_CAT = "bat";
       };
     };
@@ -104,7 +122,8 @@ in
         query = "nix-store -q --references ";
         SS = "sudo systemctl";
         v = "$EDITOR";
-        vi = "vim";
+        vi = "nvim";
+        vim = "nvim";
         weather = "curl http://wttr.in/";
       };
       initContent = ''

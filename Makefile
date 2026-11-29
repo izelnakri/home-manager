@@ -123,10 +123,15 @@ pi4-flash:
 	@test "$$(lsblk -dno RM $(DEV))" = 1 || { echo "$(DEV) is not removable, refusing"; exit 1; }
 	@! lsblk -no MOUNTPOINTS $(DEV) | grep -q . || { echo "$(DEV) has mounted partitions, refusing"; exit 1; }
 	lsblk -o NAME,SIZE,MODEL,TRAN $(DEV)
+	@# The Pi's identity (Bluetooth bonds, Tailscale node, SSH host key, Wi-Fi networks) from the
+	@# old card onto the new one: a reflash doesn't undo pairing/joining (scripts/pi4-identity.sh).
+	bash scripts/pi4-identity.sh save $(DEV)
 	dd if=$(PI4_IMG) of=$(DEV) bs=4M conv=fsync oflag=direct status=progress
 	sync
 	partprobe $(DEV) || true
+	udevadm settle || true
 	lsblk -o NAME,SIZE,LABEL,FSTYPE $(DEV)
+	bash scripts/pi4-identity.sh restore $(DEV)
 	@$(MAKE) --no-print-directory pi4-tailscale-key DEV=$(DEV)
 
 # Tailscale auto-join: decrypt secrets/tailscale-authkey.age (your age identity) straight onto the
@@ -172,12 +177,16 @@ pi4-vm: pi4-image
 #   make pi4-verify     fast tier, then the image you'll flash (full) booted emulated, ~15 min:
 #                       boot chain, kernel, DTB, image layout. Before flashing.
 #   make pi4-deploy && make run-pi4 ARGS="--ssh izels-pi4"   the real Pi, minutes.
-PI4_FAST_CHECKS = pi4-rust pi4-services pi4-dash bt-access
+PI4_FAST_CHECKS = pi4-rust pi4-services pi4-hotspot pi4-dashboard bt-access
 pi4-test-fast:
 	nix build $(foreach c,$(PI4_FAST_CHECKS),.#checks.x86_64-linux.$(c)) --no-link -L --keep-going
 
 pi4-verify: pi4-test-fast
 	nix build .#images.pi4-nas-btrfs-full -o result-pi4-nas-btrfs-full -L
+	@# The image's intermediate root filesystem (~3-6 GB) is garbage once the image exists: free it
+	@# (nix-store --delete refuses anything still referenced), or repeated runs fill the disk.
+	@for fs in /nix/store/*-btrfs-fs.img-*; do [ -e "$$fs" ] && [ -z "$$(nix-store -q --roots "$$fs")" ] && \
+	  nix-store --delete "$$fs" >/dev/null 2>&1 && echo "freed $$fs"; done; true
 	@# (no suspend mid-run: a sleeping laptop stalls the emulated boot and trips the timeouts)
 	systemd-inhibit --what=sleep:idle --why="make pi4-verify" \
 	  nix run .#run-pi4 -- --keep-going $(ARGS) "$$(ls result-pi4-nas-btrfs-full/sd-image/*.img)"

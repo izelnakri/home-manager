@@ -36,7 +36,10 @@
       key=$(tr -d '[:space:]' < /boot/tailscale-authkey)
       state() { tailscale status --json --peers=false 2>/dev/null | jq -r '.BackendState // empty'; }
       for _ in $(seq 60); do [ -n "$(state)" ] && break; sleep 1; done # tailscaled ready
-      if [ "$(state)" != Running ]; then
+      # Only a node without an identity logs in. One carried over from the previous card
+      # (make pi4-flash keeps /var/lib/tailscale) just reconnects: logging in again with the
+      # key could register a second device.
+      if [ "$(state)" = NeedsLogin ] || [ "$(state)" = NeedsMachineAuth ]; then
         case "$key" in
           tskey-client-*)
             tailscale up --timeout=120s --hostname=izels-pi4 --advertise-tags=tag:izels-pi4 \

@@ -1,5 +1,5 @@
 //! Reads the machine's state: /proc and /sys for counters, D-Bus (logind, NetworkManager,
-//! BlueZ) for sessions, Wi-Fi and Bluetooth. No subprocesses. Rates (CPU %, disk and network
+//! BlueZ) for sessions, Wi-Fi and Bluetooth; remote links in links.rs. No subprocesses. Rates (CPU %, disk and network
 //! throughput, GPU busy) come from the difference between two samples, kept in `Sampler`.
 //!
 //! Parsers are pure functions over the file contents (tested below); the D-Bus helpers return
@@ -265,8 +265,8 @@ pub fn fold_users(sessions: &[Session]) -> Vec<User> {
 }
 
 /// Where the shells' preexec hook (modules/raspberry-pi/mhs-screen.nix) leaves each user's
-/// latest command line: /run/pi4-dash/last/<user>, RAM only.
-pub const LAST_COMMAND_DIR: &str = "/run/pi4-dash/last";
+/// latest command line: /run/pi4-dashboard/last/<user>, RAM only.
+pub const LAST_COMMAND_DIR: &str = "/run/pi4-dashboard/last";
 
 /// A command line as the dashboard shows it: first line, whitespace collapsed, at most 160
 /// characters (the screen truncates further to fit).
@@ -539,6 +539,8 @@ pub struct Sampler {
     net: Option<(String, u64, u64)>,
     history: Histories,
     slow: Option<(Instant, Net, String, Bluetooth, Vec<Session>)>,
+    links: crate::links::Tracker,
+    remote: Option<(Instant, Vec<Link>)>,
 }
 
 impl Sampler {
@@ -566,6 +568,8 @@ impl Sampler {
             net: None,
             history: Histories::default(),
             slow: None,
+            links: crate::links::Tracker::new(),
+            remote: None,
         }
     }
 
@@ -636,6 +640,11 @@ impl Sampler {
             self.slow = Some((now_i, net, iface, bt, ss));
         }
         let (_, net0, iface, bt, ss) = self.slow.clone().expect("filled above");
+        // Remote links: every 2 s (rates are per interval, so an even cadence).
+        if self.remote.as_ref().map(|r| now_i.duration_since(r.0).as_secs() >= 2).unwrap_or(true) {
+            self.remote = Some((now_i, self.links.sample().await));
+        }
+        let links = self.remote.as_ref().map(|r| r.1.clone()).unwrap_or_default();
 
         // Network throughput on the primary link
         let mut net = net0;
@@ -678,6 +687,7 @@ impl Sampler {
             disk,
             net,
             bt,
+            links,
             users: fold_users(&ss)
                 .into_iter()
                 .map(|u| User { last_command: last_command(LAST_COMMAND_DIR, &u.name, u.uid), ..u })
@@ -749,7 +759,7 @@ mod tests {
         assert_eq!(clean_command(&"x".repeat(500)).map(|s| s.len()), Some(160));
 
         use std::os::unix::fs::MetadataExt;
-        let dir = std::env::temp_dir().join(format!("pi4-dash-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pi4-dashboard-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("me"), "cargo test\n").unwrap();
         let me = fs::metadata(dir.join("me")).unwrap().uid();

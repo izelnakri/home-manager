@@ -14,18 +14,18 @@
 # - A framebuffer is not a DRM card: Hyprland, wayvnc, Sunshine and the tty1 launcher (which
 #   lists DRM cards with connectors) never see it. The DRM driver for the same chip (`ili9486`,
 #   it also matches "spi:ili9486") is blacklisted, so it can't race fbtft and become a card.
-# - pi4-dash moves the text console off the panel when it starts (HDMI keeps its console).
+# - pi4-dashboard moves the text console off the panel when it starts (HDMI keeps its console).
 # - The touch layer (ADS7846) is hidden from libinput, so touching the panel doesn't click on
 #   the HDMI desktop.
 # - Pins: SPI0 (GPIO 7-11), DC/reset GPIO 24/25 (3.2": 22/27), touch IRQ GPIO 17. Nothing
 #   else in this image uses them.
 #
-# The dashboard (pkgs/pi4-rust/crates/pi4-dash) starts when the panel's framebuffer appears
-# (udev) and runs as an unprivileged throwaway user. Logs: journalctl -u pi4-dash.
+# The dashboard (pkgs/pi4-rust/crates/pi4-dashboard) starts when the panel's framebuffer appears
+# (udev) and runs as an unprivileged throwaway user. Logs: journalctl -u pi4-dashboard.
 #
 # Last command per user: a zsh preexec hook writes each command line's first 200 characters
-# to /run/pi4-dash/last/<user> (RAM only, gone at reboot), which the dashboard shows under the
-# user. The directory is sticky + setgid "pi4-dash-last": the files are 0640 group pi4-dash-last, so only
+# to /run/pi4-dashboard/last/<user> (RAM only, gone at reboot), which the dashboard shows under the
+# user. The directory is sticky + setgid "pi4-dashboard-last": the files are 0640 group pi4-dashboard-last, so only
 # the dashboard can read them, and the hook writes only a regular file it owns (never a file
 # or symlink someone else planted). Off: pi4.screen.showCommands = false.
 { config, lib, pkgs, ... }:
@@ -113,7 +113,7 @@ let
 in
 {
   options.pi4.screen = {
-    enable = lib.mkEnableOption "the MHS SPI screen on the GPIO header, with the pi4-dash dashboard";
+    enable = lib.mkEnableOption "the MHS SPI screen on the GPIO header, with the pi4-dashboard dashboard";
     model = lib.mkOption {
       type = lib.types.enum (lib.attrNames models);
       default = "mhs35";
@@ -154,43 +154,45 @@ in
 
     services.udev.extraRules = ''
       # SPI panel framebuffer appears -> start the dashboard on it.
-      SUBSYSTEM=="graphics", KERNEL=="fb[0-9]*", ATTR{name}=="fb_ili9486|fb_ili9340", TAG+="systemd", ENV{SYSTEMD_WANTS}+="pi4-dash.service"
+      SUBSYSTEM=="graphics", KERNEL=="fb[0-9]*", ATTR{name}=="fb_ili9486|fb_ili9340", TAG+="systemd", ENV{SYSTEMD_WANTS}+="pi4-dashboard.service"
       # The panel's touch layer: not an input for the HDMI desktop.
       SUBSYSTEM=="input", ATTRS{name}=="ADS7846 Touchscreen", ENV{LIBINPUT_IGNORE_DEVICE}="1"
     '';
 
-    environment.systemPackages = [ tools ]; # pi4-dash --print --once: the same data as text
+    environment.systemPackages = [ tools ]; # pi4-dashboard --print --once: the same data as text
 
-    users.groups.pi4-dash-last = { }; # readers of users' last commands (the dashboard)
+    users.groups.pi4-dashboard-last = { }; # readers of users' last commands (the dashboard)
     systemd.tmpfiles.rules = lib.mkIf cfg.showCommands [
-      "d /run/pi4-dash 0755 root root -"
-      # 3733: sticky (only your own file) + setgid (files get group pi4-dash-last); not listable.
-      "d /run/pi4-dash/last 3733 root pi4-dash-last -"
+      "d /run/pi4-dashboard 0755 root root -"
+      # 3733: sticky (only your own file) + setgid (files get group pi4-dashboard-last); not listable.
+      "d /run/pi4-dashboard/last 3733 root pi4-dashboard-last -"
     ];
     programs.zsh.interactiveShellInit = lib.mkIf cfg.showCommands ''
-      # pi4-dash: your last command on the Pi's screen (first 200 chars, RAM only).
-      _pi4_dash_preexec() {
-        local f=/run/pi4-dash/last/$USERNAME
-        [[ -d /run/pi4-dash/last && ! -L $f ]] || return 0
+      # pi4-dashboard: your last command on the Pi's screen (first 200 chars, RAM only).
+      _pi4_dashboard_preexec() {
+        local f=/run/pi4-dashboard/last/$USERNAME
+        [[ -d /run/pi4-dashboard/last && ! -L $f ]] || return 0
         if [[ ! -e $f ]]; then
           ( umask 027; : >| $f ) 2>/dev/null || return 0
         fi
         [[ -f $f && -O $f ]] || return 0 # someone else's file: never write into it
         print -r -- "''${1[1,200]}" >| $f 2>/dev/null
       }
-      autoload -Uz add-zsh-hook && add-zsh-hook preexec _pi4_dash_preexec
+      autoload -Uz add-zsh-hook && add-zsh-hook preexec _pi4_dashboard_preexec
     '';
 
-    systemd.services.pi4-dash = {
+    systemd.services.pi4-dashboard = {
       description = "Status dashboard on the SPI screen (${cfg.model})";
       after = [ "dbus.service" "systemd-logind.service" ];
       # Started by udev when the panel shows up; nothing to do without one.
       serviceConfig = {
-        ExecStart = "${tools}/bin/pi4-dash --name ${lib.escapeShellArg cfg.name}";
+        ExecStart = "${tools}/bin/pi4-dashboard --name ${lib.escapeShellArg cfg.name}";
         Restart = "on-failure";
         RestartSec = 5;
+        # Devices on the Pi's own hotspot count as "hotspot" in the remote rows (remote.nix).
+        Environment = lib.optional (config.pi4 ? hotspot) "PI4_DASHBOARD_HOTSPOT=${config.pi4.hotspot.address or ""}";
         DynamicUser = true;
-        SupplementaryGroups = [ "video" "pi4-dash-last" ]; # /dev/fbN, users' last commands
+        SupplementaryGroups = [ "video" "pi4-dashboard-last" ]; # /dev/fbN, users' last commands
         # Read-only view of the system; it only writes to the framebuffer.
         ProtectSystem = "strict";
         ProtectHome = true;

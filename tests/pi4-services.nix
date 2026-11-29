@@ -21,6 +21,7 @@ pkgs.testers.runNixOSTest {
       ../modules/raspberry-pi/vnc.nix
       ../modules/raspberry-pi/mhs-screen.nix
       ../modules/raspberry-pi/tailscale-join.nix
+      ../modules/raspberry-pi/remote.nix
       inputs.home-manager.nixosModules.home-manager
     ];
     _module.args.inputs = inputs;
@@ -93,8 +94,8 @@ pkgs.testers.runNixOSTest {
         assert "ConditionResult=no" in out, out
 
     with subtest("dashboard idle without a panel; Bluetooth services up"):
-        assert "failed" not in machine.execute("systemctl is-failed pi4-dash")[1]
+        assert "failed" not in machine.execute("systemctl is-failed pi4-dashboard")[1]
         machine.succeed("systemctl is-active bt-autopair bt-access")
-        machine.succeed("stat -c '%a %G' /run/pi4-dash/last | grep -qx '3733 pi4-dash-last'")
+        machine.succeed("stat -c '%a %G' /run/pi4-dashboard/last | grep -qx '3733 pi4-dashboard-last'")
   '';
 }

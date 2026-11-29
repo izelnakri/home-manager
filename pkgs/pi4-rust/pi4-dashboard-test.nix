@@ -1,14 +1,14 @@
-# NixOS VM test (KVM, ~2 min): pi4-dash as the image runs it (modules/raspberry-pi/mhs-screen.nix),
+# NixOS VM test (KVM, ~2 min): pi4-dashboard as the image runs it (modules/raspberry-pi/mhs-screen.nix),
 # drawing on the VM's framebuffer instead of the SPI panel.
 #
-#   nix build .#checks.x86_64-linux.pi4-dash -L
+#   nix build .#checks.x86_64-linux.pi4-dashboard -L
 #
 # A user logs in and types a command in zsh; the dashboard must list them with that command,
 # draw on the screen (OCR finds the name), keep its sandbox, and the zsh hook must keep each
 # user's command file private and refuse a file someone else planted.
 { pkgs }:
 pkgs.testers.runNixOSTest {
-  name = "pi4-dash";
+  name = "pi4-dashboard";
   enableOCR = true;
 
   nodes.machine = { lib, ... }: {
@@ -18,35 +18,35 @@ pkgs.testers.runNixOSTest {
     users.users.alice = { isNormalUser = true; password = "testing"; shell = pkgs.zsh; };
     users.users.mallory = { isNormalUser = true; password = "testing"; shell = pkgs.zsh; };
     # No SPI panel here: draw on the VM's own screen, started at boot instead of by udev.
-    systemd.services.pi4-dash = {
+    systemd.services.pi4-dashboard = {
       wantedBy = [ "multi-user.target" ];
-      serviceConfig.ExecStart = lib.mkForce "${pkgs.callPackage ./. { }}/bin/pi4-dash --name dashtest --fb /dev/fb0";
+      serviceConfig.ExecStart = lib.mkForce "${pkgs.callPackage ./. { }}/bin/pi4-dashboard --name dashtest --fb /dev/fb0";
     };
     # Big-enough console font isn't needed; keep the kernel console quiet over the dashboard.
     boot.kernelParams = [ "quiet" "vt.global_cursor_default=0" ];
   };
 
   testScript = ''
-    machine.wait_for_unit("pi4-dash.service")
-    machine.wait_until_succeeds("journalctl -u pi4-dash | grep -q 'framebuffer'", timeout=60)
+    machine.wait_for_unit("pi4-dashboard.service")
+    machine.wait_until_succeeds("journalctl -u pi4-dashboard | grep -q 'framebuffer'", timeout=60)
 
     with subtest("a login session and its last command reach the dashboard"):
         # A real PAM login (logind session) that stays open.
         machine.succeed("systemd-run --unit alice-session -p PAMName=login -p User=alice sleep 600")
         # What zsh's preexec does when alice types a command interactively.
-        machine.succeed("su - alice -c \"zsh -i -c '_pi4_dash_preexec \\\"cargo build --release\\\"'\"")
-        out = machine.succeed("stat -c '%a %U %G' /run/pi4-dash/last/alice")
-        assert out.split() == ["640", "alice", "pi4-dash-last"], out
-        machine.fail("su - mallory -c 'cat /run/pi4-dash/last/alice'")
+        machine.succeed("su - alice -c \"zsh -i -c '_pi4_dashboard_preexec \\\"cargo build --release\\\"'\"")
+        out = machine.succeed("stat -c '%a %U %G' /run/pi4-dashboard/last/alice")
+        assert out.split() == ["640", "alice", "pi4-dashboard-last"], out
+        machine.fail("su - mallory -c 'cat /run/pi4-dashboard/last/alice'")
         print(machine.wait_until_succeeds(
-            "pi4-dash --print --once | grep -E 'user alice sessions 1 .*last-command \"cargo build --release\"'",
+            "pi4-dashboard --print --once | grep -E 'user alice sessions 1 .*last-command \"cargo build --release\"'",
             timeout=30))
 
     with subtest("a file planted under someone else's name is never written or shown"):
-        machine.succeed("su - mallory -c 'echo fake > /run/pi4-dash/last/bob; chmod 666 /run/pi4-dash/last/bob'")
+        machine.succeed("su - mallory -c 'echo fake > /run/pi4-dashboard/last/bob; chmod 666 /run/pi4-dashboard/last/bob'")
         machine.succeed("useradd -m -s ${pkgs.zsh}/bin/zsh bob")
-        machine.succeed("su - bob -c \"zsh -i -c '_pi4_dash_preexec secret-command'\"")
-        assert machine.succeed("cat /run/pi4-dash/last/bob").strip() == "fake"
+        machine.succeed("su - bob -c \"zsh -i -c '_pi4_dashboard_preexec secret-command'\"")
+        assert machine.succeed("cat /run/pi4-dashboard/last/bob").strip() == "fake"
 
     with subtest("it draws on the screen"):
         machine.screenshot("dashboard")
@@ -54,8 +54,8 @@ pkgs.testers.runNixOSTest {
         machine.wait_for_text("dashtest", timeout=120)  # the title (izels-pi4 also appears in a hint)
 
     with subtest("sandboxed: no root, read-only system"):
-        uid = machine.succeed("systemctl show -p MainPID --value pi4-dash | xargs -I{} stat -c %u /proc/{}").strip()
+        uid = machine.succeed("systemctl show -p MainPID --value pi4-dashboard | xargs -I{} stat -c %u /proc/{}").strip()
         assert uid != "0", uid
-        machine.succeed("systemctl show pi4-dash -p ProtectSystem | grep -q strict")
+        machine.succeed("systemctl show pi4-dashboard -p ProtectSystem | grep -q strict")
   '';
 }

@@ -5,10 +5,10 @@
 //!   ┌ izels-pi4 ▮81% ────────┐ 14:32:07        ┌ izels-pi4      ▮81% ┐
 //!   │ CPU │ GPU │ MEM │ DISK   │                │ 14:32:07   Sun 29 Nov │
 //!   │ WI-FI          │ BLUETOOTH│                │ CPU      │ GPU       │
-//!   │ USERS (fills the rest)   │                │ MEM      │ DISK      │
+//!   │ USERS + REMOTE (the rest)│                │ MEM      │ DISK      │
 //!                                               │ WI-FI                │
 //!                                               │ BLUETOOTH            │
-//!                                               │ USERS (the rest)     │
+//!                                               │ USERS + REMOTE       │
 //!
 //! Colours: the "Parrots of Paradise" base16 scheme (static/parrots-of-paradise.yaml), the
 //! same as the terminal and tmux.
@@ -446,42 +446,57 @@ fn bluetooth(c: &mut Canvas, f: &mut Fonts, r: Box2, b: &Bluetooth) {
 fn users(c: &mut Canvas, f: &mut Fonts, r: Box2, s: &Snapshot) {
     let a = frame(c, f, r, "USERS");
     let sessions: usize = s.users.iter().map(|u| u.sessions).sum();
-    let summary = format!(
+    let mut summary = format!(
         "{} {} · {} {}",
         s.users.len(),
         if s.users.len() == 1 { "user" } else { "users" },
         sessions,
         if sessions == 1 { "session" } else { "sessions" }
     );
+    if !s.links.is_empty() {
+        summary += &format!(" · {} remote", s.links.len());
+    }
     let sw = c.measure(f, &summary, 10.0, false);
     c.text(f, r.x + r.w - PAD - sw, r.y + 5.0, &summary, 10.0, false, MUTED);
-    if s.users.is_empty() {
+    if s.users.is_empty() && s.links.is_empty() {
         c.text(f, a.x, a.y + 2.0, "nobody logged in", 12.0, false, MUTED);
         return;
     }
     let has_cmd: Vec<bool> = s.users.iter().map(|u| u.last_command.is_some()).collect();
-    let (shown, cmds) = plan_rows(&has_cmd, a.h + 4.0);
+    let plan = plan_rows(&has_cmd, s.links.len(), a.h + 4.0);
     let mut y = a.y;
-    for (u, &cmd) in s.users.iter().zip(&cmds) {
+    for (u, &cmd) in s.users.iter().zip(&plan.cmds) {
         user_row(c, f, a, y, u, s.now_unix, cmd);
         y += LINE + if cmd { CMD } else { 0.0 };
     }
-    if shown < s.users.len() {
-        c.text(f, a.x, y, &format!("+{} more", s.users.len() - shown), 11.0, false, MUTED);
+    for l in s.links.iter().take(plan.links) {
+        link_row(c, f, a, y, l);
+        y += LINE;
     }
 }
 
 const LINE: f32 = 17.0;
 const CMD: f32 = 14.0;
 
-/// Which user rows fit in `avail` (most recently active first): everyone on one line if
-/// possible (else as many as fit, plus a "+N more" line), then their last command under as
-/// many of them as still fit. Returns (rows shown, command line under each shown row).
-fn plan_rows(has_cmd: &[bool], avail: f32) -> (usize, Vec<bool>) {
+#[derive(Debug, PartialEq)]
+struct Rows {
+    users: usize,
+    links: usize,
+    /// Last command under each shown user.
+    cmds: Vec<bool>,
+}
+
+/// What fits in `avail`, one line each, by priority: the most recently active user, the
+/// remote links, the other users, then users' last commands with the room left. (The card's
+/// header counts users, sessions and links, so nothing hidden goes unmentioned.)
+fn plan_rows(has_cmd: &[bool], links: usize, avail: f32) -> Rows {
     let n = has_cmd.len();
-    let shown = if n as f32 * LINE <= avail { n } else { (((avail - LINE) / LINE).floor().max(1.0) as usize).min(n) };
-    let mut used = shown as f32 * LINE + if shown < n { LINE } else { 0.0 };
-    let cmds = has_cmd[..shown]
+    let fit = (avail / LINE).floor().max(1.0) as usize;
+    let first = n.min(1);
+    let shown_links = links.min(fit - first);
+    let users = first + (n - first).min(fit - first - shown_links);
+    let mut used = (users + shown_links) as f32 * LINE;
+    let cmds = has_cmd[..users]
         .iter()
         .map(|&c| {
             let fits = c && used + CMD <= avail;
@@ -491,7 +506,50 @@ fn plan_rows(has_cmd: &[bool], avail: f32) -> (usize, Vec<bool>) {
             fits
         })
         .collect();
-    (shown, cmds)
+    Rows { users, links: shown_links, cmds }
+}
+
+/// A remote device: route marker, name, what it uses, route + round trip, what we send it.
+///   ● omnibook   moonlight ssh   hotspot 4 ms    ↑1.2 MB/s
+///   ○ fairphone6 vnc ssh         relay mad 52 ms
+/// Filled dot = a direct path (hotspot, LAN, Tailscale peer-to-peer), hollow = relayed;
+/// green/yellow/orange by round trip, so shape and colour both tell it.
+fn link_row(c: &mut Canvas, f: &mut Fonts, a: Box2, y: f32, l: &Link) {
+    let narrow = a.w < 360.0;
+    let (c_how, c_route) =
+        if narrow { (a.x + a.w * 0.29, a.x + a.w * 0.64) } else { (a.x + a.w * 0.27, a.x + a.w * 0.55) };
+    let col = link_color(l);
+    let (cx, cy) = (a.x + 3.5, y + 8.0);
+    c.dot(cx, cy, 3.5, col);
+    if matches!(l.route, Route::Relay(_) | Route::Unknown) {
+        c.dot(cx, cy, 2.0, CARD); // hollow ring: relayed
+    }
+    c.text_fit(f, a.x + 11.0, y, &l.name, 12.0, true, TEXT, c_how - a.x - 17.0);
+    let apps = if l.apps.is_empty() { "–".to_string() } else { l.apps.join(" ") };
+    c.text_fit(f, c_how, y + 1.0, &apps, 11.0, false, PURPLE, c_route - c_how - 6.0);
+    let route = match l.rtt_ms {
+        Some(ms) if ms < 10.0 => format!("{} {ms:.1} ms", l.route.word()),
+        Some(ms) => format!("{} {ms:.0} ms", l.route.word()),
+        None => l.route.word(),
+    };
+    // The rate only on wide screens, and only while something flows.
+    let rate = (!narrow && l.tx_bps >= 1_000.0).then(|| format!("↑{}", fmt::rate(l.tx_bps)));
+    let rw = rate.as_deref().map(|t| c.measure(f, t, 11.0, false)).unwrap_or(0.0);
+    c.text_fit(f, c_route, y + 1.0, &route, 11.0, false, col, a.x + a.w - c_route - rw - 6.0);
+    if let Some(t) = rate {
+        c.text(f, a.x + a.w - rw, y + 1.0, &t, 11.0, false, CYAN);
+    }
+}
+
+/// Green: close (< 30 ms) on a direct path; yellow: relayed or 30-100 ms; orange: slower.
+pub fn link_color(l: &Link) -> Rgb {
+    let relayed = matches!(l.route, Route::Relay(_) | Route::Unknown);
+    match l.rtt_ms {
+        Some(ms) if ms >= 100.0 => ORANGE,
+        Some(ms) if ms >= 30.0 => YELLOW,
+        _ if relayed => YELLOW,
+        _ => GREEN,
+    }
 }
 
 fn user_row(c: &mut Canvas, f: &mut Fonts, a: Box2, y: f32, u: &User, now: u64, with_cmd: bool) {
@@ -560,14 +618,43 @@ mod tests {
 
     #[test]
     fn user_rows_shed_commands_before_users() {
+        let r = r3;
         // Room for everything: everyone, with commands.
-        assert_eq!(plan_rows(&[true, true], 100.0), (2, vec![true, true]));
+        assert_eq!(plan_rows(&[true, true], 0, 100.0), r(2, 0, vec![true, true]));
         // Two one-liners fit (34) + one command (48): the most recent user keeps theirs.
-        assert_eq!(plan_rows(&[true, true], 50.0), (2, vec![true, false]));
-        // Too many users: one line kept for "+N more", no commands.
-        assert_eq!(plan_rows(&[true, true, true, true], 40.0), (1, vec![false]));
-        assert_eq!(plan_rows(&[false, true], 48.0), (2, vec![false, true]));
-        assert_eq!(plan_rows(&[], 10.0), (0, vec![]));
+        assert_eq!(plan_rows(&[true, true], 0, 50.0), r(2, 0, vec![true, false]));
+        // Too many users: as many as fit, no commands.
+        assert_eq!(plan_rows(&[true, true, true, true], 0, 40.0), r(2, 0, vec![false, false]));
+        assert_eq!(plan_rows(&[false, true], 0, 48.0), r(2, 0, vec![false, true]));
+        assert_eq!(plan_rows(&[], 0, 10.0), r(0, 0, vec![]));
+    }
+
+    #[test]
+    fn links_come_before_other_users_and_commands() {
+        // The landscape panel's users card (74): 1 user + 2 links + the command fit.
+        assert_eq!(plan_rows(&[true], 2, 74.0), r3(1, 2, vec![true]));
+        // A bit less room: the command goes, the links stay.
+        assert_eq!(plan_rows(&[true], 2, 60.0), r3(1, 2, vec![false]));
+        // The portrait panel's small card (2 lines): the active user and one link.
+        assert_eq!(plan_rows(&[true, true], 2, 40.0), r3(1, 1, vec![false]));
+        // Many links: the first user stays, links fill the rest.
+        assert_eq!(plan_rows(&[true, true], 5, 74.0), r3(1, 3, vec![false]));
+        // Links only (nobody logged in locally, someone streaming).
+        assert_eq!(plan_rows(&[], 2, 74.0), r3(0, 2, vec![]));
+    }
+
+    fn r3(users: usize, links: usize, cmds: Vec<bool>) -> Rows {
+        Rows { users, links, cmds }
+    }
+
+    #[test]
+    fn link_colours() {
+        let l = |route, rtt_ms| Link { route, rtt_ms, ..Default::default() };
+        assert_eq!(link_color(&l(Route::Hotspot, Some(4.0))), GREEN);
+        assert_eq!(link_color(&l(Route::Relay("mad".into()), Some(20.0))), YELLOW);
+        assert_eq!(link_color(&l(Route::Direct, Some(45.0))), YELLOW);
+        assert_eq!(link_color(&l(Route::Lan, Some(180.0))), ORANGE);
+        assert_eq!(link_color(&l(Route::Lan, None)), GREEN);
     }
 
     #[test]

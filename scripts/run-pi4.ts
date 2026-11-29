@@ -799,14 +799,14 @@ async function bitboxChecks(t: Target) {
  *  Hyprland never sees it), the dashboard and its udev start rule are in place, the shells'
  *  last-command directory is private. No panel (VM): the dashboard stays idle, never fails. */
 async function screenChecks(t: Target) {
-  // The VM's root shell exists from early boot: /run/pi4-dash comes from tmpfiles setup.
+  // The VM's root shell exists from early boot: /run/pi4-dashboard comes from tmpfiles setup.
   await waitActive(t, ["systemd-tmpfiles-setup"], 900);
   const [, o] = await t.sh(
-    "systemctl cat pi4-dash >/dev/null 2>&1 && echo unit; " +
-      "grep -Rl 'SYSTEMD_WANTS.*pi4-dash' /etc/udev/rules.d/ 2>/dev/null | wc -l; " +
+    "systemctl cat pi4-dashboard >/dev/null 2>&1 && echo unit; " +
+      "grep -Rl 'SYSTEMD_WANTS.*pi4-dashboard' /etc/udev/rules.d/ 2>/dev/null | wc -l; " +
       "grep -Rh 'blacklist ili9486' /etc/modprobe.d/ 2>/dev/null | wc -l; " + // -R: nixos.conf is a symlink
-      "stat -c '%a %G' /run/pi4-dash/last 2>/dev/null || echo missing; " +
-      "systemctl is-active pi4-dash; systemctl is-failed pi4-dash; " +
+      "stat -c '%a %G' /run/pi4-dashboard/last 2>/dev/null || echo missing; " +
+      "systemctl is-active pi4-dashboard; systemctl is-failed pi4-dashboard; " +
       "for f in /sys/class/graphics/fb*/name; do cat $f; done 2>/dev/null | grep -c '^fb_ili' || true",
     30,
   );
@@ -815,14 +815,14 @@ async function screenChecks(t: Target) {
     report(null, `[${t.tag}] MHS screen dashboard`, "not enabled in this image");
     return;
   }
-  report(Number(rule) > 0 && Number(bl) > 0 && dir === "3733 pi4-dash-last",
+  report(Number(rule) > 0 && Number(bl) > 0 && dir === "3733 pi4-dashboard-last",
          `[${t.tag}] MHS screen: dashboard + udev start rule, DRM ili9486 blacklisted, private command dir`,
          `rule=${rule} blacklist=${bl} dir=${dir}`);
   if (Number(panels) > 0) {
-    report(active === "active", `[${t.tag}] MHS screen: panel framebuffer present, pi4-dash drawing on it`, active);
+    report(active === "active", `[${t.tag}] MHS screen: panel framebuffer present, pi4-dashboard drawing on it`, active);
   } else {
     report(failed !== "failed" ? (t.real ? null : true) : false,
-           `[${t.tag}] MHS screen: no panel here, pi4-dash idle (not failed)`, `${active}/${failed}`);
+           `[${t.tag}] MHS screen: no panel here, pi4-dashboard idle (not failed)`, `${active}/${failed}`);
   }
 }
 

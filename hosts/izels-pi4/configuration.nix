@@ -11,8 +11,9 @@
     ../../modules/raspberry-pi/bt-access.nix # pi4.bluetooth.access: phone pairing, serial console, SSH over Bluetooth
     ../../modules/raspberry-pi/vnc.nix # pi4.vnc: the Hyprland desktop over VNC (localhost, via SSH)
     ../../modules/raspberry-pi/desktop-session.nix # pi4.desktop.alwaysOn: boot into a locked Hyprland
-    ../../modules/raspberry-pi/mhs-screen.nix # pi4.screen: MHS SPI screen + pi4-dash dashboard
+    ../../modules/raspberry-pi/mhs-screen.nix # pi4.screen: MHS SPI screen + pi4-dashboard dashboard
     ../../modules/raspberry-pi/tailscale-join.nix # Tailscale, joining by itself with a key from pi4-flash
+    ../../modules/raspberry-pi/remote.nix # pi4-hotspot, pi4-links, mosh, tailnet dev servers
   ];
 
   disabledModules = [
@@ -120,9 +121,10 @@
   # deploys (`make pi4-deploy`) build for a btrfs root too. images.pi4-nas stays ext4 (flake.nix).
   pi4.rootFs = "btrfs";
 
-  # MHS 3.5" SPI screen on the GPIO header, showing the pi4-dash dashboard (starts when the
+  # MHS 3.5" SPI screen on the GPIO header, showing the pi4-dashboard dashboard (starts when the
   # panel appears; harmless without one). Other MHS boards: pi4.screen.model.
   pi4.screen.enable = true;
+  pi4.screen.rotate = 270; # landscape, flipped: the Pi stands with its power cable on top
   pi4.xrGlasses.enable = true; # small: prebuilt XRLinuxDriver, see modules/raspberry-pi/xr-glasses.nix
   # Sunshine host + moonlight-embedded client, Tailscale-only (modules/raspberry-pi/streaming.nix).
   # Off in the default images (large cross build; software encoding on the Pi 4). On in
@@ -262,6 +264,24 @@
   };
 
   environment.systemPackages = with pkgs; [
+    # `pi4-wifi`: join a network from any text console, also the Bluetooth serial one (nmtui
+    # needs a real terminal): lists networks numbered, pick one, type its password. Known
+    # networks (the default profile too) stay and keep connecting on their own.
+    (writeShellScriptBin "pi4-wifi" ''
+      nmcli dev wifi rescan 2>/dev/null; sleep 3
+      mapfile -t nets < <(nmcli -t -f SIGNAL,SECURITY,SSID dev wifi list | awk -F: '$3 != "" && !seen[$3]++' | sort -t: -k1 -nr)
+      [ ''${#nets[@]} -gt 0 ] || { echo "no networks found"; exit 1; }
+      i=1
+      for n in "''${nets[@]}"; do
+        IFS=: read -r sig sec ssid <<<"$n"
+        printf '%2d) %-32s %3s%%  %s\n' "$i" "$ssid" "$sig" "''${sec:-open}"
+        i=$((i + 1))
+      done
+      read -rp "Network number (Enter: cancel): " n
+      [ -n "$n" ] || exit 0
+      ssid=$(cut -d: -f3- <<<"''${nets[$((n - 1))]}")
+      nmcli --ask dev wifi connect "$ssid" && echo "connected; remembered for next time"
+    '')
     foot # terminal (Wayland-native, light: good fit for the Pi 4 GPU)
     tmux
     bluez # bluetoothctl
@@ -371,9 +391,13 @@
     enable = true;
     powerOnBoot = true;
   };
-  # Paired to the Quest 3 as "Bluetooth 5.1 Keyboard" (classic BR/EDR). First time: put it in
-  # pairing mode near the Pi; it pairs + trusts itself, then reconnects on its own afterwards.
-  pi4.bluetooth.autoPair = [ "E6:7A:00:00:2C:8E" ];
+  # Paired by address (classic BR/EDR, read from the Quest 3's bonds). First time: put the device
+  # in pairing mode near the Pi; it pairs + trusts itself, then reconnects on its own afterwards
+  # (nudged at most once a minute while it's on and not connected).
+  pi4.bluetooth.autoPair = [
+    "E6:7A:00:00:2C:8E" # "Bluetooth 5.1 Keyboard" (its Quest channel)
+    "78:20:2E:0C:40:FC" # "JBL Tune Beam 2" headphones (multipoint: Pi + phone/Quest at once)
+  ];
   # Phone → Pi over Bluetooth with no setup: pair within 5 min of boot, then serial console,
   # `ssh izelnakri@10.44.0.1` over Bluetooth networking, or the phone as a keyboard.
   pi4.bluetooth.access.enable = true;
@@ -418,7 +442,7 @@
         for f in /sys/class/graphics/fb*/name; do echo "$f: $(cat $f)"; done
         lsmod | grep -iE 'fbtft|fb_ili|ili9486|spi|ads7846' 2>&1
         dmesg | grep -iE 'spi|fbtft|ili94|ads7846|graphics fb|fb[0-9]' | tail -40
-        journalctl -b -u pi4-dash -o short-monotonic --no-pager 2>&1 | tail -20
+        journalctl -b -u pi4-dashboard -o short-monotonic --no-pager 2>&1 | tail -20
         echo "== DisplayLink: outputs, DisplayLinkManager"
         for c in /sys/class/drm/card*-*/status; do echo "$c: $(cat $c)"; done
         journalctl -b -u dlm -o short-monotonic --no-pager 2>&1 | tail -20
@@ -489,6 +513,9 @@
   };
   # Flakes only (deploys use this repo): no nix-channel, whose first-boot setup is wasted work.
   nix.channel.enable = false;
+  # Generic Linux binaries (mason's LSPs and debug adapters in nvim, prebuilt tools) run as on
+  # any distro. Same as the omnibook.
+  programs.nix-ld.enable = true;
 
   services.timesyncd.enable = true;
 

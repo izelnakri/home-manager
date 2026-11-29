@@ -1,13 +1,13 @@
 # Rust tools for the Raspberry Pi 4 image (hosts/izels-pi4):
 #   bt-access        Bluetooth access with zero setup on the Pi: pairing window + agent, serial
 #                    console (RFCOMM/SPP) and SSH over Bluetooth networking (PAN/NAP).
-#   pi4-dash         Status dashboard for the small SPI screen (MHS 3.5"): clock, users, CPU/GPU/
+#   pi4-dashboard         Status dashboard for the small SPI screen (MHS 3.5"): clock, users, CPU/GPU/
 #                    memory/disk, Wi-Fi, Bluetooth. Flexbox layout (taffy), straight to /dev/fbN.
 #   viture-core      VITURE XR glasses head tracking for Monado (C ABI over VITURE's SDK).
 #   viture-sdk-mock  Stand-in for VITURE's closed libglasses.so, for tests without glasses.
 [workspace]
 resolver = "2"
-members = ["crates/bt-access", "crates/pi4-dash", "crates/viture-core", "crates/viture-sdk-mock"]
+members = ["crates/bt-access", "crates/pi4-dashboard", "crates/viture-core", "crates/viture-sdk-mock"]
 
 [workspace.package]
 edition = "2021"

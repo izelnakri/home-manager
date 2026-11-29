@@ -202,13 +202,16 @@
       #                  over the Bluetooth serial console
       #   pi4-services   NixOS VM (~2 min): the Pi's services + Home Manager natively; no failed
       #                  units, autologin, sd diag, Tailscale join idle, Bluetooth up (fast tier)
-      #   pi4-dash       NixOS VM: the SPI-screen dashboard on the VM's framebuffer: a login and
+      #   pi4-hotspot    NixOS VM: two virtual radios; a "phone" joins pi4-hotspot, gets DHCP,
+      #                  reaches SSH + a dev server, shows in pi4-links as "hotspot"
+      #   pi4-dashboard       NixOS VM: the SPI-screen dashboard on the VM's framebuffer: a login and
       #                  its last command show up (OCR), command files stay private, sandboxed
       checks.x86_64-linux = {
         pi4-rust = self.packages.x86_64-linux.pi4-rust;
         bt-access = import ./pkgs/pi4-rust/bt-access-test.nix { pkgs = x86Pkgs; };
-        pi4-dash = import ./pkgs/pi4-rust/pi4-dash-test.nix { pkgs = x86Pkgs; };
+        pi4-dashboard = import ./pkgs/pi4-rust/pi4-dashboard-test.nix { pkgs = x86Pkgs; };
         pi4-services = import ./tests/pi4-services.nix { pkgs = x86Pkgs; inherit inputs; };
+        pi4-hotspot = import ./tests/pi4-hotspot.nix { pkgs = x86Pkgs; inherit inputs; };
         monado-viture = import ./pkgs/monado-viture/test.nix {
           pkgs = x86Pkgs;
           monado-viture = self.packages.x86_64-linux.monado-viture;

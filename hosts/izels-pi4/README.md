@@ -24,8 +24,12 @@ sudo make pi4-flash DEV=/dev/sdc ROOTFS=btrfs-full  # btrfs + DisplayLink + Suns
 lsblk -o NAME,LABEL,FSTYPE /dev/sdc            # NIXOS_SD shows ext4 / btrfs
 ```
 
-If you run the btrfs card, set `pi4.rootFs = "btrfs";` in `configuration.nix` before any
-`make pi4-deploy` (deploys must match the card's root filesystem).
+Reflashing keeps the Pi's identity: before writing, `pi4-flash` copies the old card's
+Bluetooth bonds, Tailscale node, SSH host key and Wi-Fi networks (`scripts/pi4-identity.sh`,
+held in root-only `/run` meanwhile) and puts them on the new card. So the keyboard and phone
+reconnect, `izels-pi4` stays the same Tailscale device (no `izels-pi4-1`), SSH sees the same
+host. A brand-new card: nothing to keep (pair/join once). Deploys build for btrfs
+(`pi4.rootFs = "btrfs"` in the host config, matching the card).
 
 ## First-boot test plan (no laptop needed)
 
@@ -57,7 +61,9 @@ real Pi in seconds (from any machine with this repo).
   Config: `/etc/hypr/hyprland.lua` (ported from `static/.config/hypr/hyprland.lua`;
   `~/.config/hypr/hyprland.lua` overrides it). SUPER+Return/Q = foot, SUPER+R = nmtui,
   SUPER+M = exit. Ctrl+Alt+F2 = text console with a normal `login:`.
-- Wi-Fi: `nmtui` or `nmcli dev wifi connect "<SSID>" --ask` (no sudo needed).
+- Wi-Fi: **`pi4-wifi`** (any console, also the Bluetooth serial one: numbered list, pick, type
+  the password), or `nmtui` on a real terminal, or `nmcli dev wifi connect "<SSID>" --ask`.
+  No sudo needed. Joined networks are remembered; the default profile stays.
 - Bluetooth: `bluetoothctl` → `power on`, `scan on`.
 - Bluetooth keyboards and mice: within 5 min of boot (or after `bt-visible`), put one in pairing
   mode near the Pi: it's paired (no passkey), trusted and connected by itself, and reconnects
@@ -93,7 +99,7 @@ Bluetooth, `hyprctl` needs the session first: `export HYPRLAND_INSTANCE_SIGNATUR
 | BitBox02 | plug in; open a web wallet (BitBoxApp web / Rabby) | wallet finds the device | `$ systemctl status bitbox-bridge`; `$ ss -ltn \| grep 8178` (listening) |
 | DisplayLink adapter | plug in any time (also logged in), screen on its HDMI | second screen joins Hyprland within a few seconds | `$ systemctl status dlm` (udev starts it); `$ journalctl -u dlm`; `$ lsmod \| grep evdi`; `hyprctl monitors`; if the screen stays dark: SUPER+M (Hyprland restarts locked, picks it up) |
 | Moonlight (full image) | `https://izels-pi4:47990` → pair PIN from Moonlight | desktop streams ~720p30 | `$ journalctl --user -u sunshine -f` ("waiting for Hyprland" until unlocked desktop exists) |
-| MHS screen (after the dashboard deploy) | screen on the GPIO header (pin 1 = the corner pin near the SD card side), boot | dashboard within ~1 min of boot; clock ticks; your login + last command appear | `$ journalctl -u pi4-dash`; `$ cat /sys/class/graphics/fb*/name` (expect `fb_ili9486`); `$ dmesg \| grep -i -E 'fbtft\|ili9486\|spi'`; colours wrong/garbled: try `pi4.screen.model` |
+| MHS screen (after the dashboard deploy) | screen on the GPIO header (pin 1 = the corner pin near the SD card side), boot | dashboard within ~1 min of boot; clock ticks; your login + last command appear | `$ journalctl -u pi4-dashboard`; `$ cat /sys/class/graphics/fb*/name` (expect `fb_ili9486`); `$ dmesg \| grep -i -E 'fbtft\|ili9486\|spi'`; colours wrong/garbled: try `pi4.screen.model` |
 | Quest 3 | AVNC + Termux panels, Bluetooth keyboard paired with the Quest | several Pi windows side by side | same as AVNC row; Limbo emulation below for testing without the Pi |
 
 All of it at once from a laptop (or Termux with the repo): `make run-pi4 ARGS="--ssh izels-pi4"`.
@@ -120,6 +126,9 @@ when the panel's framebuffer appears (and does nothing on a Pi without one).
 - Landscape (480x320) or portrait (any taller screen) layouts, scaled to the screen (the same
   binary runs on a phone-sized framebuffer). Clock, name: `pi4.screen.name`.
 
+Orientation: `pi4.screen.rotate = 270` in the host config (landscape with the Pi's power cable
+on top; 90 = the other way round, 0/180 portrait). Takes effect after a reboot (device tree).
+
 Driver: the vendor's (goodtft LCD-show, newest release, Mar 2024) init sequence and settings
 as a device-tree overlay for the mainline kernel's fbtft driver. Default model **MHS-3.5"**;
 if yours says otherwise on its back: `pi4.screen.model = "mhs35ips" | "mhs395" | "mhs35b" |
@@ -127,19 +136,22 @@ if yours says otherwise on its back: `pi4.screen.model = "mhs35ips" | "mhs395" |
 It can't disturb the rest: the panel is a plain framebuffer (Hyprland, VNC, Sunshine only use
 DRM cards), the HDMI console stays on HDMI, the touch layer is ignored by the desktop.
 
-Dashboard: `pkgs/pi4-rust/crates/pi4-dash` (Rust: flexbox layout via taffy, fontdue text,
+Dashboard: `pkgs/pi4-rust/crates/pi4-dashboard` (Rust: flexbox layout via taffy, fontdue text,
 straight to /dev/fbN, only changed rows sent over SPI; unprivileged throwaway user). Try it
-anywhere: `pi4-dash --print --once` (data as text), `pi4-dash --demo --once --out x.ppm`.
-Tested: `nix build .#checks.x86_64-linux.pi4-dash -L` (VM: real framebuffer, OCR, a login +
+anywhere: `pi4-dashboard --print --once` (data as text), `pi4-dashboard --demo --once --out x.ppm`.
+Tested: `nix build .#checks.x86_64-linux.pi4-dashboard -L` (VM: real framebuffer, OCR, a login +
 its command shown, command files private, sandbox).
 
 ## Your shell: Home Manager (`home/pi4.nix`) + diagnostics (`sd diag`)
 
 `home/pi4.nix` is the Pi's whole user config in one file (built with the system, so
 `make pi4-deploy` updates it): zsh (vi keys, history, the omnibook's prompt + @host,
-suggestions/highlighting on real terminals only), git, tmux (the omnibook's `tmux.conf` +
-theme), fzf (Ctrl+R), direnv + nix-direnv (`use flake` dev shells), `sd` with the same
-`~/scripts` tree as the omnibook. It reuses the files in `static/`, so improving one improves
+suggestions/highlighting on real terminals only), git + delta (`home/git.nix`, the omnibook's,
+shared), tmux (the omnibook's `tmux.conf` + theme), fzf (Ctrl+R), direnv + nix-direnv
+(`use flake` dev shells), `sd` with the same `~/scripts` tree, **nvim** with the omnibook's
+config (`static/.config/nvim`, copied writable at each deploy; plugins install on first start,
+with gcc/make/rg/fd/unzip for them and nix-ld for mason's binaries), **pass**, **brave**.
+pass: once, import your GPG key (`gpg --import`) and clone your store to `~/.password-store`. It reuses the files in `static/`, so improving one improves
 both machines; the omnibook's `users/izelnakri/default.nix` is unchanged.
 
 Diagnostics, one script per area (`static/scripts/diag/`, plain bash: the Pi, Limbo on the
@@ -161,14 +173,96 @@ PipeWire/WirePlumber (`modules/raspberry-pi/audio.nix`): HDMI audio + Bluetooth 
 connect; `bt-pair --find <name>` only prints the MAC). Mic: `wpctl status` → `wpctl set-profile <id> <headset-head-unit…>`.
 Headphones are not in `autoPair` on purpose (it would keep reconnecting them away from your phone/laptop).
 
-## Streaming (Sunshine host + Moonlight client), Tailscale-only
+## Streaming (Sunshine host + Moonlight client)
 
-`pi4.streaming.sunshine.enable` / `pi4.streaming.moonlight.enable` (on in `images.pi4-nas-btrfs-full`).
-Sunshine starts with your login, waits for Hyprland (retries every 10 s; `journalctl --user -u sunshine`) and only listens through `tailscale0`.
-Pair: in Moonlight add host `izels-pi4`, open `https://izels-pi4:47990` (izelnakri / testing — change
-it there), enter the PIN. The mainline Pi 4 kernel has no HW H.264 encoder, so it's software x264
-(superfast/zerolatency): ~720p/30. For coding, `ssh izels-pi4` + tmux is faster than any stream.
-Client on the Pi: `moonlight pair <host>` / `moonlight stream <host>` (moonlight-embedded).
+On `images.pi4-nas-btrfs-full`. Sunshine starts with your login, waits for Hyprland, and
+accepts Moonlight through Tailscale (`pi4.streaming.sunshine.lan = true` also allows the local
+network, where Moonlight finds the Pi by itself; change the password first, see below).
+
+Pair a device once: Moonlight → add host `izels-pi4` → it shows a PIN → on the Pi (SSH or the
+serial console) `pi4-moonlight-pair 1234` (asks the streaming password, `testing` for now;
+change it at `https://izels-pi4:47990`). Then stream "Desktop". Software x264 (no HW encoder
+on the mainline Pi 4 kernel): ~720p/30. Client on the Pi: `moonlight pair|stream <host>`.
+
+Which app over which link:
+
+| | Bluetooth only | Local network | Tailscale (any network) |
+|---|---|---|---|
+| SSH | `ssh izelnakri@10.44.0.1` (phone: "Internet access" on), or the serial app | `izels-pi4.lan` | `izels-pi4` |
+| AVNC (desktop) | SSH tunnel to `10.44.0.1`, slow (~1-2 Mbit/s) | SSH tunnel to `izels-pi4.lan` | SSH tunnel to `izels-pi4` |
+| Moonlight | no (video needs ~10+ Mbit/s) | with `sunshine.lan = true` | yes |
+
+Over the internet without Tailscale: not offered (it would mean exposing SSH/VNC/streaming
+ports publicly, and campus networks don't forward ports anyway); Tailscale is that path.
+
+## Streaming & web development from other devices: the fastest path, and seeing it
+
+(`modules/raspberry-pi/remote.nix`; ✅ `checks.x86_64-linux.pi4-hotspot`: a virtual phone joins
+the hotspot, gets DHCP, reaches SSH + a dev server, shows in `pi4-links`.)
+
+**Routes, fastest first.** Every device picks one; the Pi's screen and `pi4-links` show which:
+
+| Route | What it means | How you get it | Address of the Pi |
+|---|---|---|---|
+| `hotspot` | your device is on the Pi's own Wi-Fi: 1 radio hop, no router, no internet needed | `pi4-hotspot on` on the Pi | `10.42.4.1` |
+| `lan` | same Wi-Fi/router (Tailscale or not) | both on the same network | `izels-pi4` (Tailscale) or `izels-pi4.lan` |
+| `direct` | Tailscale peer-to-peer across the internet | different networks that allow UDP | `izels-pi4` |
+| `relay xxx` | through a Tailscale relay (city code): works anywhere, slowest | networks that block UDP (campus, hotels) | `izels-pi4` |
+
+**See it:**
+- On the MHS screen, under USERS, one row per remote device:
+  `● omnibook  moonlight ssh  hotspot 3.8 ms  ↑1.1 MB/s`.
+  - A **filled dot** means a direct path. A **hollow ring** means relayed.
+  - **Colour** gives the round trip: green under 30 ms, yellow up to 100 ms (or relayed), orange slower.
+  - The ↑ rate is what the Pi sends that device; a running stream is typically 0.5–2 MB/s.
+- `pi4-links` on the Pi prints the same as text (works over SSH and the Bluetooth serial console).
+- From any other device: `tailscale ping izels-pi4` ("via 192.168.x.x" = direct, "via DERP" = relay).
+- Where the data comes from:
+  - Tailscale's local API: each device's path, plus a ping every 10 s;
+  - the kernel's TCP round-trip times: SSH, Moonlight setup, VNC through SSH, dev servers;
+  - the hotspot's DHCP leases.
+
+  Limit: a device without Tailscale that only uses UDP (Moonlight with `sunshine.lan = true`, mosh) shows up only while it's on the hotspot.
+
+**The Pi's own hotspot**, for when there's no Wi-Fi, a bad Wi-Fi, or you want the fastest link:
+```
+pi4-hotspot on         # Wi-Fi "izels-pi4" (5 GHz if allowed, else 2.4), prints password + QR code
+pi4-hotspot            # status: band, password, devices on it
+pi4-hotspot qr         # the join QR code again (phone camera → join)
+pi4-hotspot off        # back to the Pi's saved Wi-Fi networks
+pi4-hotspot password NEW
+```
+- **The password** is made on first use: 13 random characters. It's kept in NetworkManager, so it survives reflashes like the other Wi-Fi networks.
+- **Devices on the hotspot can reach every port** on `10.42.4.1`: SSH, mosh, Moonlight, dev servers. The hotspot password is the gate.
+- **Safety net:** if nobody joins within 10 minutes, it switches itself off.
+- **Started over SSH on Wi-Fi?** It warns you, finishes in the background, and you reconnect at `10.42.4.1`.
+- **While it's on, the Pi has no internet over Wi-Fi.** So there's no Tailscale either: use `10.42.4.1`.
+- **Moonlight:** add host `10.42.4.1`. A device already paired via Tailscale stays paired, because Sunshine knows the device, not the address.
+- **Phone as the hotspot instead** (the Pi joins it with `pi4-wifi`): the phone keeps mobile internet and the Pi gets it too. Pi ↔ phone is then one hop as well.
+
+**Best streaming, per app:**
+
+| App | Best for | Settings |
+|---|---|---|
+| **AVNC** (Android/Quest) | coding, terminals, static desktop: sharp text, light on the Pi | SSH tunnel to the route's address (table above); quality: medium, "Tight" encoding |
+| **Moonlight** / Artemis (Android/Quest), moonlight-qt (NixOS) | video, scrolling, animation | 1280×720, 30 fps, 5–10 Mbit/s; the Pi encodes in software, more just stutters. Fastest on `hotspot`/`lan` |
+| **mosh** + tmux | terminal work on flaky links: survives Wi-Fi drops, network changes, sleep; instant typing | `mosh izelnakri@izels-pi4` (or `@10.42.4.1`). Client: Termux `pkg install mosh`, NixOS `nix shell nixpkgs#mosh` |
+| **ssh** + tmux | terminal, everywhere | `ssh izelnakri@izels-pi4` |
+
+**Web development:**
+- Run dev servers on the Pi bound to all addresses (`vite --host`, `next dev -H 0.0.0.0`, `python -m http.server`).
+- Open them from any device:
+
+  | Device is on | Open |
+  |---|---|
+  | the tailnet | `http://izels-pi4:5173` |
+  | the hotspot | `http://10.42.4.1:5173` |
+  | the same LAN | open the port first, or use Tailscale |
+
+  - All ports are open on Tailscale: tailnet devices are yours.
+  - On other networks, only SSH and mosh are reachable.
+- HTTPS (needed for service workers, camera/mic, PWAs on phones):
+  `tailscale serve --bg --https=8443 5173` gives `https://izels-pi4.<tailnet>.ts.net:8443`, with a real certificate. Port 443 is taken by the Sunshine web UI.
 
 ## VITURE One XR glasses (`modules/raspberry-pi/xr-glasses.nix`, on by default)
 
@@ -347,7 +441,7 @@ FOSS control server later: Headscale (same client, `--login-server`).
 
 | Tier | Command | Time | Catches |
 |---|---|---|---|
-| 1. fast | `make pi4-test-fast` | ~2 min cold, seconds cached | Rust unit tests; native KVM NixOS VMs of the Pi's services + Home Manager (`tests/pi4-services.nix`: no failed units, nothing makes boot wait for a network, tty1 autologin, `sd diag`, Tailscale join idle without a key), the dashboard (OCR), Bluetooth pairing + serial login. Most changes stop here. |
+| 1. fast | `make pi4-test-fast` | ~2 min cold, seconds cached | Rust unit tests; native KVM NixOS VMs of the Pi's services + Home Manager, the hotspot + remote-links indicator (`tests/pi4-hotspot.nix`) (`tests/pi4-services.nix`: no failed units, nothing makes boot wait for a network, tty1 autologin, `sd diag`, Tailscale join idle without a key), the dashboard (OCR), Bluetooth pairing + serial login. Most changes stop here. |
 | 2. image | `make pi4-verify` | tier 1 + ~15 min | The image you flash (full) booted in emulated aarch64 QEMU: U-Boot → extlinux → kernel, DTB overlays, partitions, btrfs layout, first boot, ~85 checks. For boot chain / kernel / image changes, and before flashing. |
 | 3. real Pi | `make pi4-deploy` then `make run-pi4 ARGS="--ssh izels-pi4"` | minutes + seconds | Real hardware: HDMI, Wi-Fi, 8 GB, peripherals. Needs Tailscale (or `--ssh izels-pi4.lan`). |
 
@@ -364,7 +458,7 @@ the headset (`adb push ~/pi4-nas-limbo /sdcard/Download/`, check with `SHA256SUM
 
 Limbo → new machine: Architecture **ARM64** (aarch64), Machine **virt**, CPU **cortex-a72**,
 CPU cores **4**, RAM **3072 MB**; Kernel = `Image`, Initrd = `initrd`, Kernel params = the
-line in `cmdline.txt`; Hard disk A = `nixos-pi4-nas-btrfs.qcow2` (interface **virtio**);
+line in `cmdline.txt`; Hard disk A = `izels-pi4.qcow2` (interface **virtio**);
 Network **User** (NAT); Display **VNC** or SDL. Boot, wait (the device timeout is 30 min).
 What to check there: log in on the console as izelnakri / testing, then
 `sd diag all --save` (a report of what the emulated machine can do: CPU, memory, devices,

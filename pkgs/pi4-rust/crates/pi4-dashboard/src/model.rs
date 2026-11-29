@@ -138,6 +138,57 @@ pub struct Charts {
     pub battery: Vec<f32>,
 }
 
+/// How a remote device's traffic reaches this machine, best first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Route {
+    /// On this machine's own hotspot: one radio hop.
+    Hotspot,
+    /// Same local network (via its router/access point).
+    Lan,
+    /// Tailscale peer-to-peer across the internet.
+    Direct,
+    /// Through a Tailscale relay (region code, or "peer" for a peer relay): slowest.
+    Relay(String),
+    #[default]
+    Unknown,
+}
+
+impl Route {
+    pub fn rank(&self) -> u8 {
+        match self {
+            Route::Hotspot => 0,
+            Route::Lan => 1,
+            Route::Direct => 2,
+            Route::Relay(_) => 3,
+            Route::Unknown => 4,
+        }
+    }
+    pub fn word(&self) -> String {
+        match self {
+            Route::Hotspot => "hotspot".into(),
+            Route::Lan => "lan".into(),
+            Route::Direct => "direct".into(),
+            Route::Relay(r) => format!("relay {r}"),
+            Route::Unknown => "?".into(),
+        }
+    }
+}
+
+/// A device using this machine over the network right now (see links.rs).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Link {
+    pub name: String,
+    /// What it uses here: "moonlight", "vnc", "ssh", ":5173" (a dev server's port)...
+    pub apps: Vec<String>,
+    pub route: Route,
+    /// Round trip in milliseconds (Tailscale ping, or the TCP connection's own estimate).
+    pub rtt_ms: Option<f32>,
+    /// What this machine sends it / receives from it (Tailscale peers only).
+    pub tx_bps: f64,
+    pub rx_bps: f64,
+    pub tailscale: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub name: String,
@@ -151,6 +202,7 @@ pub struct Snapshot {
     pub net: Net,
     pub bt: Bluetooth,
     pub users: Vec<User>,
+    pub links: Vec<Link>,
     pub battery: Option<Battery>,
     /// Supply voltage sensor (the Pi's): Some(true) = fine, Some(false) = undervoltage.
     pub power_ok: Option<bool>,
@@ -216,6 +268,26 @@ impl Snapshot {
                     BtDevice { name: "Bluetooth 5.1 Keyboard".into(), battery_pct: None },
                 ],
             },
+            links: vec![
+                Link {
+                    name: "omnibook".into(),
+                    apps: vec!["moonlight".into(), "ssh".into()],
+                    route: Route::Hotspot,
+                    rtt_ms: Some(3.8),
+                    tx_bps: 1_150_000.0,
+                    rx_bps: 21_000.0,
+                    tailscale: true,
+                },
+                Link {
+                    name: "fairphone6".into(),
+                    apps: vec!["vnc".into(), "ssh".into()],
+                    route: Route::Relay("mad".into()),
+                    rtt_ms: Some(52.0),
+                    tx_bps: 96_000.0,
+                    rx_bps: 2_000.0,
+                    tailscale: true,
+                },
+            ],
             users: vec![
                 User {
                     name: "izelnakri".into(),

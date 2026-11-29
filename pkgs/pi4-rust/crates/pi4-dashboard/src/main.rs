@@ -1,15 +1,16 @@
-//! pi4-dash: a status dashboard for a small SPI screen (MHS 3.5", 480x320) on the Pi.
+//! pi4-dashboard: a status dashboard for a small SPI screen (MHS 3.5", 480x320) on the Pi.
 //!
-//!   pi4-dash                          draw on the SPI panel's framebuffer, once a second
-//!   pi4-dash --fb /dev/fb0            any framebuffer
-//!   pi4-dash --out shot.ppm --once    render one frame to a PPM image (--demo: sample data)
-//!   pi4-dash --print --once           the same data as text
+//!   pi4-dashboard                          draw on the SPI panel's framebuffer, once a second
+//!   pi4-dashboard --fb /dev/fb0            any framebuffer
+//!   pi4-dashboard --out shot.ppm --once    render one frame to a PPM image (--demo: sample data)
+//!   pi4-dashboard --print --once           the same data as text
 //!
-//! Fonts: --font/--font-bold or $PI4_DASH_FONT/$PI4_DASH_FONT_BOLD (the Nix package sets them).
+//! Fonts: --font/--font-bold or $PI4_DASHBOARD_FONT/$PI4_DASHBOARD_FONT_BOLD (the Nix package sets them).
 
 mod collect;
 mod fb;
 mod fmt;
+mod links;
 mod model;
 mod render;
 mod view;
@@ -41,8 +42,8 @@ fn args() -> Result<Args> {
         fb: None,
         out: None,
         name: hostname(),
-        font: std::env::var_os("PI4_DASH_FONT").map(PathBuf::from).unwrap_or_default(),
-        font_bold: std::env::var_os("PI4_DASH_FONT_BOLD").map(PathBuf::from).unwrap_or_default(),
+        font: std::env::var_os("PI4_DASHBOARD_FONT").map(PathBuf::from).unwrap_or_default(),
+        font_bold: std::env::var_os("PI4_DASHBOARD_FONT_BOLD").map(PathBuf::from).unwrap_or_default(),
         size: None,
         once: false,
         demo: false,
@@ -66,7 +67,7 @@ fn args() -> Result<Args> {
             "--demo" => a.demo = true,
             "--print" => a.print = true,
             "-h" | "--help" => {
-                println!("see the top of pkgs/pi4-rust/crates/pi4-dash/src/main.rs");
+                println!("see the top of pkgs/pi4-rust/crates/pi4-dashboard/src/main.rs");
                 std::process::exit(0);
             }
             _ => bail!("unknown argument {x}"),
@@ -93,6 +94,17 @@ fn print(s: &model::Snapshot) {
         "bt present {} powered {} alias {} paired {} connected {:?}",
         s.bt.present, s.bt.powered, s.bt.alias, s.bt.paired, devs
     );
+    for l in &s.links {
+        println!(
+            "link {} route {} rtt {} apps {} up {} down {}",
+            l.name,
+            l.route.word().replace(' ', "-"),
+            l.rtt_ms.map(|m| format!("{m:.1}ms")).unwrap_or("-".into()),
+            if l.apps.is_empty() { "-".into() } else { l.apps.join(",") },
+            fmt::rate(l.tx_bps).replace(' ', ""),
+            fmt::rate(l.rx_bps).replace(' ', ""),
+        );
+    }
     for u in &s.users {
         println!(
             "user {} sessions {} kinds {} since {} active {} locked {} last-command {:?}",
@@ -111,7 +123,7 @@ fn print(s: &model::Snapshot) {
 async fn main() -> Result<()> {
     let a = args()?;
     let mut fonts = render::Fonts::load(
-        &std::fs::read(&a.font).with_context(|| format!("font {:?} (set --font or $PI4_DASH_FONT)", a.font))?,
+        &std::fs::read(&a.font).with_context(|| format!("font {:?} (set --font or $PI4_DASHBOARD_FONT)", a.font))?,
         &std::fs::read(&a.font_bold).with_context(|| format!("bold font {:?}", a.font_bold))?,
     )?;
 
@@ -126,14 +138,15 @@ async fn main() -> Result<()> {
     };
     if let Some(s) = &screen {
         let moved = s.release_consoles();
-        eprintln!("pi4-dash: {}x{} framebuffer (fb{:?}), moved {moved} console(s) off it", s.width, s.height, s.index);
+        eprintln!("pi4-dashboard: {}x{} framebuffer (fb{:?}), moved {moved} console(s) off it", s.width, s.height, s.index);
     }
     let (w, h) = a.size.or(screen.as_ref().map(|s| (s.width, s.height))).unwrap_or((480, 320));
 
     let mut sampler = collect::Sampler::new(a.name.clone()).await;
     if !a.demo {
         sampler.sample().await; // first sample primes the rate counters
-        tokio::time::sleep(Duration::from_millis(500)).await;
+                                // (also gives the first Tailscale pings time to answer: ~5 ms direct, ~300 ms relayed)
+        tokio::time::sleep(Duration::from_millis(if a.once { 2100 } else { 500 })).await;
     }
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
