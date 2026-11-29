@@ -94,54 +94,54 @@ VITURE One's ids appears, and Monado picks the VITURE builder (head = "VITURE On
 On the Pi 4 the GPU is too weak for a stereo 3D compositor at 3840x1080, so the Pi image keeps
 the 2D desktop + head-mouse; the laptop (or the Quest 3) is the place for the 3D workspace.
 
-## Development setups: Quest 3, VITURE, phone
+## Development setups: boot the Pi, connect from anything (cable-free)
 
-The Pi is the machine you work *on* (SSH + tmux + nvim); the headset/glasses/phone is the screen.
-Status: ✅ verified here, ⏳ verified once you try it (needs your hands/hardware).
+Nothing to set up on the Pi. Status: ✅ verified (VM test or on the real Pi), ⏳ needs your
+hardware to confirm.
 
-**Meta Quest 3, multiple screens, works today (no build).** Horizon OS runs Android apps as
-side-by-side panels you can place around you:
-- *Termux* (installed on your Quest): `pkg install openssh tmux`, then `ssh izelnakri@pi4-nas.lan`
-  (or `izels-pi4` once Tailscale runs on both). ✅ The Quest reaches the Pi's SSH server over
-  Wi-Fi (checked via adb: `SSH-2.0-OpenSSH_10.6`). Open 2–3 Termux/browser panels = 2–3 screens.
-- *Brave/Quest browser* panel for docs, GitHub, the Sunshine web UI.
-- *Moonlight* (sideload the Android APK) panel to see the Pi's Hyprland desktop: needs Sunshine,
-  i.e. the `pi4-nas-btrfs-full` image. ⏳
-- Keyboard: the paired Bluetooth keyboard works with the Quest too.
-The VITURE cable does **not** work with a Quest: the Quest has no video input, only Wi-Fi
-streaming.
+**What the Pi does at boot** (default image):
+1. Logs `izelnakri` in on tty1 and starts Hyprland **locked** (hyprlock): the HDMI screen
+   shows a password field, like a login prompt (`pi4.desktop.alwaysOn`). No monitor? It
+   creates a virtual 1920x1080 screen so remote viewers still get a desktop.
+2. Shares that desktop over VNC on 127.0.0.1:5900 (only reachable through SSH).
+3. Is visible over Bluetooth as **izels-pi4** for 5 minutes (pairing without a code) and
+   joins known Wi-Fi. Tailscale needs one login, once per card: `sudo tailscale up
+   --hostname=izels-pi4` (do it over Bluetooth SSH if there's no screen); after that
+   `izels-pi4` works from anywhere. (Zero-touch would need a Tailscale auth key in the image's
+   secrets: not done, it's a credential.)
 
-**Quest 3 as a real 3D Monado/OpenXR display (Matthew Croughan's Stardust XR way).** WiVRn
-streams a Monado session to the Quest over Wi-Fi (its client is on your Quest). It needs a
-host with a GPU video encoder, so the repaired Omnibook, not the Pi 4. ⏳ Requires the server and
-headset WiVRn versions to match: the Quest has 26.11, NixOS 26.05 ships 26.6.2, unstable 26.9;
-either override `services.wivrn.package` to 26.11 on the laptop or install the matching client
-APK. Then run Stardust XR (`stardust-xr-server`, `stardust-xr-flatland` for 2D Wayland apps as 3D
-panels) on the laptop with terminals that SSH into the Pi. ALVR (also on your Quest) is the
-SteamVR route; Immersed (installed) has no ARM agent, so not for the Pi.
+**One app for screen + keyboard + mouse: AVNC** (Android: phone, Fold, Quest 3; FOSS, F-Droid
+or Play). Why AVNC over Moonlight on a Pi 4: VNC sends only the changed parts of the screen
+losslessly, so code stays sharp and the Pi stays cool; Moonlight sends video, and the Pi 4 has
+no usable hardware encoder (software x264: ~720p30, blurry small text, CPU pegged). Moonlight
+is better for video/animation, and from the laptop (hardware encoder). Setup once in AVNC:
+- New server → Host `127.0.0.1`, Port `5900` → enable **SSH tunnel**: SSH host
+  `izels-pi4` (Tailscale) or `pi4-nas.lan` (same Wi-Fi) or `10.44.0.1` (Bluetooth, see below),
+  user `izelnakri`, password (or key).
+- Connect → the lock screen → type your password → the desktop. Touch = mouse; the keyboard
+  button = keyboard; your Bluetooth keyboard works too (pair it with the phone/Quest).
+- Over Bluetooth only (no Wi-Fi anywhere): pair with izels-pi4 in the first 5 minutes after
+  boot, turn on "Internet access" for it, then use `10.44.0.1` as SSH host. Bluetooth carries
+  ~1–2 Mbit/s: fine for terminals/editors in VNC, slow for big redraws. ⏳
 
-**VITURE glasses.** Wired from the Pi: VITURE's HDMI→USB-C cable (see above): one big 1080p
-screen with Hyprland workspaces; head-mouse with SUPER+G. Wired from the **Z Fold 5**: no adapter
-at all: its USB-C outputs video, so plug the glasses straight in and use **Samsung DeX** on them:
-multiple windows (Termux SSH sessions, Moonlight, browser), Bluetooth keyboard. ⏳ 3D head-tracked
-virtual monitors: Monado + our VITURE driver on the laptop (above).
+**Text-only, any network: Termux** (`pkg install openssh tmux`): `ssh izelnakri@izels-pi4`,
+`pi4-nas.lan` or `10.44.0.1`. No network at all: "Serial Bluetooth Terminal" → izels-pi4 →
+`login:` (✅ the whole Bluetooth pairing + serial login runs in `checks.x86_64-linux.bt-access`).
 
-**Android phone as the Pi's screen, keyboard and mouse: Moonlight** (Android app, free/FOSS),
-against the Pi's Sunshine (`pi4-nas-btrfs-full` image): the phone shows the Pi's whole Hyprland
-desktop, the touchscreen is a trackpad/touch mouse, three-finger tap opens the keyboard (a
-Bluetooth keyboard works too). Over Wi-Fi or Tailscale (`izels-pi4`). One app, full desktop.
-Over Bluetooth only it is *not* a good fit: Moonlight could connect to 10.44.0.1, but Bluetooth
-networking carries ~1–2 Mbit/s with high latency, far below a usable video stream. Over Bluetooth
-use text instead: Termux + `ssh izelnakri@10.44.0.1` (one app; tmux for several "screens") or
-"Serial Bluetooth Terminal" (no network at all). Termux is the best single app for both: SSH over
-Wi-Fi, Tailscale or Bluetooth.
+**Meta Quest 3:** AVNC and Termux run as side-by-side panels (several windows = several
+screens); the Bluetooth keyboard pairs with the Quest. ✅ The Quest reaches the Pi's SSH over
+Wi-Fi (checked via adb). The VITURE HDMI cable does **not** work with a Quest (no video input).
+Real 3D (Monado/OpenXR, Matthew Croughan's Stardust XR): WiVRn from a GPU host (the repaired
+Omnibook), not the Pi 4. ⏳ The WiVRn server and headset app versions must match (Quest: 26.11;
+nixpkgs 26.05: 26.6.2, unstable: 26.9).
 
-**Android phone as screen + keyboard for the Pi (text):**
-- Wi-Fi/Tailscale: Termux `ssh izelnakri@izels-pi4` (or `pi4-nas.lan`). ✅ (SSH path verified
-  with run-pi4 --ssh).
-- Bluetooth only, no network (see next section): pair within 5 min of boot, then the serial
-  console ("Serial Bluetooth Terminal") or `ssh izelnakri@10.44.0.1` over Bluetooth networking.
-- Phone as the Pi's keyboard: any Bluetooth HID keyboard app, paired the same way.
+**VITURE glasses:** from the Pi: VITURE's HDMI→USB-C cable, a 1080p screen (SUPER+G =
+head-mouse). From the **Z Fold 5**: plug the glasses straight into USB-C (video out, no
+adapter), Samsung **DeX** on the glasses, AVNC/Termux windows into the Pi, Bluetooth keyboard:
+the most cable-free big-screen setup. ⏳
+
+**Moonlight** (Android, on `pi4-nas-btrfs-full` with Sunshine): the Pi's desktop as video,
+touch + keyboard included; over Wi-Fi/Tailscale (Bluetooth is too slow for video). ⏳
 
 ## Phone access over Bluetooth (`modules/raspberry-pi/bt-access.nix`, on by default)
 

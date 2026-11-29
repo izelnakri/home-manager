@@ -47,6 +47,9 @@ hl.config({
 
 	misc = {
 		disable_hyprland_logo = true,
+		-- pi4: if hyprlock ever crashes, `pi4-relock` (over SSH) can lock again instead of the
+		-- session staying on Hyprland's "lockscreen died" screen
+		allow_session_lock_restore = true,
 	},
 
 	ecosystem = {
@@ -131,5 +134,8 @@ hl.on("hyprland.start", function()
 	-- hl.exec_cmd("bash ~/.config/hypr/start.sh")
 
 	hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP")
+	-- pi4: virtual output when no monitor is connected, then lock (pi4.desktop.alwaysOn: the
+	-- session starts at boot by autologin, so it must start locked)
+	hl.exec_cmd("command -v pi4-session-start >/dev/null && pi4-session-start")
 	hl.exec_cmd("foot")
 end)

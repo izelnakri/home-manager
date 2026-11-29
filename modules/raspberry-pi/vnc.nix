@@ -15,6 +15,11 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.pi4.vnc;
+  # neatvnc links FFmpeg (optional H.264 encoding); the full FFmpeg drags in SDL + ibus, whose
+  # cross build fails. The headless FFmpeg (also Sunshine's) has the same encoders.
+  wayvnc = pkgs.wayvnc.override {
+    neatvnc = pkgs.neatvnc.override { ffmpeg = pkgs.ffmpeg-headless; };
+  };
 in
 {
   options.pi4.vnc = {
@@ -32,7 +37,7 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ pkgs.wayvnc ];
+    environment.systemPackages = [ wayvnc ];
 
     systemd.user.services.wayvnc = {
       description = "VNC server for the Hyprland desktop (127.0.0.1, reach it via SSH)";
@@ -42,7 +47,7 @@ in
       # dbus-update-activation-environment --systemd): until then this exits and retries.
       startLimitIntervalSec = 0;
       serviceConfig = {
-        ExecStart = "${pkgs.wayvnc}/bin/wayvnc --render-cursor 127.0.0.1 ${toString cfg.port}";
+        ExecStart = "${wayvnc}/bin/wayvnc --render-cursor 127.0.0.1 ${toString cfg.port}";
         Restart = "always";
         RestartSec = 5;
       };

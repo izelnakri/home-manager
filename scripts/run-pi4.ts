@@ -593,8 +593,12 @@ async function systemChecks(t: Target, o: CheckOpts) {
   report(bad.length === 0, `[${t.tag}] no unexpected failed units`, bad.join(" "));
   const [, act] = await t.sh("systemctl is-active sshd NetworkManager systemd-timesyncd avahi-daemon | paste -sd' '");
   report(act.trim() === "active active active active", `[${t.tag}] sshd NetworkManager timesyncd avahi active`, act.trim());
-  await check("console shows a login prompt (no autologin)", "systemctl cat getty@tty1 | grep -c -- '--autologin' || true",
-              (_, o) => o.trim() === "0");
+  // pi4.desktop.alwaysOn: tty1 (only) logs in izelnakri into a session that starts locked
+  // (hyprlock); tty2 and the serial console must still ask for a login.
+  await check("only tty1 auto-logs in (locked desktop); tty2 + serial ask for a login",
+              "systemctl cat getty@tty1 | grep -o -- '--autologin [a-z]*' | head -1; " +
+              "systemctl cat getty@tty2 serial-getty@ttyS1 2>/dev/null | grep -c -- '--autologin' || true",
+              (_, o) => { const [tty1 = "", others = ""] = o.trim().split("\n"); return tty1 === "--autologin izelnakri" && others.trim() === "0"; });
   if (t.real) await check("izelnakri has root via sudo", `${sudo()} id -u`, (_, o) => o.trim().endsWith("0"));
   await check("no kernel oops/BUG", "journalctl -k -b --no-pager -o cat | grep -cE 'Oops|BUG:|Call trace' || true",
               (_, o) => o.trim() === "0", 120, true);

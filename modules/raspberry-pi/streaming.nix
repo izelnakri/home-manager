@@ -98,7 +98,16 @@ in
 
     (lib.mkIf cfg.moonlight.enable {
       # moonlight-embedded: made for the Raspberry Pi; far lighter than moonlight-qt (no Qt 6).
-      environment.systemPackages = [ pkgs.moonlight-embedded ];
+      # Lean deps: headless FFmpeg (the one Sunshine uses) and SDL without ibus (input methods:
+      # its cross build fails), JACK and X11, none of which a fullscreen stream client needs.
+      environment.systemPackages = [
+        (pkgs.moonlight-embedded.override {
+          ffmpeg = pkgs.ffmpeg-headless;
+          SDL2 = pkgs.sdl2-compat.override {
+            sdl3 = pkgs.sdl3.override { ibusSupport = false; jackSupport = false; x11Support = false; };
+          };
+        })
+      ];
     })
   ];
 }

@@ -10,6 +10,7 @@
     ../../modules/raspberry-pi/xr-glasses.nix # pi4.xrGlasses: VITURE One display + head tracking
     ../../modules/raspberry-pi/bt-access.nix # pi4.bluetooth.access: phone pairing, serial console, SSH over Bluetooth
     ../../modules/raspberry-pi/vnc.nix # pi4.vnc: the Hyprland desktop over VNC (localhost, via SSH)
+    ../../modules/raspberry-pi/desktop-session.nix # pi4.desktop.alwaysOn: boot into a locked Hyprland
   ];
 
   disabledModules = [
@@ -78,6 +79,16 @@
             ${final.buildPackages.hyprwayland-scanner}/lib/pkgconfig\
             ''${PKG_CONFIG_PATH_aarch64_unknown_linux_gnu:+:$PKG_CONFIG_PATH_aarch64_unknown_linux_gnu}"
           '';
+        });
+        # Cross: its CMake asks pkg-config for wayland-scanner's pkgdatadir (wayland.xml), which
+        # only the build-platform copy provides ("Couldn't load proto"). Make it visible.
+        # Also: 26.05's hyprlock 0.9.5 predates the hyprutils that Hyprland 0.57's overlay brings
+        # (CSharedPointer no longer converts to bool); unstable's 0.9.7 source builds against it.
+        # And Hyprland's overlay builds hyprlang/hyprgraphics with GCC 16 (newer libstdc++
+        # symbols): build hyprlock with the same compiler.
+        hyprlock = (prev.hyprlock.override { gcc15Stdenv = final.hyprland.stdenv; }).overrideAttrs (old: {
+          inherit (final.unstable.hyprlock) version src;
+          buildInputs = (old.buildInputs or []) ++ [ final.wayland-scanner final.expat ];
         });
         hyprland = prev.hyprland.overrideAttrs (old: {
           buildInputs =
@@ -340,6 +351,9 @@
   pi4.bluetooth.access.enable = true;
   # Phone/Quest as screen + keyboard + mouse: AVNC with its SSH tunnel to 127.0.0.1:5900.
   pi4.vnc.enable = true;
+  # Boot straight into a locked Hyprland (hyprlock), monitor or not: remote screens always
+  # have a desktop; unlock with your password on HDMI or in AVNC/Moonlight.
+  pi4.desktop.alwaysOn = true;
 
   # BitBox02 hardware wallet bridge (web wallets talk to it on localhost:8178); it only runs
   # while a BitBox02 is plugged in.
