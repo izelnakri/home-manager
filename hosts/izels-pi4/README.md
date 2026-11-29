@@ -76,14 +76,42 @@ the binary contains a license client (driver-backend.xronlinux.com) for its paid
 the Z Fold 5 (USB-C DisplayPort out) and run Moonlight there against the Pi's Sunshine (full image,
 over Tailscale): the Pi's desktop shows on the glasses with no cable to the Pi.
 
-**3D multi-screen desktop (like Matthew Croughan's Stardust XR + Monado):** not on this Pi, for two
-reasons: (1) Monado has no VITURE driver (its glasses drivers are `xreal_air` and `rokid`; Croughan
-used XREAL Air), and VITURE's 3D desktop, Breezy Desktop, only exists for GNOME/KDE and is paid after
-a trial; (2) a Pi 4 GPU (V3D, Vulkan 1.2) can't render a stereo 3840x1080 3D compositor at usable
-frame rates. Ways to get there: Breezy Desktop on the repaired Omnibook (GNOME) with the Pi over
-SSH/Moonlight in its virtual screens; the Quest 3 (native multi-window: Moonlight + browser + SSH into
-`izels-pi4`); or a Monado VITURE driver (XRLinuxDriver already reads the IMU on this Pi: that driver
-is the missing piece for Stardust XR).
+**Buy this adapter:** VITURE's own *HDMI to USB-C Adapter Cable* (~30 €, viture.com): its USB-A
+plug carries the head-tracking data. Generic HDMI→USB-C "AR glasses" adapters (KIHENG, Hagibis,
+~20–25 €) give video only: fine as a flat screen, no head tracking. Your DisplayLink adapter
+outputs HDMI too, so it would still need one of these; the Pi's second micro-HDMI port already
+gives a second screen.
+
+**3D (OpenXR) with Monado — our VITURE driver** (`pkgs/monado-viture`, `pkgs/pi4-rust`):
+upstream Monado has no VITURE driver (it has XREAL Air, which Matthew Croughan used with Stardust
+XR), so this repo adds one: a Rust core (`viture-core`: VITURE SDK, OpenXR axes, recentering,
+prediction, display geometry) behind a 169-line C device in Monado. Tested without glasses:
+`nix build .#checks.x86_64-linux.monado-viture -L` boots a VM where a virtual USB device with a
+VITURE One's ids appears, and Monado picks the VITURE builder (head = "VITURE One", 2 views,
+3D side-by-side on open, back to 2D on close). Not yet run with the real glasses. Use it on the laptop (x86_64 package:
+`.#monado-viture`; stop `xr-driver` first, both want the glasses' USB):
+`systemctl --user stop xr-driver; monado-service` then any OpenXR app (Stardust XR, xrgears).
+On the Pi 4 the GPU is too weak for a stereo 3D compositor at 3840x1080, so the Pi image keeps
+the 2D desktop + head-mouse; the laptop (or the Quest 3) is the place for the 3D workspace.
+
+## Phone access over Bluetooth (`modules/raspberry-pi/bt-access.nix`, on by default)
+
+Nothing to configure on the Pi. Within **5 minutes of boot** (or after `bt-visible`), pair the
+phone with **izels-pi4** in its Bluetooth settings (no code). Then, any time:
+
+- **Console, no network needed:** Android app "Serial Bluetooth Terminal" → Devices → izels-pi4 →
+  connect → `login:` izelnakri / testing.
+- **SSH over Bluetooth:** phone's Bluetooth settings → izels-pi4 → enable "Internet access", then
+  `ssh izelnakri@10.44.0.1` (Termux). The phone gets 10.44.0.x; if the Pi is online it shares it.
+- **Phone as keyboard/mouse:** any Bluetooth HID keyboard app.
+
+During the window anyone nearby could pair (they'd still face the password): change `testing`.
+`bluetoothctl remove <MAC>` revokes a device. Logs: `journalctl -u bt-access -f`.
+
+## BitBox02 bridge
+
+`services.bitbox-bridge` (nixpkgs): starts when a BitBox02 is plugged in, web wallets talk to it
+on `localhost:8178`.
 
 ## Storage
 

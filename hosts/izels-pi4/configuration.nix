@@ -8,6 +8,7 @@
     ../../modules/raspberry-pi/streaming.nix # pi4.streaming.{sunshine,moonlight}.enable
     ../../modules/raspberry-pi/audio.nix # PipeWire + Bluetooth headsets (A2DP + HFP mic)
     ../../modules/raspberry-pi/xr-glasses.nix # pi4.xrGlasses: VITURE One display + head tracking
+    ../../modules/raspberry-pi/bt-access.nix # pi4.bluetooth.access: phone pairing, serial console, SSH over Bluetooth
   ];
 
   disabledModules = [
@@ -333,6 +334,13 @@
   # Paired to the Quest 3 as "Bluetooth 5.1 Keyboard" (classic BR/EDR). First time: put it in
   # pairing mode near the Pi; it pairs + trusts itself, then reconnects on its own afterwards.
   pi4.bluetooth.autoPair = [ "E6:7A:00:00:2C:8E" ];
+  # Phone → Pi over Bluetooth with no setup: pair within 5 min of boot, then serial console,
+  # `ssh izelnakri@10.44.0.1` over Bluetooth networking, or the phone as a keyboard.
+  pi4.bluetooth.access.enable = true;
+
+  # BitBox02 hardware wallet bridge (web wallets talk to it on localhost:8178); it only runs
+  # while a BitBox02 is plugged in.
+  services.bitbox-bridge.enable = true;
 
   # Writes a hardware/network report to the FAT partition 2 min after boot, so it can be read
   # from the laptop's SD reader (no second screen or typing needed): /boot/pi4-diagnostics.txt

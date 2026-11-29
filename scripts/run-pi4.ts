@@ -648,7 +648,11 @@ async function vmWifiChecks(t: Target) {
   await waitActive(t, ["NetworkManager"], 900);
   // Deterministic: the D-Bus activation file is installed where dbus loads system services.
   // (Asking dbus itself via busctl raced with the busy first boot once: empty output.)
-  const [, svc] = await t.sh("ls /run/current-system/sw/share/dbus-1/system-services/fi.w1.wpa_supplicant1.service 2>&1", 30);
+  // Empty output = the shell didn't answer in time (busy boot), not a missing file: ask again.
+  let svc = "";
+  for (let i = 0; i < 3 && !svc.trim(); i++) {
+    svc = (await t.sh("ls /run/current-system/sw/share/dbus-1/system-services/fi.w1.wpa_supplicant1.service 2>&1", 60))[1];
+  }
   report(svc.includes("fi.w1.wpa_supplicant1.service") && !svc.includes("No such"),
          `${tag} wpa_supplicant D-Bus service installed (NetworkManager's Wi-Fi backend)`, svc.trim().split("/").pop());
   await t.sh("modprobe mac80211_hwsim radios=2", 60);
@@ -684,6 +688,39 @@ async function vmBluetoothChecks(t: Target) {
   report(st === "active" ? true : null, `[${t.tag}] bluetoothd starts with a virtual adapter`, st);
   const [, ap] = await t.sh("systemctl is-active bt-autopair", 30);
   report(ap.trim() === "active", `[${t.tag}] bt-autopair service running (pairs/reconnects the keyboard)`, ap.trim());
+  if (st === "active") await btAccessChecks(t);
+}
+
+/** Phone access over Bluetooth (crates/bt-access): visible + pairable as izels-pi4, serial
+ *  console (SPP) and Bluetooth networking (NAP) registered, pan0 bridge with DHCP. Pairing a real
+ *  phone needs hardware; on the Pi (--ssh) the same checks run against the real controller. */
+async function btAccessChecks(t: Target) {
+  const tag = `[${t.tag}]`;
+  // bt-access restarts with bluetoothd (the VM just restarted it) and registers within seconds.
+  let show = "";
+  for (let i = 0; i < 20 && !/00001101-/.test(show); i++) {
+    show = (await t.sh("bluetoothctl show 2>/dev/null", 30))[1];
+    if (!/00001101-/.test(show)) await sleep(3000);
+  }
+  report(/Alias: izels-pi4/.test(show), `${tag} Bluetooth name is izels-pi4`, /Alias: (.*)/.exec(show)?.[1]);
+  report(/Serial Port|00001101-/.test(show), `${tag} Bluetooth serial console offered (SPP)`);
+  report(/NAP|00001116-/.test(show), `${tag} Bluetooth networking offered (PAN NAP, for SSH)`);
+  // The pairing window lasts 5 min from boot: open in a fresh VM, usually closed on a running Pi.
+  const discoverable = /Discoverable: yes/.test(show) && /Pairable: yes/.test(show);
+  report(discoverable || (t.real ? null : false), `${tag} visible + pairable (pairing window)`,
+         discoverable ? "open" : "closed (bt-visible reopens it)");
+  const [, net] = await t.sh(`systemctl is-active bt-access bt-pan | paste -sd' '; ip -4 -o addr show pan0 | awk '{print $4}'; ` +
+                             "ss -uln 2>/dev/null | grep -c ':67 '", 30);
+  const [svcs = "", addr = "", dhcp = "0"] = net.split("\n").map((x) => x.trim());
+  report(svcs === "active active", `${tag} bt-access + bt-pan services active`, svcs);
+  report(addr === "10.44.0.1/24" && Number(dhcp) > 0, `${tag} pan0 = 10.44.0.1/24 with DHCP for phones`, `${addr} dhcp=${dhcp}`);
+}
+
+/** BitBox02 bridge: installed, starts only when the wallet is plugged in (udev). */
+async function bitboxChecks(t: Target) {
+  const [, o] = await t.sh("systemctl cat bitbox-bridge >/dev/null 2>&1 && echo unit; ls /etc/udev/rules.d/ | grep -ci bitbox", 30);
+  const [unit = "", rules = "0"] = o.split("\n").map((x) => x.trim());
+  report(unit === "unit" && Number(rules) >= 2, `[${t.tag}] BitBox bridge installed (starts when a BitBox02 is plugged in)`, `rules=${rules}`);
 }
 
 /** The boot-diagnostics unit must succeed and write its report to the FAT partition. */
@@ -900,6 +937,8 @@ async function main() {
     try {
       await systemChecks(t, { disk: "mmcblk0", sshPort: null, extra: a.run });
       if ((await t.sh("test -e /run/current-system/sw/bin/xrDriver", 30))[0] === 0) await vmXrChecks(t);
+      if ((await t.sh("systemctl cat bt-access >/dev/null 2>&1", 30))[0] === 0) await btAccessChecks(t);
+      await bitboxChecks(t);
       if (a.reboot) await sshRebootChecks(t);
     } catch (e) { if (!(e instanceof FailFast)) console.log(`  error: ${e}`); }
     const bad = failed();
@@ -937,9 +976,12 @@ async function main() {
   const hasXr = !!top && await exists(path.join(top, "etc/systemd/user/xr-driver.service"));
   if (top && await exists(top)) { // the image's system closure is in the local store after a build
     await btAutopairUnitTest(top);
-    const dlm = path.join(top, "sw/bin/.DisplayLinkManager-wrapped");
-    const bin = (await exists(dlm)) ? dlm : path.join(top, "sw/bin/DisplayLinkManager");
-    const elf = (await exists(bin)) ? (await fsp.readFile(await fsp.realpath(bin))).subarray(0, 20) : null;
+    // The binary isn't on the system PATH: dlm.service starts it from its store path.
+    const unit = hasDisplayLink ? await fsp.readFile(path.join(top, "etc/systemd/system/dlm.service"), "utf8") : "";
+    const exec = /^ExecStart=(\S+)/m.exec(unit)?.[1] ?? "";
+    const wrapped = exec && path.join(path.dirname(exec), ".DisplayLinkManager-wrapped");
+    const bin = wrapped && (await exists(wrapped)) ? wrapped : exec;
+    const elf = bin && (await exists(bin)) ? (await fsp.readFile(await fsp.realpath(bin))).subarray(0, 20) : null;
     if (hasDisplayLink) {
       report(elf ? elf.readUInt16LE(18) === 183 : false, "DisplayLinkManager is an aarch64 binary in the image",
              elf ? `e_machine=${elf.readUInt16LE(18)}` : "missing");
@@ -1044,6 +1086,7 @@ async function main() {
         vmAudioChecks(rootT),
         hasSunshine ? vmSunshineChecks(rootT) : Promise.resolve(report(null, "[system] Sunshine", "not enabled in this image")),
         hasXr ? vmXrChecks(rootT) : Promise.resolve(report(null, "[system] XR glasses", "not enabled in this image")),
+        bitboxChecks(rootT),
         vmDesktopChecks(vm, rootT, wd),
         (async () => { if (await milestones(vm, t0.t, getty)) await login(vm); })(),
       ]);
