@@ -32,7 +32,7 @@
  *     Caveats: 2 GiB fixed RAM; the card sits on the 0x7e300000 SDHCI, not emmc2;
  *     no HDMI, PCIe/USB or ethernet.
  *
- *  [system] QEMU virt, -cpu cortex-a72 -smp 4 -m 8G (the 8GB board's RAM), virtio disk
+ *  [system] QEMU virt, -cpu cortex-a72 -smp 4 (--smp N) -m 8G (the 8GB board's RAM), virtio disk
  *     + NIC. Boots the *exact* kernel, initrd and APPEND line from the image's
  *     extlinux.conf, directly (no U-Boot; that's [uboot]'s job) on the image's own
  *     partitions, to a login. Then it checks mounts, first-boot root expansion, failed
@@ -723,7 +723,7 @@ async function vmWifiChecks(t: Target) {
   await t.sh("modprobe mac80211_hwsim radios=2", 60);
   const usable = /:wifi:(disconnected|connected|connecting)/;
   let wifi = "";
-  for (let i = 0; i < 24 && !usable.test(wifi); i++) { // bounded: ~2 min
+  for (let i = 0; i < (t.real ? 24 : 6) && !usable.test(wifi); i++) { // ~2 min on the Pi, ~30 s in the VM (its hwsim radios stay unmanaged)
     wifi = (await t.sh("nmcli -t -f DEVICE,TYPE,STATE dev | grep ':wifi:' | paste -sd' '", 30))[1];
     if (i === 6 && !usable.test(wifi)) { // NM may skip hwsim radios by policy: force management
       await t.sh(`for d in $(nmcli -t -f DEVICE,TYPE dev | awk -F: '$2=="wifi"{print $1}'); do nmcli dev set $d managed yes; done`, 30);
@@ -902,8 +902,11 @@ async function vmAudioChecks(t: Target) {
   const [, sp] = await t.sh("systemctl list-unit-files 'speech-dispatcher*' --no-legend | wc -l", 30);
   report(sp.trim() === "0", `${tag} speech-dispatcher not installed`, sp.trim());
   // With the virtual hci_vhci adapter (vmBluetoothChecks), PipeWire registers its media endpoints.
+  // No powered controller (the VM's virtual one often doesn't come up): endpoints can't appear,
+  // don't wait 2 min for them.
+  const powered = (await t.sh("timeout 10 bluetoothctl show 2>/dev/null | grep -c 'Powered: yes'", 30))[1].trim();
   let ep = "0";
-  for (let i = 0; i < 12 && ep === "0"; i++) {
+  for (let i = 0; i < (powered === "0" ? 0 : 12) && ep === "0"; i++) {
     ep = (await t.sh("busctl --system tree org.bluez 2>/dev/null | grep -c MediaEndpoint", 30))[1].trim() || "0";
     if (ep === "0") await sleep(10000);
   }
@@ -1070,7 +1073,10 @@ const freePort = () => new Promise<number>((res) => {
 // ------------------------------------------------------------------ main
 function parseArgs(argv: string[]) {
   const a = { image: "", interactive: false, reboot: false, keep: false, full: false, staticOnly: false,
-              workdir: "", tier: "", ssh: "", run: [] as string[] };
+              workdir: "", tier: "", ssh: "", run: [] as string[],
+              // 4 = the Pi's cores. 8 measured slower on this laptop (4 P + 4 E cores: boot to sshd
+              // 705 s vs 584 s), so more vCPUs is only an option: --smp N.
+              smp: 4 };
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i];
     if (x === "--interactive") a.interactive = true;
@@ -1081,6 +1087,7 @@ function parseArgs(argv: string[]) {
     else if (x === "--static-only") a.staticOnly = true;
     else if (x === "--workdir") a.workdir = argv[++i];
     else if (x === "--tier") a.tier = argv[++i]; // uboot | system (default: both)
+    else if (x === "--smp") a.smp = Number(argv[++i]); // virt VM vCPUs (default 4, like the Pi)
     else if (x === "--ssh") a.ssh = argv[++i];
     else if (x === "--password") PASSWORD = argv[++i];
     else if (x === "--run") a.run.push(argv[++i]);
@@ -1202,7 +1209,7 @@ async function main() {
   const piArgs = ["-M", "raspi4b", "-kernel", uboot, "-dtb", fwDtb, "-drive", `file=${piDisk},if=sd,format=qcow2`];
   const piSerial1 = ["-serial", "null"]; // mini-UART (ttyS1), after serial0
   const sshPort = await freePort();
-  const virtArgs = ["-M", "virt", "-cpu", "cortex-a72", "-smp", "4", "-m", "8G",
+  const virtArgs = ["-M", "virt", "-cpu", "cortex-a72", "-smp", String(a.smp), "-m", "8G",
     "-accel", "tcg,thread=multi,tb-size=1024", "-kernel", kernel!, "-initrd", initrd!,
     // hvc0 belongs to the debug shell: no login prompt there (systemd starts one on every virtual
     // console; agetty hangs the terminal up when it starts, killing the shell mid-command, then

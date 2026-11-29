@@ -178,6 +178,8 @@ pi4-test-fast:
 
 pi4-verify: pi4-test-fast
 	nix build .#images.pi4-nas-btrfs-full -o result-pi4-nas-btrfs-full -L
-	nix run .#run-pi4 -- --keep-going $(ARGS) "$$(ls result-pi4-nas-btrfs-full/sd-image/*.img)"
+	@# (no suspend mid-run: a sleeping laptop stalls the emulated boot and trips the timeouts)
+	systemd-inhibit --what=sleep:idle --why="make pi4-verify" \
+	  nix run .#run-pi4 -- --keep-going $(ARGS) "$$(ls result-pi4-nas-btrfs-full/sd-image/*.img)"
 
 .PHONY: pi4-image pi4-image-btrfs pi4-image-btrfs-full pi4-flash pi4-tailscale-key pi4-inspect pi4-deploy pi4-check run-pi4 pi4-vm pi4-test-fast pi4-verify
