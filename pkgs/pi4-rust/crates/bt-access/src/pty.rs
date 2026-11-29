@@ -73,7 +73,10 @@ pub fn spawn_on_pty(program: &str, args: &[&str]) -> anyhow::Result<(FdStream, C
     let mut cmd = Command::new(program);
     cmd.args(args)
         .env_clear()
-        .env("TERM", "vt100")
+        // Phone serial apps (Serial Bluetooth Terminal & co.) show text, they don't emulate a
+        // terminal: "dumb" keeps the shell's line editor and programs from sending cursor and
+        // colour escapes (zsh drops to plain line input). A real terminal: SSH over Bluetooth.
+        .env("TERM", "dumb")
         .env("PATH", std::env::var_os("PATH").unwrap_or_else(|| "/run/wrappers/bin:/run/current-system/sw/bin".into()))
         .stdin(Stdio::from(slave.try_clone()?))
         .stdout(Stdio::from(slave.try_clone()?))

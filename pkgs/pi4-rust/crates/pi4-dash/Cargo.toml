@@ -1,0 +1,15 @@
+[package]
+name = "pi4-dash"
+description = "Status dashboard for a small SPI screen: clock, users, CPU/GPU/memory/disk, Wi-Fi, Bluetooth"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = "1"
+fontdue = "0.9"
+libc = "0.2"
+taffy = { version = "0.9", default-features = false, features = ["std", "flexbox", "taffy_tree"] }
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }

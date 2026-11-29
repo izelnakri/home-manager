@@ -168,10 +168,32 @@ async function staticChecks(img: string, fat: string): Promise<{ ext: Extlinux; 
   report(hasLinux, "extlinux LINUX exists on FAT", path.basename(ext.linux ?? ""));
   report(hasInitrd, "extlinux INITRD exists on FAT", path.basename(ext.initrd ?? ""));
   report(hasDtb, "extlinux points U-Boot at the kernel's own (mainline) DTB", dtb && "FDTDIR");
+  if (hasDtb && dtb) await screenOverlayCheck(fat, dtb);
   const consoles = [...ext.append.matchAll(/console=(\w+)/g)].map((m) => m[1]);
   report(/^tty\d+$/.test(consoles.at(-1) ?? "") ? true : null,
          "last console= is the HDMI VT (systemd status goes to /dev/console)", consoles.join(" "));
   return { ext, dtb };
+}
+
+/** The MHS SPI screen overlay (modules/raspberry-pi/mhs-screen.nix), merged into the DTB U-Boot
+ *  loads: SPI0 on with its pins, the panel (fbtft) with DC/reset GPIOs, the touch controller. */
+async function screenOverlayCheck(fat: string, dtbOnFat: string) {
+  const tmp = path.join(os.tmpdir(), `pi4-dtb-${process.pid}.dtb`);
+  await fsp.writeFile(tmp, await fatRead(fat, dtbOnFat));
+  const get = (node: string, prop: string) => run("fdtget", tmp, node, prop).then((o) => o.trim(), () => "");
+  const spi = "/soc/spi@7e204000";
+  const [status, compat, dc, reset, touch] = await Promise.all([
+    get(spi, "status"), get(`${spi}/display@0`, "compatible"), get(`${spi}/display@0`, "dc-gpios"),
+    get(`${spi}/display@0`, "reset-gpios"), get(`${spi}/touch@1`, "compatible"),
+  ]);
+  await fsp.rm(tmp, { force: true });
+  if (!compat) {
+    report(null, "MHS SPI screen overlay", "not enabled in this image");
+    return;
+  }
+  report(status === "okay" && /^ilitek,ili9(486|340)$/.test(compat) && dc.split(/\s+/).length === 3 && reset.split(/\s+/).length === 3,
+         "MHS SPI screen overlay merged into the mainline DTB (SPI0 on, panel + DC/reset GPIOs)",
+         `spi=${status} ${compat} dc=${dc} reset=${reset}${touch ? ` touch=${touch}` : ""}`);
 }
 
 // ------------------------------------------------------------------ unit test: bt-autopair
@@ -180,17 +202,24 @@ async function staticChecks(img: string, fat: string): Promise<{ ext: Extlinux; 
 // "@{" stands for bash's "${" (a JS template literal can't hold "${" without interpolating).
 const bash = (src: string) => src.replaceAll("@{", "${");
 const MOCK_BTCTL = bash(String.raw`#!/usr/bin/env bash
-# state: $STATE/{discoverable,paired,trusted,connected}; every call is logged to $STATE/calls
+# Devices: $STATE/dev/<MAC>/{icon,name,discoverable(=in pairing mode/in range),known,paired,trusted,connected};
+# $STATE/pairable = the adapter's pairing window is open. Every call is logged to $STATE/calls.
 echo "$*" >> "$STATE/calls"
 args=("$@"); while [[ "@{args[0]}" == --* ]]; do args=("@{args[@]:2}"); done
-yn() { [ -e "$STATE/$1" ] && echo yes || echo no; }
+d="$STATE/dev/@{args[1]}"
+yn() { [ -e "$d/$1" ] && echo yes || echo no; }
 case "@{args[0]}" in
-  info) [ -e "$STATE/known" ] || { echo "Device @{args[1]} not available"; exit 1; }
-        echo "Device @{args[1]}"; echo "Paired: $(yn paired)"; echo "Trusted: $(yn trusted)"; echo "Connected: $(yn connected)";;
-  scan) [ -e "$STATE/discoverable" ] && touch "$STATE/known";;
-  pair) if [ -e "$STATE/known" ] && [ -e "$STATE/discoverable" ]; then touch "$STATE/paired"; echo "Pairing successful"; else echo "Device not available"; exit 1; fi;;
-  trust) [ -e "$STATE/known" ] && touch "$STATE/trusted";;
-  connect) [ -e "$STATE/paired" ] && [ -e "$STATE/discoverable" ] && touch "$STATE/connected" && echo "Connection successful";;
+  show) echo "Controller 00:11:22:33:44:55"; echo "Pairable: $([ -e "$STATE/pairable" ] && echo yes || echo no)";;
+  devices) for x in "$STATE"/dev/*/; do m=$(basename "$x")
+             [ -e "$x/known" ] || continue; [ "@{args[1]}" = Paired ] && [ ! -e "$x/paired" ] && continue
+             echo "Device $m $(cat "$x/name" 2>/dev/null)"; done;;
+  info) [ -e "$d/known" ] || { echo "Device @{args[1]} not available"; exit 1; }
+        echo "Device @{args[1]}"; echo "	Name: $(cat "$d/name" 2>/dev/null)"; echo "	Icon: $(cat "$d/icon" 2>/dev/null)"
+        echo "	Paired: $(yn paired)"; echo "	Trusted: $(yn trusted)"; echo "	Connected: $(yn connected)";;
+  scan) for x in "$STATE"/dev/*/; do [ -e "$x/discoverable" ] && touch "$x/known"; done;;
+  pair) if [ -e "$d/known" ] && [ -e "$d/discoverable" ]; then touch "$d/paired"; echo "Pairing successful"; else echo "Device not available"; exit 1; fi;;
+  trust) [ -e "$d/known" ] && touch "$d/trusted";;
+  connect) [ -e "$d/paired" ] && [ -e "$d/discoverable" ] && touch "$d/connected" && echo "Connection successful";;
 esac`);
 // \`sleep\` ends the loop after N iterations (the real script loops forever)
 const MOCK_SLEEP = bash(String.raw`#!/usr/bin/env bash
@@ -203,43 +232,56 @@ async function btAutopairUnitTest(top: string) {
   const exec = /^ExecStart=(\S+)/m.exec(await fsp.readFile(unit, "utf8"))?.[1];
   const script = (await fsp.readFile(exec!, "utf8")).replace(/\/nix\/store\/[a-z0-9]{32}-bluez-[^/]+\/bin\/bluetoothctl/g, "bluetoothctl");
   const mac = /devices="([^"]+)"/.exec(script)?.[1] ?? "?";
-  /** One scenario in its own temp dir: initial mock state -> the calls made + the final state. */
+  /** One scenario in its own temp dir. `state`: "pairable", or "<MAC>/<file>[=content]".
+   *  Returns the calls made (command names) and the final state. */
   const scenario = async (state: string[], loops: number) => {
     const d = await fsp.mkdtemp(path.join(os.tmpdir(), "btmock-")), bin = path.join(d, "bin"), st = path.join(d, "state");
-    await Promise.all([fsp.mkdir(bin), fsp.mkdir(st)]);
+    await Promise.all([fsp.mkdir(bin), fsp.mkdir(path.join(st, "dev"), { recursive: true })]);
     await Promise.all([
       fsp.writeFile(path.join(bin, "bluetoothctl"), MOCK_BTCTL, { mode: 0o755 }),
       fsp.writeFile(path.join(bin, "sleep"), MOCK_SLEEP, { mode: 0o755 }),
       fsp.writeFile(path.join(d, "script.sh"), script),
-      ...state.map((f) => fsp.writeFile(path.join(st, f), "")),
     ]);
+    for (const e of state) {
+      const [file, content = ""] = e.split("=");
+      const f = file === "pairable" ? path.join(st, file) : path.join(st, "dev", file);
+      await fsp.mkdir(path.dirname(f), { recursive: true });
+      await fsp.writeFile(f, content);
+    }
     // The loop ends when the mock `sleep` kills it, so a non-zero exit is expected.
     await execFileP("bash", [path.join(d, "script.sh")], {
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STATE: st, LOOPS: String(loops) }, timeout: 20000,
     }).catch(() => {});
-    const calls = (await fsp.readFile(path.join(st, "calls"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
-    const final = new Set(await fsp.readdir(st));
+    const calls = (await fsp.readFile(path.join(st, "calls"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean)
+      .map((c) => c.replace(/^(--\S+ \S+ )+/, ""));
+    const has = async (dev: string, f: string) => exists(path.join(st, "dev", dev, f));
+    const r = { calls, seq: calls.map((c) => c.split(" ")[0]).filter((c) => !["info", "show", "devices"].includes(c)).join(">"),
+                paired: await has(mac, "paired"), connected: await has(mac, "connected"),
+                other: { paired: await has(OTHER, "paired"), connected: await has(OTHER, "connected") } };
     await fsp.rm(d, { recursive: true, force: true });
-    return { calls: calls.map((c) => c.replace(/^(--\S+ \S+ )+/, "").split(" ")[0]), has: (f: string) => final.has(f) };
+    return r;
   };
-  const [pairing, off, reconnect] = await Promise.all([
-    scenario(["discoverable"], 2),                                   // keyboard in pairing mode
-    scenario([], 2),                                                 // keyboard off
-    scenario(["known", "paired", "trusted", "discoverable"], 1),     // paired keyboard turned on
+  const OTHER = "C4:11:22:33:44:55"; // another device nearby (another keyboard channel, or headphones)
+  const kbd = (m: string) => [`${m}/icon=input-keyboard`, `${m}/name=Bluetooth 5.1 Keyboard`];
+  const [pairing, off, reconnect, windowKbd, closedKbd, windowPhone] = await Promise.all([
+    scenario([...kbd(mac), `${mac}/discoverable`], 2),                                       // listed keyboard in pairing mode
+    scenario([...kbd(mac)], 2),                                                              // listed keyboard off
+    scenario([...kbd(mac), ...["known", "paired", "trusted", "discoverable"].map((f) => `${mac}/${f}`)], 1), // paired, back in range
+    scenario(["pairable", ...kbd(OTHER), `${OTHER}/discoverable`], 2),                       // other channel, window open
+    scenario([...kbd(OTHER), `${OTHER}/discoverable`], 2),                                   // same, window closed
+    scenario(["pairable", `${OTHER}/icon=audio-headset`, `${OTHER}/name=JBL`, `${OTHER}/discoverable`], 2), // headphones, window open
   ]);
-  // 1. keyboard in pairing mode -> scan, pair (NoInputNoOutput), trust, connect
-  let r = pairing;
-  const seq = r.calls.filter((c) => c !== "info").join(">");
-  report(/scan>pair>trust>connect/.test(seq) && r.has("connected"),
-         `bt-autopair unit: keyboard ${mac} in pairing mode gets paired, trusted, connected`, seq);
-  // 2. keyboard off -> no trust/connect, no crash
-  r = off;
-  report(!r.calls.includes("trust") && !r.calls.includes("connect") && r.calls.includes("pair"),
-         "bt-autopair unit: keyboard off -> keeps scanning, no trust/connect", r.calls.filter((c) => c !== "info").join(">"));
-  // 3. already paired + trusted but disconnected -> reconnect, no re-pair
-  r = reconnect;
-  report(r.has("connected") && !r.calls.includes("pair"),
-         "bt-autopair unit: paired keyboard turned on -> reconnects without re-pairing", r.calls.filter((c) => c !== "info").join(">"));
+  report(/scan>pair>trust>connect/.test(pairing.seq) && pairing.connected,
+         `bt-autopair unit: listed keyboard ${mac} in pairing mode gets paired, trusted, connected`, pairing.seq);
+  report(!off.paired && !off.calls.some((c) => c.startsWith("trust") || c.startsWith("connect")),
+         "bt-autopair unit: keyboard off -> keeps scanning, no trust/connect", off.seq);
+  report(reconnect.connected && !reconnect.calls.some((c) => c.startsWith("pair")),
+         "bt-autopair unit: paired keyboard back in range -> reconnects without re-pairing", reconnect.seq);
+  report(windowKbd.other.paired && windowKbd.other.connected,
+         "bt-autopair unit: any keyboard in pairing mode during the window (e.g. another channel) gets paired + connected",
+         windowKbd.seq);
+  report(!closedKbd.other.paired, "bt-autopair unit: window closed -> an unknown keyboard is NOT paired", closedKbd.seq);
+  report(!windowPhone.other.paired, "bt-autopair unit: headphones/phones are never auto-paired", windowPhone.seq);
 }
 
 // ------------------------------------------------------------------ VM-only DTB ([uboot] --full)
@@ -580,6 +622,19 @@ async function systemChecks(t: Target, o: CheckOpts) {
   // pi4.rootFs: ext4 (default) or btrfs (modules/raspberry-pi/rootfs.nix)
   await check("/ is ext4 or btrfs on partition 2", "findmnt -no SOURCE,FSTYPE /",
               (_, o) => new RegExp(`${p(2)}(\\[/\\])?\\s+(ext4|btrfs)`).test(o));
+  // btrfs layout (modules/raspberry-pi/make-btrfs-fs.nix): /home, /nix, /.snapshots are their own
+  // subvolumes (inode 256), files compressed at build; pi4-snapshot takes a read-only /home one.
+  const fsType = (await t.sh("findmnt -no FSTYPE /", 30))[1].trim();
+  if (fsType === "btrfs") {
+    await check("btrfs: /home, /nix, /.snapshots are subvolumes", "stat -c '%n %i' /home /nix /.snapshots",
+                (_, o) => o.trim().split("\n").length === 3 && o.trim().split("\n").every((l) => l.endsWith(" 256")),
+                30, t.real); // a real card flashed before this layout: WARN (reflash to get it)
+    await check("btrfs: pi4-snapshot makes a read-only /home snapshot",
+                `${sudo()} pi4-snapshot >/dev/null && ${sudo()} btrfs property get -ts "$(ls -1d /.snapshots/home-* | tail -1)" ro`,
+                (_, o) => o.includes("ro=true"), 60, t.real);
+    await check("btrfs: daily /home snapshot timer active", "systemctl is-active home-snapshot.timer",
+                (_, o) => o.trim() === "active");
+  }
   await check("/boot is the FAT firmware partition", "findmnt -no SOURCE,FSTYPE /boot", (_, o) => new RegExp(`${p(1)}\\s+vfat`).test(o));
   // /boot is mounted umask=0077 (root only), so a real user needs sudo to look.
   await check("bootloader files visible under /boot",
@@ -735,6 +790,37 @@ async function bitboxChecks(t: Target) {
   const [, o] = await t.sh("systemctl cat bitbox-bridge >/dev/null 2>&1 && echo unit; ls /etc/udev/rules.d/ | grep -ci bitbox", 30);
   const [unit = "", rules = "0"] = o.split("\n").map((x) => x.trim());
   report(unit === "unit" && Number(rules) >= 2, `[${t.tag}] BitBox bridge installed (starts when a BitBox02 is plugged in)`, `rules=${rules}`);
+}
+
+/** MHS screen + dashboard: the DRM driver for the panel's chip is blacklisted (fbtft drives it,
+ *  Hyprland never sees it), the dashboard and its udev start rule are in place, the shells'
+ *  last-command directory is private. No panel (VM): the dashboard stays idle, never fails. */
+async function screenChecks(t: Target) {
+  // The VM's root shell exists from early boot: /run/pi4-dash comes from tmpfiles setup.
+  await waitActive(t, ["systemd-tmpfiles-setup"], 900);
+  const [, o] = await t.sh(
+    "systemctl cat pi4-dash >/dev/null 2>&1 && echo unit; " +
+      "grep -Rl 'SYSTEMD_WANTS.*pi4-dash' /etc/udev/rules.d/ 2>/dev/null | wc -l; " +
+      "grep -Rh 'blacklist ili9486' /etc/modprobe.d/ 2>/dev/null | wc -l; " + // -R: nixos.conf is a symlink
+      "stat -c '%a %G' /run/pi4-dash/last 2>/dev/null || echo missing; " +
+      "systemctl is-active pi4-dash; systemctl is-failed pi4-dash; " +
+      "for f in /sys/class/graphics/fb*/name; do cat $f; done 2>/dev/null | grep -c '^fb_ili' || true",
+    30,
+  );
+  const [unit = "", rule = "0", bl = "0", dir = "", active = "", failed = "", panels = "0"] = o.split("\n").map((x) => x.trim());
+  if (unit !== "unit") {
+    report(null, `[${t.tag}] MHS screen dashboard`, "not enabled in this image");
+    return;
+  }
+  report(Number(rule) > 0 && Number(bl) > 0 && dir === "3733 pi4-dash-last",
+         `[${t.tag}] MHS screen: dashboard + udev start rule, DRM ili9486 blacklisted, private command dir`,
+         `rule=${rule} blacklist=${bl} dir=${dir}`);
+  if (Number(panels) > 0) {
+    report(active === "active", `[${t.tag}] MHS screen: panel framebuffer present, pi4-dash drawing on it`, active);
+  } else {
+    report(failed !== "failed" ? (t.real ? null : true) : false,
+           `[${t.tag}] MHS screen: no panel here, pi4-dash idle (not failed)`, `${active}/${failed}`);
+  }
 }
 
 /** The boot-diagnostics unit must succeed and write its report to the FAT partition. */
@@ -1000,6 +1086,7 @@ async function main() {
       if ((await t.sh("test -e /run/current-system/sw/bin/xrDriver", 30))[0] === 0) await vmXrChecks(t);
       if ((await t.sh("systemctl cat bt-access >/dev/null 2>&1", 30))[0] === 0) await btAccessChecks(t);
       await bitboxChecks(t);
+      await screenChecks(t);
       if (a.reboot) await sshRebootChecks(t);
     } catch (e) { if (!(e instanceof FailFast)) console.log(`  error: ${e}`); }
     const bad = failed();
@@ -1148,6 +1235,7 @@ async function main() {
         hasSunshine ? vmSunshineChecks(rootT) : Promise.resolve(report(null, "[system] Sunshine", "not enabled in this image")),
         hasXr ? vmXrChecks(rootT) : Promise.resolve(report(null, "[system] XR glasses", "not enabled in this image")),
         bitboxChecks(rootT),
+        screenChecks(rootT),
         vmDesktopChecks(vm, rootT, wd),
         (async () => { if (await milestones(vm, t0.t, getty)) await login(vm); })(),
       ]);

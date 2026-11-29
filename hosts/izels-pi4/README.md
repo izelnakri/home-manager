@@ -59,11 +59,15 @@ real Pi in seconds (from any machine with this repo).
   SUPER+M = exit. Ctrl+Alt+F2 = text console with a normal `login:`.
 - Wi-Fi: `nmtui` or `nmcli dev wifi connect "<SSID>" --ask` (no sudo needed).
 - Bluetooth: `bluetoothctl` → `power on`, `scan on`.
-- Bluetooth keyboard ("Bluetooth 5.1 Keyboard", E6:7A:00:00:2C:8E, from the Quest 3): put it in
-  pairing mode once near the Pi; `bt-autopair` pairs (no passkey), trusts and connects it, and it
-  reconnects by itself afterwards. Add devices in `pi4.bluetooth.autoPair`. Log: `journalctl -u bt-autopair -f`.
-- DisplayLink: `pi4.displaylink.enable = true;` (evdi + DisplayLinkManager 6.3; 6.4 needs its zip
-  downloaded by hand, see `modules/raspberry-pi/displaylink.nix`). Off by default for build cost.
+- Bluetooth keyboards and mice: within 5 min of boot (or after `bt-visible`), put one in pairing
+  mode near the Pi: it's paired (no passkey), trusted and connected by itself, and reconnects
+  afterwards. Multi-device keyboards: any channel works (each channel has its own address; a
+  channel bonded to the Quest has to be put in pairing mode again). Phones/headphones are never
+  auto-paired. `pi4.bluetooth.autoPair` lists addresses to pair even outside the window.
+  Log: `journalctl -u bt-autopair -f`.
+- DisplayLink (on by default): plug the adapter in any time, also while logged in; its screen
+  joins the desktop (evdi + DisplayLinkManager 6.3; 6.4 needs its zip downloaded by hand, see
+  `modules/raspberry-pi/displaylink.nix`).
 - Diagnostics: 2 min after boot `/boot/pi4-diagnostics.txt` (FAT, readable from any card reader:
   nmcli, ip, dmesg, NetworkManager/Bluetooth journal, Hyprland log).
 
@@ -76,22 +80,58 @@ Bluetooth, `hyprctl` needs the session first: `export HYPRLAND_INSTANCE_SIGNATUR
 |---|---|---|---|
 | HDMI monitor (HDMI0, port next to USB-C power) | power on with it plugged in | lock screen after ~2 min, password unlocks | `journalctl -b -u getty@tty1`; `tail ~/.hyprland.log` (also in `/boot/pi4-diagnostics.txt`); Ctrl+Alt+F2 for a text login |
 | No monitor | boot without HDMI | AVNC shows a 1920x1080 lock screen | `$ hyprctl monitors` should list `PI4-REMOTE`; `$ systemctl --user status wayvnc` |
-| Phone: Bluetooth console | pair izels-pi4 ≤5 min after boot; Serial Bluetooth Terminal | `login:` prompt | `$ journalctl -u bt-access -f` while pairing; `bt-visible` reopens the window; on the phone "forget" izels-pi4 and pair again |
+| Phone: Bluetooth console | pair izels-pi4 ≤5 min after boot; Serial Bluetooth Terminal | `login:` prompt, then commands + their output as plain text; M1 macro `03` = Ctrl+C | `$ journalctl -u bt-access -f` while pairing; `bt-visible` reopens the window; on the phone "forget" izels-pi4 and pair again |
 | Phone: SSH over Bluetooth | izels-pi4 → enable "Internet access"; Termux `ssh izelnakri@10.44.0.1` | phone gets 10.44.0.x | `$ journalctl -u bt-pan -u bt-access`; `$ ip addr show pan0` (10.44.0.1/24) |
 | Phone / Fold / Quest: AVNC | 127.0.0.1:5900 + SSH tunnel (izels-pi4, pi4-nas.lan or 10.44.0.1) | lock screen → password → desktop, keyboard + touch work | SSH alone first (Termux); `$ systemctl --user status wayvnc`; a frozen picture refreshes on the next key press |
 | Wi-Fi | `$ nmcli dev wifi connect "<SSID>" --ask` | `nmcli dev` shows wlan0 connected | `$ nmcli dev wifi list`; `$ journalctl -b -u NetworkManager -u wpa_supplicant` |
 | Tailscale | `$ sudo tailscale up --hostname=izels-pi4`, open URL | `ssh izels-pi4` works from any tailnet device | `$ tailscale status`; `$ journalctl -u tailscaled` |
-| Bluetooth keyboard (E6:7A:00:00:2C:8E) | pairing mode near the Pi (unpair from the Quest first) | types on the lock screen within ~30 s | `$ journalctl -u bt-autopair -f`; `$ bluetoothctl info E6:7A:00:00:2C:8E` |
+| Bluetooth keyboard / mouse | within 5 min of boot (or after `bt-visible`), pairing mode near the Pi (any channel) | types on the lock screen within ~30 s | `$ journalctl -u bt-autopair -f` ("paired <MAC> (<name>, pairing window)"); `$ bluetoothctl devices`; window closed? `bt-visible` |
 | Headphones (JBL Tune Beam 2) | pairing mode; `$ bt-pair "JBL Tune Beam 2"` | `wpctl status` shows it as sink; audio plays | `$ systemctl --user status pipewire wireplumber`; `$ bt-pair --find JBL`; mic: `wpctl set-profile <id> headset-head-unit` |
 | VITURE One (video) | HDMI0 → VITURE HDMI→USB-C cable, its USB-A into a Pi USB port | lock screen in the glasses (1920x1080) | `$ hyprctl monitors`; `$ cat /sys/class/drm/card*-HDMI-A-1/status`; try another USB port (the cable needs power) |
 | VITURE One (head tracking) | `SUPER+G` (or `$ xr-glasses mouse`) | head moves the mouse; `SUPER+SHIFT+G` stops | `$ lsusb \| grep 35ca` (glasses seen on USB); `$ xr-glasses status`; `$ xr-glasses log` |
 | VITURE One 3D (Monado, laptop) | `systemctl --user stop xr-driver; monado-service` + an OpenXR app | log shows "VITURE One", SBS 3D | `VITURE_LOG=1 monado-service`; ⏳ untested with real glasses |
 | BitBox02 | plug in; open a web wallet (BitBoxApp web / Rabby) | wallet finds the device | `$ systemctl status bitbox-bridge`; `$ ss -ltn \| grep 8178` (listening) |
-| DisplayLink adapter (full image) | plug in, screen on its HDMI | second screen in Hyprland | `$ systemctl status dlm` (udev starts it); `$ journalctl -u dlm`; `$ lsmod \| grep evdi`; Hyprland must restart to pick it up: SUPER+M (tty1 logs out, logs in again, locked) |
+| DisplayLink adapter | plug in any time (also logged in), screen on its HDMI | second screen joins Hyprland within a few seconds | `$ systemctl status dlm` (udev starts it); `$ journalctl -u dlm`; `$ lsmod \| grep evdi`; `hyprctl monitors`; if the screen stays dark: SUPER+M (Hyprland restarts locked, picks it up) |
 | Moonlight (full image) | `https://izels-pi4:47990` → pair PIN from Moonlight | desktop streams ~720p30 | `$ journalctl --user -u sunshine -f` ("waiting for Hyprland" until unlocked desktop exists) |
+| MHS screen (after the dashboard deploy) | screen on the GPIO header (pin 1 = the corner pin near the SD card side), boot | dashboard within ~1 min of boot; clock ticks; your login + last command appear | `$ journalctl -u pi4-dash`; `$ cat /sys/class/graphics/fb*/name` (expect `fb_ili9486`); `$ dmesg \| grep -i -E 'fbtft\|ili9486\|spi'`; colours wrong/garbled: try `pi4.screen.model` |
 | Quest 3 | AVNC + Termux panels, Bluetooth keyboard paired with the Quest | several Pi windows side by side | same as AVNC row; Limbo emulation below for testing without the Pi |
 
 All of it at once from a laptop (or Termux with the repo): `make run-pi4 ARGS="--ssh izels-pi4"`.
+
+## MHS screen + dashboard (`modules/raspberry-pi/mhs-screen.nix`, on by default)
+
+The small SPI screen on the GPIO header shows a live dashboard by itself: no setup, it starts
+when the panel's framebuffer appears (and does nothing on a Pi without one).
+
+![dashboard, landscape](docs/dashboard-landscape.png) ![dashboard, portrait](docs/dashboard-portrait.png)
+
+- **izels-pi4 card:** uptime, Tailscale address; power: battery %, charging (green) / on
+  battery (yellow, red when low), time to full/empty, charge history behind (laptops, phones),
+  or the Pi's supply check ("power ok" / red "LOW POWER": weak USB-C supply).
+- **CPU / GPU / MEM / DISK:** value, bar, detail (temperature, clock, load / outputs / GB),
+  history chart behind; DISK: used space over time with reads (cyan) and writes (orange).
+- **Wi-Fi:** `SSID (signal%)`, `↑tx ↓rx` (the status bar's format), band, bitrate, IP; the
+  throughput chart behind (download area, upload line).
+- **Bluetooth:** adapter name, visible (pairing window), paired count, connected devices with
+  battery levels.
+- **Users:** everyone logged in (desktop / ssh / bt serial / console), since when, last action
+  (or "locked"), and their **last command** (`› git push …`; the zsh hook writes it to RAM,
+  readable only by the dashboard; off: `pi4.screen.showCommands = false`).
+- Landscape (480x320) or portrait (any taller screen) layouts, scaled to the screen (the same
+  binary runs on a phone-sized framebuffer). Clock, name: `pi4.screen.name`.
+
+Driver: the vendor's (goodtft LCD-show, newest release, Mar 2024) init sequence and settings
+as a device-tree overlay for the mainline kernel's fbtft driver. Default model **MHS-3.5"**;
+if yours says otherwise on its back: `pi4.screen.model = "mhs35ips" | "mhs395" | "mhs35b" |
+"mhs32" | "mhs24"` (`mhs35b` has no touch). Upside down: `pi4.screen.rotate = 270`.
+It can't disturb the rest: the panel is a plain framebuffer (Hyprland, VNC, Sunshine only use
+DRM cards), the HDMI console stays on HDMI, the touch layer is ignored by the desktop.
+
+Dashboard: `pkgs/pi4-rust/crates/pi4-dash` (Rust: flexbox layout via taffy, fontdue text,
+straight to /dev/fbN, only changed rows sent over SPI; unprivileged throwaway user). Try it
+anywhere: `pi4-dash --print --once` (data as text), `pi4-dash --demo --once --out x.ppm`.
+Tested: `nix build .#checks.x86_64-linux.pi4-dash -L` (VM: real framebuffer, OCR, a login +
+its command shown, command files private, sandbox).
 
 ## Audio + Bluetooth headphones (PipeWire)
 
@@ -202,7 +242,16 @@ Nothing to configure on the Pi. Within **5 minutes of boot** (or after `bt-visib
 phone with **izels-pi4** in its Bluetooth settings (no code). Then, any time:
 
 - **Console, no network needed:** Android app "Serial Bluetooth Terminal" → Devices → izels-pi4 →
-  connect → `login:` izelnakri / testing.
+  connect → `login:` izelnakri / testing. It's a text console (the Pi announces `TERM=dumb`, so
+  output is plain text): commands and their output, no full-screen programs (vim, htop: use SSH).
+  - **Ctrl+C** (and other control keys): the app's macro buttons above the keyboard. Long-press
+    **M1** → Name `^C`, Value `03`, Edit mode **HEX** → save; tapping M1 now interrupts. Same way:
+    `04` = Ctrl+D (log out), `1A` = Ctrl+Z, `09` = Tab (completion).
+  - Settings → Send → Newline: **CR** (or CR+LF); Settings → Terminal → Local echo **off** (the
+    Pi echoes what you type), Receive newline: **CR+LF**.
+  - The desktop doesn't fit through a serial line (text only). For the desktop over Bluetooth,
+    use the Bluetooth network below + **AVNC** (the whole Hyprland desktop, with a full terminal
+    in it: the closest to one app for everything); for a proper terminal, Termux/ConnectBot.
 - **SSH over Bluetooth:** phone's Bluetooth settings → izels-pi4 → enable "Internet access", then
   `ssh izelnakri@10.44.0.1` (Termux). The phone gets 10.44.0.x; if the Pi is online it shares it.
 - **Phone as keyboard/mouse:** any Bluetooth HID keyboard app (the Pi accepts HID input devices;
@@ -218,9 +267,24 @@ on `localhost:8178`.
 
 ## Storage
 
-57 GB card: ~6 GB used by the system (closure 5.6 GB), DisplayLink + streaming add ~1–2 GB.
-`/boot` (512 MB FAT) holds every generation's kernel/initrd (up to 10): run
-`sudo nix-collect-garbage -d` after many deploys, or lower `configurationLimit`.
+Two partitions: FIRMWARE (512 MB FAT, `/boot`: the Pi firmware can only read FAT) and
+NIXOS_SD (btrfs, everything else). The image's btrfs is exactly as big as its contents; at
+first boot it grows to the whole card (57 GB card: ~50 GB free).
+
+- **Compressed:** zstd, already when the image is built (about half the size to flash and on
+  the card), and for everything written later (`compress=zstd`).
+- **Subvolumes:** `/home`, `/nix` and `/.snapshots` are their own subvolumes inside the root
+  one. They look like normal directories; the point is that `/home` can be snapshotted and
+  backed up on its own.
+- **Snapshots:** a read-only snapshot of `/home` daily (`/.snapshots/home-<date>`, the last 7
+  kept; they only cost what changed since). Take one now, e.g. before something risky:
+  `sudo pi4-snapshot`. Restore a file: `cp /.snapshots/home-<date>/izelnakri/<file> ~/`.
+- **Backups:** send a snapshot to another btrfs disk or machine (incremental with `-p`):
+  `sudo btrfs send /.snapshots/home-<date> | ssh <host> sudo btrfs receive /backups`
+- System: ~5.4 GiB uncompressed. `/boot` holds every generation's kernel/initrd (generations
+  sharing a kernel share the files): after many kernel changes, `sudo nix-collect-garbage -d`.
+- A card flashed from an image before this layout (2026-11-29 morning) keeps a plain `/home`:
+  `pi4-snapshot` says so and does nothing; reflash to get it.
 
 ## Stable SSH address (Tailscale)
 

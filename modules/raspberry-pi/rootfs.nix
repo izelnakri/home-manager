@@ -4,12 +4,34 @@
 #   pi4.rootFs = "btrfs";  # zstd-compressed btrfs, built with ./make-btrfs-fs.nix (root-owned
 #                          # files, see the "pi4:" comment there) + a btrfs first-boot resize
 #
+# btrfs layout: /home, /nix and /.snapshots are their own subvolumes inside the root one.
+# A read-only snapshot of /home is taken daily (the last 7 kept, `pi4-snapshot` takes one now);
+# snapshots share unchanged data, so they cost only what changed. Backup to another disk or
+# machine: `btrfs send /.snapshots/home-<date> | ssh host btrfs receive /backups`.
+#
 # flake.nix builds both: `images.pi4-nas` (ext4) and `images.pi4-nas-btrfs`. Deploys
 # (nixosConfigurations.pi4-nas) must use the same value as the card that's in the Pi.
 { config, lib, options, pkgs, ... }:
 let
   cfg = config.pi4;
   btrfs = cfg.rootFs == "btrfs";
+  keep = 7;
+  btrfsExe = lib.getExe' pkgs.btrfs-progs "btrfs";
+  # `sudo pi4-snapshot`: snapshot /home now (also before anything risky); prunes to the last 7.
+  snapshot = pkgs.writeShellScriptBin "pi4-snapshot" ''
+    set -euo pipefail
+    # Cards flashed before the subvolume layout have /home as a plain directory: nothing to do.
+    if [ "$(stat -c %i /home)" != 256 ]; then
+      echo "/home is not a btrfs subvolume on this card (older image): no snapshot" >&2
+      exit 0
+    fi
+    mkdir -p /.snapshots
+    name="/.snapshots/home-$(date +%Y-%m-%d_%H%M%S)"
+    ${btrfsExe} subvolume snapshot -r /home "$name"
+    ls -1d /.snapshots/home-* | sort | head -n -${toString keep} | while read -r old; do
+      ${btrfsExe} subvolume delete "$old"
+    done
+  '';
 in
 {
   options.pi4.rootFs = lib.mkOption {
@@ -28,6 +50,25 @@ in
     }
 
     (lib.mkIf btrfs {
+      environment.systemPackages = [ snapshot ];
+      systemd.services.home-snapshot = {
+        description = "Read-only btrfs snapshot of /home (keeps the last ${toString keep})";
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = lib.getExe snapshot;
+          Nice = 19;
+          IOSchedulingClass = "idle";
+        };
+      };
+      systemd.timers.home-snapshot = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "daily";
+          Persistent = true; # catch up after the Pi was off
+          RandomizedDelaySec = "1h";
+        };
+      };
+
       boot.supportedFilesystems = [ "btrfs" ];
       boot.initrd.supportedFilesystems = [ "btrfs" ];
 

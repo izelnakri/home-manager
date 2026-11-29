@@ -66,7 +66,13 @@ pkgs.stdenv.mkDerivation {
     # so the image kept the Nix build user's uid (1000) on /, /var, /nix/store. On the Pi systemd
     # then refused "unsafe path transitions" and NetworkManager skipped its Wi-Fi plugin. A user
     # namespace mapping the build user to uid 0 makes every file really root-owned for mkfs.
-    faketime -f "1970-01-01 00:00:01" unshare --map-root-user mkfs.btrfs -L ${volumeLabel} -U ${uuid} -r ./rootImage --shrink $img
+    # pi4: compressed at build time (zstd:3, like the compress=zstd mount option; otherwise only
+    # later writes are compressed): about half the image, flash time and card space. /home,
+    # /nix and /.snapshots are subvolumes nested in the root one (no fstab change: they appear
+    # as directories), so /home can be snapshotted and sent to backups on its own.
+    mkdir -p ./rootImage/home ./rootImage/.snapshots
+    faketime -f "1970-01-01 00:00:01" unshare --map-root-user mkfs.btrfs -L ${volumeLabel} -U ${uuid} -r ./rootImage \
+      --compress zstd:3 --subvol rw:home --subvol rw:nix --subvol rw:.snapshots --shrink $img
 
     if ! btrfs check $img; then
       echo "--- 'btrfs check' failed for BTRFS image ---"

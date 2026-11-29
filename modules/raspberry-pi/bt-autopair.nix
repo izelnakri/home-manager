@@ -1,12 +1,18 @@
-# Declarative Bluetooth auto-pairing: list device addresses, and the Pi pairs, trusts and
-# (re)connects them whenever they're in range. Classic keyboards pair "Just Works" with the
-# NoInputNoOutput agent (no passkey). Trusted devices then reconnect on every boot.
+# Bluetooth keyboards and mice pair by themselves:
 #
-#   pi4.bluetooth.autoPair = [ "E6:7A:00:00:2C:8E" ]; # "Bluetooth 5.1 Keyboard"
+# - During the pairing window (5 min after boot, or after `bt-visible`; the same window phones
+#   pair in, see bt-access.nix): ANY keyboard or mouse in pairing mode is paired, trusted and
+#   connected. Multi-device keyboards ("Bluetooth 5.1 Keyboard" & co.) use a different address
+#   per channel (Fn+1/2/3), so whichever channel you put in pairing mode works. Phones,
+#   headphones and other devices are never auto-paired. Outside the window nothing new pairs.
+# - Listed addresses pair whenever they're in pairing mode, window or not:
+#     pi4.bluetooth.autoPair = [ "E6:7A:00:00:2C:8E" ]; # "Bluetooth 5.1 Keyboard" (Quest's channel)
+# - Paired keyboards/mice (and listed devices) are kept trusted and reconnected when in range.
 #
-# A Bluetooth bond is a secret link key negotiated between the device and ONE host, so the very
-# first time the device must be in pairing mode (its pairing button / Fn+channel). After that it
-# just works. Log: `journalctl -u bt-autopair -f`.
+# A Bluetooth bond is a secret link key between the device and ONE host per channel, so a
+# channel bonded to another host (the Quest) must be put in pairing mode again (or use another
+# channel). Classic and BLE keyboards pair "Just Works" (no passkey) with the NoInputNoOutput
+# agent. Log: `journalctl -u bt-autopair -f`.
 { config, lib, pkgs, ... }:
 let
   cfg = config.pi4.bluetooth;
@@ -29,7 +35,7 @@ in
       after = [ "bluetooth.service" ];
       requires = [ "bluetooth.service" ];
       wantedBy = [ "multi-user.target" ];
-      path = [ pkgs.bluez pkgs.gnugrep pkgs.coreutils ];
+      path = [ pkgs.bluez pkgs.gnugrep pkgs.coreutils pkgs.gawk pkgs.gnused ];
       serviceConfig = {
         Restart = "always";
         RestartSec = 10;
@@ -37,20 +43,42 @@ in
       script = ''
         set +e
         devices="${lib.concatStringsSep " " cfg.autoPair}"
+        window_open() { ${btctl} show 2>/dev/null | grep -q "Pairable: yes"; }
+        is_input() { grep -qE "Icon: input-(keyboard|mouse)" <<<"$1"; }
+        listed() { [[ " $devices " == *" $1 "* ]]; }
+        pair_up() { # mac reason
+          if ${btctl} --agent NoInputNoOutput --timeout 30 pair "$1" 2>&1 | grep -q "Pairing successful"; then
+            echo "paired $1 ($2)"
+            ${btctl} trust "$1"
+            ${btctl} --timeout 15 connect "$1"
+          fi
+        }
         while true; do
+          scanned=0
+          scan() { [ "$scanned" = 1 ] || { ${btctl} --timeout 15 scan on >/dev/null 2>&1; scanned=1; }; }
+          # 1. Listed devices: pair whenever they're in pairing mode.
           for mac in $devices; do
-            info=$(${btctl} info "$mac" 2>&1)
-            if ! grep -q "Paired: yes" <<<"$info"; then
-              # Discover it (must be in pairing mode), then pair without a passkey and trust it.
-              ${btctl} --timeout 15 scan on >/dev/null 2>&1
-              if ${btctl} --agent NoInputNoOutput --timeout 30 pair "$mac" 2>&1 | grep -q "Pairing successful"; then
-                echo "paired $mac"
-                ${btctl} trust "$mac"
-                ${btctl} --timeout 15 connect "$mac"
+            if ! ${btctl} info "$mac" 2>&1 | grep -q "Paired: yes"; then
+              scan
+              pair_up "$mac" listed
+            fi
+          done
+          # 2. Pairing window open: any keyboard or mouse in pairing mode.
+          if window_open; then
+            scan
+            for mac in $(${btctl} devices | awk '$1 == "Device" { print $2 }'); do
+              info=$(${btctl} info "$mac" 2>&1)
+              if is_input "$info" && ! grep -q "Paired: yes" <<<"$info"; then
+                pair_up "$mac" "$(sed -n 's/^\s*Name: //p' <<<"$info" | head -1), pairing window"
               fi
-            elif ! grep -q "Trusted: yes" <<<"$info"; then
-              ${btctl} trust "$mac"
-            elif ! grep -q "Connected: yes" <<<"$info"; then
+            done
+          fi
+          # 3. Paired keyboards/mice and listed devices: trusted, and connected when in range.
+          for mac in $(${btctl} devices Paired | awk '$1 == "Device" { print $2 }'); do
+            info=$(${btctl} info "$mac" 2>&1)
+            is_input "$info" || listed "$mac" || continue
+            grep -q "Trusted: yes" <<<"$info" || ${btctl} trust "$mac"
+            if ! grep -q "Connected: yes" <<<"$info"; then
               ${btctl} --timeout 10 connect "$mac" >/dev/null 2>&1 && echo "connected $mac"
             fi
           done

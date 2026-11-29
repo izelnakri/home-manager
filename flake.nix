@@ -137,13 +137,14 @@
         # Existing Raspberry Pi image target is intentionally retained unchanged.
         pi4-nas = (self.nixosConfigurations.pi4-nas.extendModules {
           modules = [
+            { pi4.rootFs = nixpkgs.lib.mkForce "ext4"; } # the host config says btrfs (the card in use)
             ./modules/build-raspberry-pi-image.nix
             "${nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64-new-kernel-no-zfs-installer.nix"
           ];
         }).config.system.build.sdImage;
 
-        # Same image with a zstd btrfs root (modules/raspberry-pi/rootfs.nix). To run it for
-        # real, also set pi4.rootFs = "btrfs" in hosts/izels-pi4 so deploys match the card.
+        # Same image with a zstd btrfs root (modules/raspberry-pi/rootfs.nix): the one in use, so
+        # hosts/izels-pi4 sets pi4.rootFs = "btrfs" too (deploys must match the card).
         pi4-nas-btrfs = (self.nixosConfigurations.pi4-nas.extendModules {
           modules = [
             { pi4.rootFs = "btrfs"; }
@@ -199,9 +200,12 @@
       #   monado-viture  NixOS VM: virtual VITURE One on USB -> Monado's VITURE builder opens it
       #   bt-access      NixOS VM: two emulated controllers; "phone" pairs, gets trusted, logs in
       #                  over the Bluetooth serial console
+      #   pi4-dash       NixOS VM: the SPI-screen dashboard on the VM's framebuffer: a login and
+      #                  its last command show up (OCR), command files stay private, sandboxed
       checks.x86_64-linux = {
         pi4-rust = self.packages.x86_64-linux.pi4-rust;
         bt-access = import ./pkgs/pi4-rust/bt-access-test.nix { pkgs = x86Pkgs; };
+        pi4-dash = import ./pkgs/pi4-rust/pi4-dash-test.nix { pkgs = x86Pkgs; };
         monado-viture = import ./pkgs/monado-viture/test.nix {
           pkgs = x86Pkgs;
           monado-viture = self.packages.x86_64-linux.monado-viture;

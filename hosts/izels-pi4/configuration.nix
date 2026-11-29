@@ -11,6 +11,7 @@
     ../../modules/raspberry-pi/bt-access.nix # pi4.bluetooth.access: phone pairing, serial console, SSH over Bluetooth
     ../../modules/raspberry-pi/vnc.nix # pi4.vnc: the Hyprland desktop over VNC (localhost, via SSH)
     ../../modules/raspberry-pi/desktop-session.nix # pi4.desktop.alwaysOn: boot into a locked Hyprland
+    ../../modules/raspberry-pi/mhs-screen.nix # pi4.screen: MHS SPI screen + pi4-dash dashboard
   ];
 
   disabledModules = [
@@ -109,9 +110,18 @@
 
   hardware.graphics.enable = true;
 
-  # DisplayLink (modules/raspberry-pi/displaylink.nix). Off in the default images: enabling it
-  # costs a one-time kernel + cross-rustc rebuild. Built separately as images.pi4-nas-btrfs-displaylink.
-  pi4.displaylink.enable = lib.mkDefault false;
+  # DisplayLink (modules/raspberry-pi/displaylink.nix): plug the adapter in any time, its screen
+  # joins the desktop (evdi card from boot, DisplayLinkManager started by udev). On by default
+  # since its one-time build (kernel dev + evdi) is cached. The driver zip (displaylink-630.zip,
+  # Synaptics EULA) must be in the store of the machine that builds the image.
+  pi4.displaylink.enable = lib.mkDefault true;
+  # The card runs the btrfs image (images.pi4-nas-btrfs, `make pi4-flash ROOTFS=btrfs`), so
+  # deploys (`make pi4-deploy`) build for a btrfs root too. images.pi4-nas stays ext4 (flake.nix).
+  pi4.rootFs = "btrfs";
+
+  # MHS 3.5" SPI screen on the GPIO header, showing the pi4-dash dashboard (starts when the
+  # panel appears; harmless without one). Other MHS boards: pi4.screen.model.
+  pi4.screen.enable = true;
   pi4.xrGlasses.enable = true; # small: prebuilt XRLinuxDriver, see modules/raspberry-pi/xr-glasses.nix
   # Sunshine host + moonlight-embedded client, Tailscale-only (modules/raspberry-pi/streaming.nix).
   # Off in the default images (large cross build; software encoding on the Pi 4). On in

@@ -1,10 +1,21 @@
-# The Pi's Rust tools (see Cargo.toml): bt-access, viture-core (+ C header), the mock VITURE SDK.
+# The Pi's Rust tools (see Cargo.toml): bt-access, pi4-dash, viture-core (+ C header), the mock
+# VITURE SDK.
 # `cargo test` (unit tests + the mock-SDK end-to-end test) runs in the build, also when
 # cross-compiling to the Pi if the build machine can run aarch64 binaries; else `checks.*`.
 #
 # vitureSdk: directory holding VITURE's libglasses.so (XRLinuxDriver's libs), baked in as the
 # default SDK path; $VITURE_SDK_PATH overrides it at runtime.
-{ lib, rustPlatform, stdenv, vitureSdk ? null }:
+{ lib, rustPlatform, stdenv, makeWrapper, fetchzip, vitureSdk ? null }:
+let
+  # pi4-dash's font: JetBrains Mono's official release (fixed-output download, architecture-
+  # independent). nixpkgs builds it from source (fontmake, Qt, gstreamer...), which for the
+  # Pi's cross build isn't in the binary cache: hours of compiling for two font files.
+  dashFonts = fetchzip {
+    url = "https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip";
+    hash = "sha256-rv5A3F1zdcUJkmw09st1YxmEIkIoYJaMYGyZjic8jfc=";
+    stripRoot = false;
+  };
+in
 rustPlatform.buildRustPackage {
   pname = "pi4-rust";
   version = "0.1.0";
@@ -13,6 +24,7 @@ rustPlatform.buildRustPackage {
     fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./rustfmt.toml ./crates ];
   };
   cargoLock.lockFile = ./Cargo.lock;
+  nativeBuildInputs = [ makeWrapper ];
 
   env = lib.optionalAttrs (vitureSdk != null) {
     VITURE_SDK_DEFAULT_PATH = "${vitureSdk}/lib/libglasses.so";
@@ -27,12 +39,15 @@ rustPlatform.buildRustPackage {
 
   postInstall = ''
     install -Dm644 crates/viture-core/include/viture_core.h $out/include/viture_core.h
+    wrapProgram $out/bin/pi4-dash \
+      --set-default PI4_DASH_FONT ${dashFonts}/fonts/ttf/JetBrainsMono-Regular.ttf \
+      --set-default PI4_DASH_FONT_BOLD ${dashFonts}/fonts/ttf/JetBrainsMono-Bold.ttf
     # buildRustPackage installs cdylibs/staticlibs from the release dir into lib/.
     ls $out/lib
   '';
 
   meta = {
-    description = "Raspberry Pi 4 image tools: Bluetooth access (bt-access) and VITURE head tracking for Monado";
+    description = "Raspberry Pi 4 image tools: Bluetooth access (bt-access), the SPI screen dashboard (pi4-dash) and VITURE head tracking for Monado";
     license = lib.licenses.mit;
     platforms = lib.platforms.linux;
     mainProgram = "bt-access";
