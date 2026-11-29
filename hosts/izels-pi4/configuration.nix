@@ -9,6 +9,7 @@
     ../../modules/raspberry-pi/audio.nix # PipeWire + Bluetooth headsets (A2DP + HFP mic)
     ../../modules/raspberry-pi/xr-glasses.nix # pi4.xrGlasses: VITURE One display + head tracking
     ../../modules/raspberry-pi/bt-access.nix # pi4.bluetooth.access: phone pairing, serial console, SSH over Bluetooth
+    ../../modules/raspberry-pi/vnc.nix # pi4.vnc: the Hyprland desktop over VNC (localhost, via SSH)
   ];
 
   disabledModules = [
@@ -337,6 +338,8 @@
   # Phone → Pi over Bluetooth with no setup: pair within 5 min of boot, then serial console,
   # `ssh izelnakri@10.44.0.1` over Bluetooth networking, or the phone as a keyboard.
   pi4.bluetooth.access.enable = true;
+  # Phone/Quest as screen + keyboard + mouse: AVNC with its SSH tunnel to 127.0.0.1:5900.
+  pi4.vnc.enable = true;
 
   # BitBox02 hardware wallet bridge (web wallets talk to it on localhost:8178); it only runs
   # while a BitBox02 is plugged in.

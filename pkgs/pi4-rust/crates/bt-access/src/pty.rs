@@ -97,9 +97,14 @@ pub fn spawn_on_pty(program: &str, args: &[&str]) -> anyhow::Result<(FdStream, C
 pub async fn bridge(remote: FdStream, pty: FdStream, mut child: Child) -> anyhow::Result<()> {
     let (mut remote_rx, mut remote_tx) = tokio::io::split(remote);
     let (mut pty_rx, mut pty_tx) = tokio::io::split(pty);
+    // The phone hanging up (EOF, or a reset on Bluetooth links) is a normal end of session.
+    let hung_up = |r: std::io::Result<u64>| match r {
+        Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe) => Ok(0),
+        other => other,
+    };
     tokio::select! {
-        r = tokio::io::copy(&mut remote_rx, &mut pty_tx) => { r.context("remote -> pty")?; }
-        r = tokio::io::copy(&mut pty_rx, &mut remote_tx) => { r.context("pty -> remote")?; }
+        r = tokio::io::copy(&mut remote_rx, &mut pty_tx) => { hung_up(r).context("remote -> pty")?; }
+        r = tokio::io::copy(&mut pty_rx, &mut remote_tx) => { hung_up(r).context("pty -> remote")?; }
         _ = child.wait() => {}
     }
     if let Some(pid) = child.id() {

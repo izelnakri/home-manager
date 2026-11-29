@@ -696,24 +696,31 @@ async function vmBluetoothChecks(t: Target) {
  *  phone needs hardware; on the Pi (--ssh) the same checks run against the real controller. */
 async function btAccessChecks(t: Target) {
   const tag = `[${t.tag}]`;
-  // bt-access restarts with bluetoothd (the VM just restarted it) and registers within seconds.
-  let show = "";
-  for (let i = 0; i < 20 && !/00001101-/.test(show); i++) {
-    show = (await t.sh("bluetoothctl show 2>/dev/null", 30))[1];
-    if (!/00001101-/.test(show)) await sleep(3000);
-  }
-  report(/Alias: izels-pi4/.test(show), `${tag} Bluetooth name is izels-pi4`, /Alias: (.*)/.exec(show)?.[1]);
-  report(/Serial Port|00001101-/.test(show), `${tag} Bluetooth serial console offered (SPP)`);
-  report(/NAP|00001116-/.test(show), `${tag} Bluetooth networking offered (PAN NAP, for SSH)`);
-  // The pairing window lasts 5 min from boot: open in a fresh VM, usually closed on a running Pi.
-  const discoverable = /Discoverable: yes/.test(show) && /Pairable: yes/.test(show);
-  report(discoverable || (t.real ? null : false), `${tag} visible + pairable (pairing window)`,
-         discoverable ? "open" : "closed (bt-visible reopens it)");
   const [, net] = await t.sh(`systemctl is-active bt-access bt-pan | paste -sd' '; ip -4 -o addr show pan0 | awk '{print $4}'; ` +
                              "ss -uln 2>/dev/null | grep -c ':67 '", 30);
   const [svcs = "", addr = "", dhcp = "0"] = net.split("\n").map((x) => x.trim());
   report(svcs === "active active", `${tag} bt-access + bt-pan services active`, svcs);
   report(addr === "10.44.0.1/24" && Number(dhcp) > 0, `${tag} pan0 = 10.44.0.1/24 with DHCP for phones`, `${addr} dhcp=${dhcp}`);
+
+  // bt-access restarts with bluetoothd (the VM just restarted it) and registers within seconds.
+  let show = "";
+  for (let i = 0; i < 20 && !/00001101-|No default controller/.test(show); i++) {
+    show = (await t.sh("bluetoothctl show 2>&1", 30))[1];
+    if (!/00001101-|No default controller/.test(show)) await sleep(3000);
+  }
+  if (!/^Controller /m.test(show)) {
+    // The VM's /dev/vhci "controller" never answers HCI init, so BlueZ registers no adapter:
+    // the D-Bus side is covered by checks.x86_64-linux.bt-access (emulated controllers) and --ssh.
+    report(null, `${tag} Bluetooth access over D-Bus (name, SPP, NAP, window)`,
+           `no working controller here (${show.trim().split("\n")[0] || "no output"})`);
+    return;
+  }
+  report(/Alias: izels-pi4/.test(show), `${tag} Bluetooth name is izels-pi4`, /Alias: (.*)/.exec(show)?.[1]);
+  report(/Serial Port|00001101-/.test(show), `${tag} Bluetooth serial console offered (SPP)`);
+  report(/NAP|00001116-/.test(show), `${tag} Bluetooth networking offered (PAN NAP, for SSH)`);
+  // The pairing window lasts 5 min from boot: open in a fresh VM, usually closed on a running Pi.
+  const open = /Discoverable: yes/.test(show) && /Pairable: yes/.test(show);
+  report(open || (t.real ? null : false), `${tag} visible + pairable (pairing window)`, open ? "open" : "closed (bt-visible reopens it)");
 }
 
 /** BitBox02 bridge: installed, starts only when the wallet is plugged in (udev). */

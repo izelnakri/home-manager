@@ -197,8 +197,11 @@
       # `nix flake check` / `nix build .#checks.x86_64-linux.<name> -L`:
       #   pi4-rust       cargo test (unit + mock-SDK end-to-end), clippy-clean
       #   monado-viture  NixOS VM: virtual VITURE One on USB -> Monado's VITURE builder opens it
+      #   bt-access      NixOS VM: two emulated controllers; "phone" pairs, gets trusted, logs in
+      #                  over the Bluetooth serial console
       checks.x86_64-linux = {
         pi4-rust = self.packages.x86_64-linux.pi4-rust;
+        bt-access = import ./pkgs/pi4-rust/bt-access-test.nix { pkgs = x86Pkgs; };
         monado-viture = import ./pkgs/monado-viture/test.nix {
           pkgs = x86Pkgs;
           monado-viture = self.packages.x86_64-linux.monado-viture;

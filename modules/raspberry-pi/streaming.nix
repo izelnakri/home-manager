@@ -12,7 +12,7 @@
 # Use: on the Pi, Hyprland starts Sunshine. In Moonlight (laptop/phone/Quest) add host `izels-pi4`
 # (Tailscale MagicDNS) and pair: open https://izels-pi4:47990 (login izelnakri / testing, change it
 # there) and enter the PIN Moonlight shows. All Sunshine ports are open on tailscale0 only.
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, inputs, ... }:
 let
   cfg = config.pi4.streaming;
   port = 47989; # Sunshine's default base port; the others are fixed offsets from it
@@ -36,7 +36,20 @@ in
       services.sunshine = {
         enable = true;
         autoStart = false; # no graphical-session.target without UWSM: Hyprland starts it (exec-once)
-        capSysAdmin = true; # allows KMS capture as a fallback to wlroots screencopy
+        # capSysAdmin = true; # KMS capture fallback; its static (musl) cap wrapper needs a whole
+        # musl cross toolchain. Hyprland's wlr-screencopy (capture = "wlr") doesn't need it.
+        capSysAdmin = false;
+        # The web UI is plain HTML/JS, identical on every platform: reuse the cached x86 build
+        # instead of cross-building it with an aarch64 Node.js.
+        # No tray icon (headless Pi, streamed): drops Qt 6, the only thing it's built for.
+        package = pkgs.sunshine.overrideAttrs (old: {
+          ui = inputs.nixpkgs.legacyPackages.${pkgs.stdenv.buildPlatform.system}.sunshine.ui;
+          cmakeFlags = old.cmakeFlags ++ [ (lib.cmakeBool "SUNSHINE_ENABLE_TRAY" false) ];
+          buildInputs = lib.filter (p: !(lib.hasPrefix "qt" (p.pname or ""))) old.buildInputs;
+          nativeBuildInputs = lib.filter (p: !(lib.hasInfix "wrap-qt" (p.name or ""))) old.nativeBuildInputs
+            ++ [ pkgs.buildPackages.makeWrapper ];
+          qtWrapperArgs = [ ];
+        });
         openFirewall = false; # would open every interface; see tailscale0 below
         settings = {
           sunshine_name = "izels-pi4";

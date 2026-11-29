@@ -126,7 +126,17 @@ at all: its USB-C outputs video, so plug the glasses straight in and use **Samsu
 multiple windows (Termux SSH sessions, Moonlight, browser), Bluetooth keyboard. ⏳ 3D head-tracked
 virtual monitors: Monado + our VITURE driver on the laptop (above).
 
-**Android phone as screen + keyboard for the Pi:**
+**Android phone as the Pi's screen, keyboard and mouse: Moonlight** (Android app, free/FOSS),
+against the Pi's Sunshine (`pi4-nas-btrfs-full` image): the phone shows the Pi's whole Hyprland
+desktop, the touchscreen is a trackpad/touch mouse, three-finger tap opens the keyboard (a
+Bluetooth keyboard works too). Over Wi-Fi or Tailscale (`izels-pi4`). One app, full desktop.
+Over Bluetooth only it is *not* a good fit: Moonlight could connect to 10.44.0.1, but Bluetooth
+networking carries ~1–2 Mbit/s with high latency, far below a usable video stream. Over Bluetooth
+use text instead: Termux + `ssh izelnakri@10.44.0.1` (one app; tmux for several "screens") or
+"Serial Bluetooth Terminal" (no network at all). Termux is the best single app for both: SSH over
+Wi-Fi, Tailscale or Bluetooth.
+
+**Android phone as screen + keyboard for the Pi (text):**
 - Wi-Fi/Tailscale: Termux `ssh izelnakri@izels-pi4` (or `pi4-nas.lan`). ✅ (SSH path verified
   with run-pi4 --ssh).
 - Bluetooth only, no network (see next section): pair within 5 min of boot, then the serial
