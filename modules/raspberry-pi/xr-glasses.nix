@@ -18,43 +18,7 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.pi4.xrGlasses;
-  version = "2.11.9";
-  release = "https://github.com/wheaney/XRLinuxDriver/releases/download/v${version}";
-
-  xr-driver = pkgs.stdenv.mkDerivation {
-    pname = "xr-linux-driver";
-    inherit version;
-    srcs = [
-      (pkgs.fetchurl { url = "${release}/xrDriver-aarch64.tar.gz"; hash = "sha256-wdDpldzMzrt52FjV20ubR9dSqskY7gGcEZ4rvgDxTAI="; })
-      (pkgs.fetchurl { url = "${release}/xrDriver-libs-aarch64.tar.gz"; hash = "sha256-XRW0ps9lawMwb2MhFCtb9jCGkvvbhABTrlHz7fjHmzg="; })
-    ];
-    sourceRoot = ".";
-    nativeBuildInputs = [ pkgs.buildPackages.autoPatchelfHook pkgs.buildPackages.makeWrapper ];
-    # libudev from the system's systemd (already built) instead of the separate systemdLibs.
-    buildInputs = with pkgs; [ libevdev json_c curl openssl libusb1 wayland (lib.getLib systemd) stdenv.cc.cc.lib ];
-    dontConfigure = true;
-    dontBuild = true;
-    installPhase = ''
-      runHook preInstall
-      install -Dm755 xr_driver/bin/xrDriver $out/bin/xrDriver
-      # libglasses = VITURE One/Pro/Lite SDK. libcarina_vio + OpenCV are only for the 6DoF VITURE
-      # Beast camera tracking (100 MB): left out.
-      install -Dm755 xr_driver_lib/libglasses.so $out/lib/libglasses.so
-      install -Dm755 xr_driver_lib/libcarina_vio.so $out/lib/libcarina_vio.so
-      install -Dm755 xr_driver/bin/xr_driver_cli $out/libexec/xr_driver_cli
-      makeWrapper $out/libexec/xr_driver_cli $out/bin/xr_driver_cli \
-        --prefix PATH : ${lib.makeBinPath (with pkgs; [ coreutils gnugrep gnused gawk util-linux systemd jq curl procps ])}
-      install -Dm644 -t $out/lib/udev/rules.d xr_driver/udev/70-*.rules
-      runHook postInstall
-    '';
-    meta = {
-      description = "User-space driver for XR glasses (VITURE, XREAL, Rokid, RayNeo): head tracking";
-      homepage = "https://github.com/wheaney/XRLinuxDriver";
-      license = [ lib.licenses.gpl3Only lib.licenses.unfreeRedistributable ];
-      platforms = [ "aarch64-linux" ];
-      sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
-    };
-  };
+  xr-driver = pkgs.callPackage ../../pkgs/xr-linux-driver.nix { };
 
   xr-glasses = pkgs.writeShellScriptBin "xr-glasses" ''
     # xr-glasses mouse|joystick|off|status|recenter|log   (VITURE One head tracking)

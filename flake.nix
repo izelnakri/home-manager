@@ -75,6 +75,11 @@
         # };
       };
       x86Pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      # x86Pkgs + VITURE's closed SDK (XRLinuxDriver's prebuilt libglasses.so), nothing else unfree.
+      x86XrPkgs = import nixpkgs {
+        system = "x86_64-linux";
+        config.allowUnfreePredicate = p: nixpkgs.lib.getName p == "xr-linux-driver";
+      };
       armPkgs = nixpkgs.legacyPackages.aarch64-linux;
     in {
       apps = nixinate.nixinate.${system} self;
@@ -181,6 +186,23 @@
         runtimeInputs = with x86Pkgs; [ deno qemu dtc mtools util-linux openssh sshpass ];
         # Deno runs the TypeScript directly (no build step); node: built-ins only, all I/O async.
         text = ''exec deno run --allow-all --quiet --no-prompt ${./scripts/run-pi4.ts} "$@"'';
+      };
+
+      # Rust tools for the Pi (pkgs/pi4-rust: bt-access, viture-core) and Monado with the VITURE
+      # glasses driver (pkgs/monado-viture), for x86_64 laptops too.
+      packages.x86_64-linux.pi4-rust = x86Pkgs.callPackage ./pkgs/pi4-rust { };
+      packages.x86_64-linux.monado-viture = x86XrPkgs.callPackage ./pkgs/monado-viture { };
+      packages.x86_64-linux.xr-linux-driver = x86XrPkgs.callPackage ./pkgs/xr-linux-driver.nix { };
+
+      # `nix flake check` / `nix build .#checks.x86_64-linux.<name> -L`:
+      #   pi4-rust       cargo test (unit + mock-SDK end-to-end), clippy-clean
+      #   monado-viture  NixOS VM: virtual VITURE One on USB -> Monado's VITURE builder opens it
+      checks.x86_64-linux = {
+        pi4-rust = self.packages.x86_64-linux.pi4-rust;
+        monado-viture = import ./pkgs/monado-viture/test.nix {
+          pkgs = x86Pkgs;
+          monado-viture = self.packages.x86_64-linux.monado-viture;
+        };
       };
 
       nixosModules = import ./modules { lib = nixpkgs.lib; };
