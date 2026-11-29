@@ -59,6 +59,32 @@ it there), enter the PIN. The mainline Pi 4 kernel has no HW H.264 encoder, so i
 (superfast/zerolatency): ~720p/30. For coding, `ssh izels-pi4` + tmux is faster than any stream.
 Client on the Pi: `moonlight pair <host>` / `moonlight stream <host>` (moonlight-embedded).
 
+## VITURE One XR glasses (`modules/raspberry-pi/xr-glasses.nix`, on by default)
+
+**Wired (in the image):** the glasses are a normal 1920x1080@60 monitor (3840x1080 in their SBS/3D
+mode). The Pi 4 has no USB-C video output, so use VITURE's **HDMI to USB-C Adapter Cable**:
+micro-HDMI→HDMI from the Pi's HDMI0 port into the adapter, and its **USB-A plug into a Pi USB port**
+(power + the USB data link for head tracking, brightness, SBS). Generic HDMI→USB-C adapters give
+video only. Hyprland uses whatever output is connected at its preferred mode; no config needed.
+
+Head tracking: XRLinuxDriver (wheaney, official VITURE collaboration; prebuilt aarch64 + VITURE's
+closed SDK) runs as a user service and **starts off**: `SUPER+G` / `xr-glasses mouse` = head moves
+the mouse, `SUPER+SHIFT+G` / `xr-glasses off`, `xr-glasses status|recenter|log`. Metrics are off;
+the binary contains a license client (driver-backend.xronlinux.com) for its paid features.
+
+**Wireless:** no VITURE One mode is wireless; something has to drive the cable. Plug the glasses into
+the Z Fold 5 (USB-C DisplayPort out) and run Moonlight there against the Pi's Sunshine (full image,
+over Tailscale): the Pi's desktop shows on the glasses with no cable to the Pi.
+
+**3D multi-screen desktop (like Matthew Croughan's Stardust XR + Monado):** not on this Pi, for two
+reasons: (1) Monado has no VITURE driver (its glasses drivers are `xreal_air` and `rokid`; Croughan
+used XREAL Air), and VITURE's 3D desktop, Breezy Desktop, only exists for GNOME/KDE and is paid after
+a trial; (2) a Pi 4 GPU (V3D, Vulkan 1.2) can't render a stereo 3840x1080 3D compositor at usable
+frame rates. Ways to get there: Breezy Desktop on the repaired Omnibook (GNOME) with the Pi over
+SSH/Moonlight in its virtual screens; the Quest 3 (native multi-window: Moonlight + browser + SSH into
+`izels-pi4`); or a Monado VITURE driver (XRLinuxDriver already reads the IMU on this Pi: that driver
+is the missing piece for Stardust XR).
+
 ## Storage
 
 57 GB card: ~6 GB used by the system (closure 5.6 GB), DisplayLink + streaming add ~1–2 GB.

@@ -3,7 +3,7 @@
  * Test the pi4-nas system: in QEMU (before flashing) or on the real Pi over SSH.
  *
  *   make run-pi4                         # static image checks + both VM tiers in parallel (exit 0/1)
- *   make run-pi4 ARGS="--ssh pi4-nas.local"   # same system checks + real-hardware ones, on the Pi (seconds)
+ *   make run-pi4 ARGS="--ssh izels-pi4"       # same system checks + real-hardware ones (+ XR glasses), on the Pi (seconds)
  *   make run-pi4 ARGS="--tier uboot"     # only the U-Boot VM (~1 min)   --tier system: only the virt VM
  *   make run-pi4 ARGS="--reboot"         # + reboot, check persistence and 2nd-boot behaviour (VM or --ssh)
  *   make run-pi4 ARGS="--full"           # raspi4b tier boots all the way too (slow: emulated PIO SD)
@@ -758,6 +758,37 @@ async function vmSunshineChecks(t: Target) {
   report(onTs > 0 && elsewhere === 0, `${tag} Sunshine ports open only on tailscale0`, `tailscale0 rules=${onTs}, other=${elsewhere}`);
 }
 
+/** XR glasses (VITURE One): udev access rules, XRLinuxDriver user service with its closed VITURE SDK
+ *  resolving on aarch64, and the safe first-run config (driver off, metrics off). No glasses in a VM:
+ *  this proves everything up to the USB device appearing. */
+async function vmXrChecks(t: Target) {
+  const tag = `[${t.tag}]`;
+  const [, rules] = await t.sh("grep -l 35ca /etc/udev/rules.d/*.rules 2>/dev/null | wc -l; grep -c uinput /etc/udev/rules.d/70-uinput-xr.rules 2>/dev/null", 30);
+  const [viture, uinput] = rules.split("\n").map((x) => Number(x.trim()));
+  report(viture >= 1 && uinput >= 1, `${tag} VITURE USB/hidraw + uinput udev rules installed (uaccess)`, `viture=${viture} uinput=${uinput}`);
+  const [, ld] = await t.sh("ldd $(readlink -f /run/current-system/sw/bin/xrDriver) 2>&1 | grep -c 'not found'", 30);
+  report(ld.trim() === "0", `${tag} xrDriver + VITURE SDK (libglasses) resolve all libraries`, `missing=${ld.trim()}`);
+  // VM: root debug shell → runuser; --ssh: already izelnakri.
+  const asUser = t.real ? "env XDG_RUNTIME_DIR=/run/user/$(id -u)" : "runuser -u izelnakri -- env XDG_RUNTIME_DIR=/run/user/1000";
+  let st = "";
+  for (let i = 0; i < (t.real ? 1 : 60) && st !== "active"; i++) { // user session appears after a login
+    st = (await t.sh(`${asUser} systemctl --user is-active xr-driver 2>/dev/null`, 30))[1].trim();
+    if (st !== "active") await sleep(10000);
+  }
+  // "active" for 30s = not crash-looping (Restart=always would flip it to activating).
+  if (st === "active") { await sleep(30000); st = (await t.sh(`${asUser} systemctl --user show xr-driver -p NRestarts --value`, 30))[1].trim() === "0" ? "active" : "restarting"; }
+  report(st === "active", `${tag} XRLinuxDriver user service runs (waits for glasses, no crash loop)`, st);
+  const [, ini] = await t.sh("cat /home/izelnakri/.config/xr_driver/config.ini 2>/dev/null | tr '\\n' ' '; stat -c %U /home/izelnakri/.config", 30);
+  report(/disabled=true/.test(ini) && /metrics_disabled=true/.test(ini) && /izelnakri\s*$/.test(ini),
+    `${tag} head tracking starts off, metrics off, ~/.config user-owned`, ini.trim());
+  const [xs] = await t.sh(`${asUser} xr-glasses status >/dev/null 2>&1`, 60);
+  report(xs === 0, `${tag} xr-glasses status runs`);
+  if (t.real) { // glasses plugged in (adapter's USB-A in the Pi): the SDK sees them; else just a note
+    const [, usb] = await t.sh("lsusb | grep -ci ' 35ca:'", 30);
+    report(Number(usb) > 0 ? true : null, `${tag} VITURE glasses on USB (head tracking link)`, Number(usb) > 0 ? "connected" : "not plugged in");
+  }
+}
+
 /** Desktop: log in on tty1 with the virtual keyboard; the zsh login autostarts Hyprland. */
 async function vmDesktopChecks(vm: Vm, t: Target, wd: string) {
   const tag = `[${vm.tag}]`;
@@ -868,6 +899,7 @@ async function main() {
     const t = await sshTarget(a.ssh);
     try {
       await systemChecks(t, { disk: "mmcblk0", sshPort: null, extra: a.run });
+      if ((await t.sh("test -e /run/current-system/sw/bin/xrDriver", 30))[0] === 0) await vmXrChecks(t);
       if (a.reboot) await sshRebootChecks(t);
     } catch (e) { if (!(e instanceof FailFast)) console.log(`  error: ${e}`); }
     const bad = failed();
@@ -902,6 +934,7 @@ async function main() {
   // Feature checks follow what the image actually contains (pi4.displaylink.enable etc.).
   const hasDisplayLink = !!top && await exists(path.join(top, "etc/systemd/system/dlm.service"));
   const hasSunshine = !!top && await exists(path.join(top, "etc/systemd/user/sunshine.service"));
+  const hasXr = !!top && await exists(path.join(top, "etc/systemd/user/xr-driver.service"));
   if (top && await exists(top)) { // the image's system closure is in the local store after a build
     await btAutopairUnitTest(top);
     const dlm = path.join(top, "sw/bin/.DisplayLinkManager-wrapped");
@@ -1010,6 +1043,7 @@ async function main() {
         hasDisplayLink ? vmDisplayLinkChecks(rootT) : Promise.resolve(report(null, "[system] DisplayLink", "not enabled in this image")),
         vmAudioChecks(rootT),
         hasSunshine ? vmSunshineChecks(rootT) : Promise.resolve(report(null, "[system] Sunshine", "not enabled in this image")),
+        hasXr ? vmXrChecks(rootT) : Promise.resolve(report(null, "[system] XR glasses", "not enabled in this image")),
         vmDesktopChecks(vm, rootT, wd),
         (async () => { if (await milestones(vm, t0.t, getty)) await login(vm); })(),
       ]);
