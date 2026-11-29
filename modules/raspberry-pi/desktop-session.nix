@@ -11,6 +11,7 @@
 #
 # If the lock screen app ever dies, Hyprland stays locked and shows an error; recover over SSH:
 #   pi4-relock
+# If Hyprland itself exits (crash or SUPER+M), tty1 logs out and the cycle starts again, locked.
 { config, lib, pkgs, ... }:
 let
   cfg = config.pi4.desktop;
@@ -75,7 +76,15 @@ in
     environment.systemPackages = [ session-start relock pkgs.hyprlock ];
     security.pam.services.hyprlock = { }; # hyprlock authenticates through PAM ("hyprlock")
 
+    # The user's services (PipeWire, wayvnc, Sunshine, xr-driver) run from boot, not per login:
+    # tty1 logs out whenever Hyprland exits (see the tty1 launcher), which must not stop them.
+    users.users.${cfg.user}.linger = true;
+
     # Autologin on tty1 only (services.getty.autologinUser would cover every console).
+    # A drop-in (getty@tty1.service.d), not a full unit: NixOS's getty@.service.d drop-in applies
+    # to every instance and is read after a unit file, so it reset ExecStart to the plain login
+    # prompt; an instance's own drop-in comes after the template's. Keeps Restart=always too.
+    systemd.services."getty@tty1".overrideStrategy = "asDropin";
     systemd.services."getty@tty1".serviceConfig.ExecStart = lib.mkForce [
       ""
       "@${pkgs.util-linux}/sbin/agetty agetty --login-program ${pkgs.shadow}/bin/login --autologin ${cfg.user} --noclear --keep-baud %I 115200,38400,9600 $TERM"

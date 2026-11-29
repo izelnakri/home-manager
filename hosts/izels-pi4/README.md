@@ -19,7 +19,8 @@ Flash (card must be removable + unmounted; ~3 min):
 
 ```sh
 sudo make pi4-flash DEV=/dev/sdc               # ext4
-sudo make pi4-flash DEV=/dev/sdc ROOTFS=btrfs  # btrfs
+sudo make pi4-flash DEV=/dev/sdc ROOTFS=btrfs  # btrfs (recommended)
+sudo make pi4-flash DEV=/dev/sdc ROOTFS=btrfs-full  # btrfs + DisplayLink + Sunshine/Moonlight
 lsblk -o NAME,LABEL,FSTYPE /dev/sdc            # NIXOS_SD shows ext4 / btrfs
 ```
 
@@ -51,10 +52,11 @@ real Pi in seconds (from any machine with this repo).
 
 ## On the Pi
 
-- First boot: ~1–2 min (root resize + Nix store registration), then `pi4-nas login:` on HDMI.
-- Logging in on tty1 starts Hyprland (`/etc/hypr/hyprland.lua`, ported from
-  `static/.config/hypr/hyprland.lua`; `~/.config/hypr/hyprland.lua` overrides it).
-  SUPER+Return/Q = foot, SUPER+R = nmtui, SUPER+M = exit. `NO_HYPRLAND=1` or Ctrl+Alt+F2 = text console.
+- First boot: ~1–2 min (root resize + Nix store registration), then the HDMI screen shows the
+  **Hyprland lock screen** (tty1 logs in by itself, Hyprland starts locked): type the password.
+  Config: `/etc/hypr/hyprland.lua` (ported from `static/.config/hypr/hyprland.lua`;
+  `~/.config/hypr/hyprland.lua` overrides it). SUPER+Return/Q = foot, SUPER+R = nmtui,
+  SUPER+M = exit. Ctrl+Alt+F2 = text console with a normal `login:`.
 - Wi-Fi: `nmtui` or `nmcli dev wifi connect "<SSID>" --ask` (no sudo needed).
 - Bluetooth: `bluetoothctl` → `power on`, `scan on`.
 - Bluetooth keyboard ("Bluetooth 5.1 Keyboard", E6:7A:00:00:2C:8E, from the Quest 3): put it in
@@ -64,6 +66,32 @@ real Pi in seconds (from any machine with this repo).
   downloaded by hand, see `modules/raspberry-pi/displaylink.nix`). Off by default for build cost.
 - Diagnostics: 2 min after boot `/boot/pi4-diagnostics.txt` (FAT, readable from any card reader:
   nmcli, ip, dmesg, NetworkManager/Bluetooth journal, Hyprland log).
+
+## Peripheral checklist (expect / if not)
+
+Run the first-boot test plan first (it gets you a shell). `$` lines run on the Pi. Over SSH or
+Bluetooth, `hyprctl` needs the session first: `export HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1)`.
+
+| Peripheral | Do | Expect | If not |
+|---|---|---|---|
+| HDMI monitor (HDMI0, port next to USB-C power) | power on with it plugged in | lock screen after ~2 min, password unlocks | `journalctl -b -u getty@tty1`; `tail ~/.hyprland.log` (also in `/boot/pi4-diagnostics.txt`); Ctrl+Alt+F2 for a text login |
+| No monitor | boot without HDMI | AVNC shows a 1920x1080 lock screen | `$ hyprctl monitors` should list `PI4-REMOTE`; `$ systemctl --user status wayvnc` |
+| Phone: Bluetooth console | pair izels-pi4 ≤5 min after boot; Serial Bluetooth Terminal | `login:` prompt | `$ journalctl -u bt-access -f` while pairing; `bt-visible` reopens the window; on the phone "forget" izels-pi4 and pair again |
+| Phone: SSH over Bluetooth | izels-pi4 → enable "Internet access"; Termux `ssh izelnakri@10.44.0.1` | phone gets 10.44.0.x | `$ journalctl -u bt-pan -u bt-access`; `$ ip addr show pan0` (10.44.0.1/24) |
+| Phone / Fold / Quest: AVNC | 127.0.0.1:5900 + SSH tunnel (izels-pi4, pi4-nas.lan or 10.44.0.1) | lock screen → password → desktop, keyboard + touch work | SSH alone first (Termux); `$ systemctl --user status wayvnc`; a frozen picture refreshes on the next key press |
+| Wi-Fi | `$ nmcli dev wifi connect "<SSID>" --ask` | `nmcli dev` shows wlan0 connected | `$ nmcli dev wifi list`; `$ journalctl -b -u NetworkManager -u wpa_supplicant` |
+| Tailscale | `$ sudo tailscale up --hostname=izels-pi4`, open URL | `ssh izels-pi4` works from any tailnet device | `$ tailscale status`; `$ journalctl -u tailscaled` |
+| Bluetooth keyboard (E6:7A:00:00:2C:8E) | pairing mode near the Pi (unpair from the Quest first) | types on the lock screen within ~30 s | `$ journalctl -u bt-autopair -f`; `$ bluetoothctl info E6:7A:00:00:2C:8E` |
+| Headphones (JBL Tune Beam 2) | pairing mode; `$ bt-pair "JBL Tune Beam 2"` | `wpctl status` shows it as sink; audio plays | `$ systemctl --user status pipewire wireplumber`; `$ bt-pair --find JBL`; mic: `wpctl set-profile <id> headset-head-unit` |
+| VITURE One (video) | HDMI0 → VITURE HDMI→USB-C cable, its USB-A into a Pi USB port | lock screen in the glasses (1920x1080) | `$ hyprctl monitors`; `$ cat /sys/class/drm/card*-HDMI-A-1/status`; try another USB port (the cable needs power) |
+| VITURE One (head tracking) | `SUPER+G` (or `$ xr-glasses mouse`) | head moves the mouse; `SUPER+SHIFT+G` stops | `$ lsusb \| grep 35ca` (glasses seen on USB); `$ xr-glasses status`; `$ xr-glasses log` |
+| VITURE One 3D (Monado, laptop) | `systemctl --user stop xr-driver; monado-service` + an OpenXR app | log shows "VITURE One", SBS 3D | `VITURE_LOG=1 monado-service`; ⏳ untested with real glasses |
+| BitBox02 | plug in; open a web wallet (BitBoxApp web / Rabby) | wallet finds the device | `$ systemctl status bitbox-bridge`; `$ ss -ltn \| grep 8178` (listening) |
+| DisplayLink adapter (full image) | plug in, screen on its HDMI | second screen in Hyprland | `$ systemctl status dlm` (udev starts it); `$ journalctl -u dlm`; `$ lsmod \| grep evdi`; Hyprland must restart to pick it up: SUPER+M (tty1 logs out, logs in again, locked) |
+| Moonlight (full image) | `https://izels-pi4:47990` → pair PIN from Moonlight | desktop streams ~720p30 | `$ journalctl --user -u sunshine -f` ("waiting for Hyprland" until unlocked desktop exists) |
+| Quest 3 | AVNC + Termux panels, Bluetooth keyboard paired with the Quest | several Pi windows side by side | same as AVNC row; Limbo emulation below for testing without the Pi |
+
+All of it at once from a laptop (or Termux with the repo): `make run-pi4 ARGS="--ssh izels-pi4"`.
 
 ## Audio + Bluetooth headphones (PipeWire)
 
@@ -125,7 +153,9 @@ hardware to confirm.
 **What the Pi does at boot** (default image):
 1. Logs `izelnakri` in on tty1 and starts Hyprland **locked** (hyprlock): the HDMI screen
    shows a password field, like a login prompt (`pi4.desktop.alwaysOn`). No monitor? It
-   creates a virtual 1920x1080 screen so remote viewers still get a desktop.
+   creates a virtual 1920x1080 screen so remote viewers still get a desktop. If Hyprland exits
+   (crash, SUPER+M), tty1 logs out and the next session comes up locked again; it never leaves a
+   logged-in console behind (Ctrl+C on tty1 logs out too).
 2. Shares that desktop over VNC on 127.0.0.1:5900 (only reachable through SSH).
 3. Is visible over Bluetooth as **izels-pi4** for 5 minutes (pairing without a code) and
    joins known Wi-Fi. Tailscale needs one login, once per card: `sudo tailscale up

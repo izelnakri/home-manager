@@ -597,7 +597,8 @@ async function systemChecks(t: Target, o: CheckOpts) {
   // (hyprlock); tty2 and the serial console must still ask for a login.
   await check("only tty1 auto-logs in (locked desktop); tty2 + serial ask for a login",
               // Unit files directly (`systemctl cat` prints nothing in the VM's debug shell).
-              "grep -ho -- '--autologin [a-z]*' /etc/systemd/system/getty@tty1.service | head -1; " +
+              // tty1's own drop-in: a full getty@tty1.service would lose to NixOS's getty@.service.d.
+              "grep -ho -- '--autologin [a-z]*' /etc/systemd/system/getty@tty1.service.d/*.conf | head -1; " +
               "cat /etc/systemd/system/getty@.service.d/*.conf /etc/systemd/system/serial-getty@.service.d/*.conf " +
               "2>/dev/null | grep -c -- '--autologin' || true",
               (_, o) => { const [tty1 = "", others = ""] = o.trim().split("\n"); return tty1 === "--autologin izelnakri" && others.trim() === "0"; });
@@ -878,9 +879,20 @@ async function vmDesktopChecks(vm: Vm, t: Target, wd: string) {
   // Log in on tty1 once (retry only if no tty1 session exists yet: agetty may flush early keys).
   const log = "/home/izelnakri/.hyprland.log";
   let started = "";
+  // Locked-desktop images log tty1 in by themselves: never type a login there (that hid a
+  // broken autologin once); prove a tty1 session appears on its own.
+  const [, auto] = await t.sh("cat /etc/systemd/system/getty@tty1.service.d/*.conf 2>/dev/null | grep -c -- '--autologin' || true", 30);
+  if (Number(auto) > 0) {
+    let sess = "0";
+    for (let i = 0; i < 30 && sess === "0"; i++) {
+      sess = (await t.sh("loginctl list-sessions --no-legend | grep -c tty1", 30))[1].trim() || "0";
+      if (sess === "0") await sleep(10000);
+    }
+    report(sess !== "0", `${tag} tty1 logs in by itself (no typing)`, `tty1 sessions=${sess}`);
+  }
   for (let attempt = 1; attempt <= 3 && !started; attempt++) {
     const [, sess] = await t.sh("loginctl list-sessions --no-legend | grep -c tty1", 30);
-    if (sess.trim() === "0") {
+    if (sess.trim() === "0" && Number(auto) === 0) {
       await sleep(10000);
       await vm.mon!.type("izelnakri\n");
       await sleep(6000);
@@ -896,6 +908,17 @@ async function vmDesktopChecks(vm: Vm, t: Target, wd: string) {
   const [, card] = await t.sh(`grep -o 'AQ_DRM_DEVICES[^ ]*\\|Starting Hyprland on [^ ]*' ${log} 2>/dev/null | head -1; ` +
                               `grep -c 'CBackend::create() failed' ${log} 2>/dev/null`, 30);
   report(!!started, `${tag} tty1 login autostarts Hyprland with the system config`, `screenshot: ${shot}`);
+  // Locked desktop: tty1 logs in by itself, so when Hyprland exits (here: no 3D) the shell must
+  // log out, never stay as an unlocked console. A left-behind shell sits idle at its prompt: a
+  // zsh on tty1 with no child process (the launcher always has one: Hyprland or the 10 s pause),
+  // seen in two samples 3 s apart.
+  const idle = "for p in $(pgrep -t tty1 -x zsh); do pgrep -P $p >/dev/null || echo \"zsh $p idle\"; done";
+  let stale = "";
+  for (let i = 0; i < 8 && !stale; i++) {
+    stale = (await t.sh(`a=$(${idle}); sleep 3; b=$(${idle}); [ -n "$a" ] && [ "$a" = "$b" ] && echo "$a"`, 30))[1].trim();
+    if (!stale) await sleep(5000);
+  }
+  report(!stale, `${tag} tty1 never keeps a logged-in shell without Hyprland (logs out, relocks)`, stale || "ok");
   // virtio-gpu has no 3D: Hyprland's renderer can't start in this VM. Real rendering = the Pi.
   report(card.trim().endsWith("0") ? true : null, `${tag} Hyprland renderer (virtio-gpu has no 3D; verified on the Pi)`,
          card.replace(/\n/g, " "));

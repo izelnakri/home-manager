@@ -61,6 +61,10 @@
   nixpkgs.overlays = [
     # Was only in modules/build-raspberry-pi-image.nix; here so nixinate deploys share the
     # image's (cross-built, already in the store) closure instead of rebuilding from p11-kit up.
+    # It also hits the build machine's native p11-kit (buildPackages). Scoping it to the cross
+    # build only (`if super.stdenv.hostPlatform == super.stdenv.buildPlatform then super.p11-kit
+    # else ...`) would be cleaner, but changes the hash of every native tool built against it:
+    # a dry-run showed 547 rebuilds (295 aarch64: glib, bluez, gstreamer...). Kept as is.
     (final: super: {
       p11-kit = super.p11-kit.overrideAttrs (_: { doCheck = false; doInstallCheck = false; });
     })
@@ -138,6 +142,12 @@
   # start-hyprland is Hyprland's watchdog launcher (plain `Hyprland` warns about it).
   programs.zsh.loginShellInit = ''
     if [ "$(tty)" = /dev/tty1 ] && [ -z "$WAYLAND_DISPLAY" ] && [ -z "$NO_HYPRLAND" ]; then
+      ${lib.optionalString config.pi4.desktop.alwaysOn ''
+        # Auto-logged-in: Ctrl+C/Ctrl+Z/Ctrl+\ on the text console must not stop this script
+        # and leave a shell (see the end of this block). The keys send no signals on tty1 now
+        # (zsh can't trap TSTP); agetty resets the terminal for the next login.
+        stty -isig 2>/dev/null; trap exit INT QUIT
+      ''}
       hyprcfg=~/.config/hypr/hyprland.lua
       [ -f "$hyprcfg" ] || hyprcfg=/etc/hypr/hyprland.lua
       # Pi 4 has two DRM cards: v3d (render-only, no outputs) and vc4 (HDMI). Hyprland may
@@ -154,6 +164,12 @@
       echo "Starting Hyprland on ''${AQ_DRM_DEVICES:-?} with $hyprcfg (log: ~/.hyprland.log; NO_HYPRLAND=1 skips)"
       start-hyprland -- --config "$hyprcfg" >~/.hyprland.log 2>&1
       echo "Hyprland exited ($?). Last lines of ~/.hyprland.log:"; tail -n 15 ~/.hyprland.log
+      ${lib.optionalString config.pi4.desktop.alwaysOn ''
+        # tty1 logged in by itself (pi4.desktop.alwaysOn): never leave that shell behind, or
+        # Hyprland dying while locked would hand out an unlocked console. Log out instead:
+        # getty logs in again and Hyprland comes back locked. (Ctrl+Alt+F2: normal login.)
+        echo "Logging out in 10 s; tty1 starts a new locked session."; sleep 10; exit
+      ''}
     fi
   '';
   # Lua: Hyprland 0.57's native config format, ported from static/.config/hypr/hyprland.lua
