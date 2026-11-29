@@ -127,6 +127,23 @@ pi4-flash:
 	sync
 	partprobe $(DEV) || true
 	lsblk -o NAME,SIZE,LABEL,FSTYPE $(DEV)
+	@$(MAKE) --no-print-directory pi4-tailscale-key DEV=$(DEV)
+
+# Tailscale auto-join: decrypt secrets/tailscale-authkey.age (your age identity) straight onto the
+# card's FAT partition; the Pi joins your tailnet on first boot and then deletes it. The plaintext
+# never touches the laptop's disk, the Nix store or git. No .age file: nothing happens.
+TS_KEY = secrets/tailscale-authkey.age
+TS_USER_HOME = $(shell getent passwd $${SUDO_USER:-$$USER} | cut -d: -f6)
+TS_MNT = /mnt/pi4-flash-firmware
+pi4-tailscale-key:
+	@if [ ! -f $(TS_KEY) ]; then echo "(no $(TS_KEY): on the Pi run 'sudo tailscale up --hostname=izels-pi4' once)"; exit 0; fi; \
+	test -n "$(DEV)" || { echo "usage: sudo make pi4-tailscale-key DEV=/dev/sdX"; exit 1; }; \
+	key=$$($(TS_USER_HOME)/.nix-profile/bin/rage -d -i $(TS_USER_HOME)/.ssh/nix-secrets $(TS_KEY)) || { echo "could not decrypt $(TS_KEY)"; exit 1; }; \
+	p1=$$(lsblk -lnpo NAME $(DEV) | sed -n 2p); mp=$$(lsblk -no MOUNTPOINTS "$$p1" | head -1); own=""; \
+	if [ -z "$$mp" ]; then mp=$(TS_MNT); mkdir -p "$$mp"; mount "$$p1" "$$mp" || exit 1; own=1; fi; \
+	printf '%s\n' "$$key" > "$$mp/tailscale-authkey" && sync && \
+	echo "Tailscale key on the card ($$p1): the Pi joins your tailnet as izels-pi4 on first boot, then deletes it"; \
+	if [ -n "$$own" ]; then umount "$$mp"; fi
 
 pi4-inspect:
 	sfdisk -d $(PI4_IMG)
@@ -149,4 +166,18 @@ run-pi4:
 pi4-vm: pi4-image
 	nix run .#run-pi4 -- --interactive $(ARGS)
 
-.PHONY: pi4-image pi4-image-btrfs pi4-image-btrfs-full pi4-flash pi4-inspect pi4-deploy pi4-check run-pi4 pi4-vm
+# Feedback loop, fastest first (see hosts/izels-pi4/README.md "Testing"):
+#   make pi4-test-fast  ~1-2 min, native KVM: unit tests + the Pi's services, Home Manager,
+#                       dashboard and Bluetooth access in NixOS VMs (in parallel). Most changes.
+#   make pi4-verify     fast tier, then the image you'll flash (full) booted emulated, ~15 min:
+#                       boot chain, kernel, DTB, image layout. Before flashing.
+#   make pi4-deploy && make run-pi4 ARGS="--ssh izels-pi4"   the real Pi, minutes.
+PI4_FAST_CHECKS = pi4-rust pi4-services pi4-dash bt-access
+pi4-test-fast:
+	nix build $(foreach c,$(PI4_FAST_CHECKS),.#checks.x86_64-linux.$(c)) --no-link -L --keep-going
+
+pi4-verify: pi4-test-fast
+	nix build .#images.pi4-nas-btrfs-full -o result-pi4-nas-btrfs-full -L
+	nix run .#run-pi4 -- --keep-going $(ARGS) "$$(ls result-pi4-nas-btrfs-full/sd-image/*.img)"
+
+.PHONY: pi4-image pi4-image-btrfs pi4-image-btrfs-full pi4-flash pi4-tailscale-key pi4-inspect pi4-deploy pi4-check run-pi4 pi4-vm pi4-test-fast pi4-verify

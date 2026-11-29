@@ -70,6 +70,12 @@ let
           status = "okay";
           pinctrl-names = "default";
           pinctrl-0 = <&spi0_gpio7>;
+          /* Chip selects as GPIOs (CE0 = GPIO 8: display, CE1 = GPIO 7: touch; active low).
+             Without them the mainline driver converts its native chip selects by looking up
+             the GPIO controller under its Pi 1-3 name ("pinctrl-bcm2835"); on the Pi 4 it's
+             "pinctrl-bcm2711", so device setup defers forever: "can't setup spi0.0, status
+             -517", no panel driver, a white screen (seen on the real Pi). */
+          cs-gpios = <&gpio 8 1>, <&gpio 7 1>;
           #address-cells = <1>;
           #size-cells = <0>;
 

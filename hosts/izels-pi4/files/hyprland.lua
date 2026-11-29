@@ -74,6 +74,7 @@ local mainMod = "SUPER"
 hl.bind("SUPER + Q", hl.dsp.exec_cmd("foot"))
 hl.bind("SUPER + SHIFT + Q", hl.dsp.exec_cmd("foot"))
 hl.bind("SUPER + RETURN", hl.dsp.exec_cmd("foot"))
+hl.bind("CTRL + ALT + T", hl.dsp.exec_cmd("foot")) -- the common one, for keyboards with an odd SUPER key
 hl.bind("SUPER + R", hl.dsp.exec_cmd("foot -e nmtui"))
 -- pi4: VITURE glasses head tracking (XRLinuxDriver): head moves the mouse / off
 hl.bind("SUPER + G", hl.dsp.exec_cmd("xr-glasses mouse"))

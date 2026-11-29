@@ -47,15 +47,31 @@ in
         is_input() { grep -qE "Icon: input-(keyboard|mouse)" <<<"$1"; }
         listed() { [[ " $devices " == *" $1 "* ]]; }
         pair_up() { # mac reason
+          stop_background_scan # pairing is more reliable without discovery running (it resumes next round)
           if ${btctl} --agent NoInputNoOutput --timeout 30 pair "$1" 2>&1 | grep -q "Pairing successful"; then
             echo "paired $1 ($2)"
             ${btctl} trust "$1"
             ${btctl} --timeout 15 connect "$1"
           fi
         }
+        scanner=""
+        declare -A last_try # mac -> $SECONDS of the last reconnect attempt
+        # Pairing window: discovery runs all the time in the background and the loop below
+        # checks every 3 s, so a keyboard in pairing mode is picked up within seconds.
+        background_scan() {
+          if [ -z "$scanner" ] || ! kill -0 "$scanner" 2>/dev/null; then
+            ${btctl} --timeout 600 scan on >/dev/null 2>&1 &
+            scanner=$!
+          fi
+        }
+        stop_background_scan() { [ -n "$scanner" ] && kill "$scanner" 2>/dev/null; scanner=""; }
         while true; do
           scanned=0
-          scan() { [ "$scanned" = 1 ] || { ${btctl} --timeout 15 scan on >/dev/null 2>&1; scanned=1; }; }
+          scan() {
+            if [ -n "$scanner" ]; then return; fi # the background one already discovers
+            [ "$scanned" = 1 ] || { ${btctl} --timeout 10 scan on >/dev/null 2>&1; scanned=1; }
+          }
+          if window_open; then background_scan; else stop_background_scan; fi
           # 1. Listed devices: pair whenever they're in pairing mode.
           for mac in $devices; do
             if ! ${btctl} info "$mac" 2>&1 | grep -q "Paired: yes"; then
@@ -78,11 +94,15 @@ in
             info=$(${btctl} info "$mac" 2>&1)
             is_input "$info" || listed "$mac" || continue
             grep -q "Trusted: yes" <<<"$info" || ${btctl} trust "$mac"
-            if ! grep -q "Connected: yes" <<<"$info"; then
-              ${btctl} --timeout 10 connect "$mac" >/dev/null 2>&1 && echo "connected $mac"
+            # Asleep/out of range: keyboards and mice reconnect by themselves when they wake;
+            # nudge at most once a minute, and log only a real connection (bluetoothctl exits
+            # 0 even when the device is down, which used to log "connected" every 20 s).
+            if ! grep -q "Connected: yes" <<<"$info" && [ $(( SECONDS - ''${last_try[$mac]:--60} )) -ge 60 ]; then
+              last_try[$mac]=$SECONDS
+              ${btctl} --timeout 10 connect "$mac" 2>&1 | grep -q "Connection successful" && echo "connected $mac"
             fi
           done
-          sleep 10
+          if [ -n "$scanner" ]; then sleep 3; else sleep 10; fi
         done
       '';
     };

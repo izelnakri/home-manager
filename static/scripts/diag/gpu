@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# GPUs and displays: DRM cards, drivers, connected outputs, framebuffers, render access
+
+#  sd diag gpu
+. "$(dirname "$0")/.lib.sh"
+section gpu
+for c in /sys/class/drm/card[0-9]; do
+  [ -e "$c" ] || continue
+  drv=$(basename "$(readlink -f $c/device/driver)" 2>/dev/null)
+  outs=$(for s in $c-*/status; do [ -e "$s" ] && echo "$(basename $(dirname $s) | cut -d- -f2-)=$(cat $s)"; done | paste -sd' ')
+  kv "$(basename $c) ($drv)" "${outs:-render only}"
+done
+for f in /sys/class/graphics/fb[0-9]*; do [ -e "$f" ] && kv "$(basename $f)" "$(cat $f/name) $(cat $f/virtual_size 2>/dev/null)"; done
+kv "render node" "$(ls /dev/dri/renderD* 2>/dev/null | head -1) $([ -w "$(ls /dev/dri/renderD* 2>/dev/null | head -1)" ] && echo '(usable)' || echo '(no access)')"
+for g in /sys/class/drm/card*/device/gpu_stats; do [ -r "$g" ] && { echo "  v3d queues:"; sed 's/^/    /' "$g"; }; done

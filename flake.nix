@@ -200,12 +200,15 @@
       #   monado-viture  NixOS VM: virtual VITURE One on USB -> Monado's VITURE builder opens it
       #   bt-access      NixOS VM: two emulated controllers; "phone" pairs, gets trusted, logs in
       #                  over the Bluetooth serial console
+      #   pi4-services   NixOS VM (~2 min): the Pi's services + Home Manager natively; no failed
+      #                  units, autologin, sd diag, Tailscale join idle, Bluetooth up (fast tier)
       #   pi4-dash       NixOS VM: the SPI-screen dashboard on the VM's framebuffer: a login and
       #                  its last command show up (OCR), command files stay private, sandboxed
       checks.x86_64-linux = {
         pi4-rust = self.packages.x86_64-linux.pi4-rust;
         bt-access = import ./pkgs/pi4-rust/bt-access-test.nix { pkgs = x86Pkgs; };
         pi4-dash = import ./pkgs/pi4-rust/pi4-dash-test.nix { pkgs = x86Pkgs; };
+        pi4-services = import ./tests/pi4-services.nix { pkgs = x86Pkgs; inherit inputs; };
         monado-viture = import ./pkgs/monado-viture/test.nix {
           pkgs = x86Pkgs;
           monado-viture = self.packages.x86_64-linux.monado-viture;
@@ -253,7 +256,19 @@
             nixos-hardware.nixosModules.raspberry-pi-4
             # nix-flatpak.nixosModules.nix-flatpak
             ./hosts/izels-pi4/configuration.nix
-            # home-manager.nixosModules.home-manager # commented out due to image build error from x86
+            # The Pi's own, small Home Manager config (home/pi4.nix), built with the system.
+            home-manager.nixosModules.home-manager
+            {
+              home-manager = {
+                useGlobalPkgs = true; # the Pi's (cross) pkgs + overlays
+                useUserPackages = true;
+                # A file Home Manager now manages but that already exists (e.g. ~/.zshrc on a
+                # card flashed before) is moved aside, not a failed activation.
+                backupFileExtension = "before-home-manager";
+                extraSpecialArgs = { inherit inputs; };
+                users.izelnakri = import ./home/pi4.nix;
+              };
+            }
             {
               _module.args.nixinate = {
                 # Tailscale MagicDNS name (after `tailscale up --hostname=izels-pi4` on the Pi).

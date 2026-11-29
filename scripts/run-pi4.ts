@@ -182,8 +182,8 @@ async function screenOverlayCheck(fat: string, dtbOnFat: string) {
   await fsp.writeFile(tmp, await fatRead(fat, dtbOnFat));
   const get = (node: string, prop: string) => run("fdtget", tmp, node, prop).then((o) => o.trim(), () => "");
   const spi = "/soc/spi@7e204000";
-  const [status, compat, dc, reset, touch] = await Promise.all([
-    get(spi, "status"), get(`${spi}/display@0`, "compatible"), get(`${spi}/display@0`, "dc-gpios"),
+  const [status, cs, compat, dc, reset, touch] = await Promise.all([
+    get(spi, "status"), get(spi, "cs-gpios"), get(`${spi}/display@0`, "compatible"), get(`${spi}/display@0`, "dc-gpios"),
     get(`${spi}/display@0`, "reset-gpios"), get(`${spi}/touch@1`, "compatible"),
   ]);
   await fsp.rm(tmp, { force: true });
@@ -191,9 +191,12 @@ async function screenOverlayCheck(fat: string, dtbOnFat: string) {
     report(null, "MHS SPI screen overlay", "not enabled in this image");
     return;
   }
-  report(status === "okay" && /^ilitek,ili9(486|340)$/.test(compat) && dc.split(/\s+/).length === 3 && reset.split(/\s+/).length === 3,
-         "MHS SPI screen overlay merged into the mainline DTB (SPI0 on, panel + DC/reset GPIOs)",
-         `spi=${status} ${compat} dc=${dc} reset=${reset}${touch ? ` touch=${touch}` : ""}`);
+  // cs-gpios: without them the Pi 4's mainline SPI driver can't set up any device (-517, seen
+  // on the real Pi as a white panel).
+  report(status === "okay" && cs.split(/\s+/).length === 6 && /^ilitek,ili9(486|340)$/.test(compat) &&
+         dc.split(/\s+/).length === 3 && reset.split(/\s+/).length === 3,
+         "MHS SPI screen overlay merged into the mainline DTB (SPI0 on, chip selects, panel + DC/reset GPIOs)",
+         `spi=${status} cs=${cs} ${compat} dc=${dc} reset=${reset}${touch ? ` touch=${touch}` : ""}`);
 }
 
 // ------------------------------------------------------------------ unit test: bt-autopair
@@ -502,7 +505,7 @@ const UBOOT_KERNEL_MS: [string, number, string][] = [[String.raw`Linux version \
 const LINUX_MS = (disk: string): [string, number, string][] => [
   [String.raw`BTRFS info \(device ${disk}\): first mount`, 600, "stage 1 found NIXOS_SD, mounted btrfs root"],
   [String.raw`systemd\[1\]: (Switching root|Detected architecture arm64)|Welcome to NixOS`, 300, "stage 2 systemd started"],
-  [String.raw`pi4-nas login:`, 900, "getty on the serial console"],
+  [String.raw`(izels-pi4|pi4-nas) login:`, 900, "getty on the serial console"], // (pi4-nas: images before 2026-11-29)
 ];
 
 async function login(vm: Vm): Promise<boolean> {
@@ -510,7 +513,7 @@ async function login(vm: Vm): Promise<boolean> {
   await con.send("izelnakri\n");
   let ok = !!(await con.expect("Password:", 60));
   await con.send("testing\n");
-  ok &&= !!(await con.expect(/[$%#>] ?$|\n.*[$%#] /, 120));
+  ok &&= !!(await con.expect(/[$%#>] ?$|\n.*[$%#] |@(izels-pi4|pi4-nas)/, 120)); // (home/pi4.nix prompt: "12:00:00 user@host ~ ")
   await con.send("PROMPT='VMTEST> '; PS1='VMTEST> '; stty -echo cols 400; " +
                  "export SYSTEMD_PAGER= SYSTEMD_COLORS=0 PAGER=cat TERM=dumb\n");
   ok &&= !!(await con.expect("VMTEST> ", 60));
@@ -823,6 +826,26 @@ async function screenChecks(t: Target) {
   }
 }
 
+/** Home Manager (home/pi4.nix): activated at boot, owns ~/.zshrc, and `sd diag` works for the
+ *  user (the scripts tree + script-directory + zsh, in one go). */
+async function homeManagerChecks(t: Target) {
+  const st = await waitActive(t, ["home-manager-izelnakri"], 900);
+  if (st === "inactive" && (await t.sh("systemctl cat home-manager-izelnakri >/dev/null 2>&1 || echo none", 30))[1].includes("none")) {
+    report(null, `[${t.tag}] Home Manager`, "not in this image");
+    return;
+  }
+  const [, link] = await t.sh("readlink /home/izelnakri/.zshrc", 30);
+  report(st === "active" && link.includes("home-manager-files"), `[${t.tag}] Home Manager activated, ~/.zshrc is its file`,
+         `${st} ${link.trim().replace(/^\/nix\/store\/[a-z0-9]{32}-/, "")}`);
+  // setsid + </dev/null: no controlling terminal for this interactive zsh. Otherwise it takes
+  // over the VM root shell's tty (job control) and the debug shell is restarted when it exits.
+  // (VM: a real login, su -l, so PATH etc. are izelnakri's, not the root shell's.)
+  const cmd = "TERM=dumb zsh -i -c 'sd diag system' </dev/null 2>&1 | head -20";
+  const [, o] = await t.sh(t.real ? cmd : `setsid -w su -l izelnakri -c "${cmd}" </dev/null`, 120);
+  report(/== system/.test(o) && /kernel\s+Linux/.test(o), `[${t.tag}] sd diag system runs as izelnakri (zsh + sd + scripts)`,
+         o.split("\n").find((l) => l.includes("kernel"))?.trim() ?? o.trim().slice(0, 100));
+}
+
 /** The boot-diagnostics unit must succeed and write its report to the FAT partition. */
 async function vmDiagnosticsChecks(t: Target) {
   await waitActive(t, ["NetworkManager"], 900);
@@ -1087,6 +1110,7 @@ async function main() {
       if ((await t.sh("systemctl cat bt-access >/dev/null 2>&1", 30))[0] === 0) await btAccessChecks(t);
       await bitboxChecks(t);
       await screenChecks(t);
+      await homeManagerChecks(t);
       if (a.reboot) await sshRebootChecks(t);
     } catch (e) { if (!(e instanceof FailFast)) console.log(`  error: ${e}`); }
     const bad = failed();
@@ -1180,7 +1204,10 @@ async function main() {
   const sshPort = await freePort();
   const virtArgs = ["-M", "virt", "-cpu", "cortex-a72", "-smp", "4", "-m", "8G",
     "-accel", "tcg,thread=multi,tb-size=1024", "-kernel", kernel!, "-initrd", initrd!,
-    "-append", `${ext.append} console=ttyAMA0 ${VM_DEVICE_TIMEOUT}${a.interactive ? "" : " systemd.debug_shell=hvc0"}`,
+    // hvc0 belongs to the debug shell: no login prompt there (systemd starts one on every virtual
+    // console; agetty hangs the terminal up when it starts, killing the shell mid-command, then
+    // eats the harness's keystrokes as a login name, exits, restarts: garbled check results).
+    "-append", `${ext.append} console=ttyAMA0 ${VM_DEVICE_TIMEOUT}${a.interactive ? "" : " systemd.debug_shell=hvc0 systemd.mask=serial-getty@hvc0.service"}`,
     "-drive", `file=${virtDisk},if=virtio,format=qcow2,cache=unsafe`,
     "-nic", `user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:${sshPort}-:22`,
     // display + input for the Hyprland check (tty1 login via the USB keyboard, then screendump)
@@ -1236,6 +1263,7 @@ async function main() {
         hasXr ? vmXrChecks(rootT) : Promise.resolve(report(null, "[system] XR glasses", "not enabled in this image")),
         bitboxChecks(rootT),
         screenChecks(rootT),
+        homeManagerChecks(rootT),
         vmDesktopChecks(vm, rootT, wd),
         (async () => { if (await milestones(vm, t0.t, getty)) await login(vm); })(),
       ]);

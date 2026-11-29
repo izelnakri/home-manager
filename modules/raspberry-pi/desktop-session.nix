@@ -31,6 +31,14 @@ let
       halign = center
       valign = center
     }
+    label {
+      text = SUPER+Enter or Ctrl+Alt+T: terminal    SUPER+R: Wi-Fi
+      color = rgb(5e6e5e)
+      font_size = 14
+      position = 0, 40
+      halign = center
+      valign = bottom
+    }
     input-field {
       size = 360, 56
       placeholder_text = password
@@ -42,14 +50,21 @@ let
   '';
   # Run by Hyprland's start hook (hyprland.lua): virtual output if headless, then lock.
   session-start = pkgs.writeShellScriptBin "pi4-session-start" ''
-    connected=0
-    for s in /sys/class/drm/card*-*/status; do
-      [ "$(cat "$s" 2>/dev/null)" = connected ] && connected=1
-    done
-    # (Its default mode is 1920x1080@60; Hyprland 0.57 in Lua mode has no `hyprctl keyword`.)
-    if [ $connected = 0 ]; then
+    real_connected() {
+      for s in /sys/class/drm/card*-*/status; do [ "$(cat "$s" 2>/dev/null)" = connected ] && return 0; done
+      return 1
+    }
+    # Monitors, in the background (the lock below comes first, always): a DisplayLink screen
+    # reports "connected" only seconds after boot, once its manager attaches. Wait for it before
+    # falling back to a virtual 1920x1080 screen for VNC, and drop that virtual screen as soon
+    # as a real monitor appears (windows then move to the real one, nothing opens out of sight).
+    # (Hyprland 0.57 in Lua mode has no `hyprctl keyword`; the headless default is 1920x1080@60.)
+    (
+      for _ in $(seq 1 30); do real_connected && exit 0; sleep 0.5; done
       hyprctl output create headless PI4-REMOTE >/dev/null
-    fi
+      while ! real_connected; do sleep 2; done
+      hyprctl output remove PI4-REMOTE >/dev/null
+    ) &
     exec ${pkgs.hyprlock}/bin/hyprlock --config ${hyprlockConf}
   '';
   relock = pkgs.writeShellScriptBin "pi4-relock" ''

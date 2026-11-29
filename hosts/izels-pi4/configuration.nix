@@ -12,6 +12,7 @@
     ../../modules/raspberry-pi/vnc.nix # pi4.vnc: the Hyprland desktop over VNC (localhost, via SSH)
     ../../modules/raspberry-pi/desktop-session.nix # pi4.desktop.alwaysOn: boot into a locked Hyprland
     ../../modules/raspberry-pi/mhs-screen.nix # pi4.screen: MHS SPI screen + pi4-dash dashboard
+    ../../modules/raspberry-pi/tailscale-join.nix # Tailscale, joining by itself with a key from pi4-flash
   ];
 
   disabledModules = [
@@ -193,10 +194,11 @@
   #     user = "greeter";
   #   };
   # };
-  # ~/.zshrc stops zsh's interactive new-user menu on first login (created only if missing).
-  systemd.tmpfiles.rules = [
-    "f /home/izelnakri/.zshrc 0644 izelnakri users - # yours to edit; created on first boot"
-  ];
+  # ~/.zshrc (which also keeps zsh's new-user menu away) comes from Home Manager: home/pi4.nix.
+  # systemd.tmpfiles.rules = [
+  #   "f /home/izelnakri/.zshrc 0644 izelnakri users - # yours to edit; created on first boot"
+  # ];
+  environment.pathsToLink = [ "/share/zsh" ]; # completions for Home Manager's zsh
 
   hardware.raspberry-pi = {
     firmware = {
@@ -389,11 +391,11 @@
   # from the laptop's SD reader (no second screen or typing needed): /boot/pi4-diagnostics.txt
   systemd.timers.pi4-diagnostics = {
     wantedBy = [ "timers.target" ];
-    timerConfig.OnBootSec = "2min";
+    timerConfig.OnBootSec = [ "2min" "10min" ]; # again at 10 min: late devices, the pairing window
   };
   systemd.services.pi4-diagnostics = {
     description = "Write boot diagnostics to /boot/pi4-diagnostics.txt";
-    path = with pkgs; [ coreutils gnugrep util-linux iproute2 networkmanager bluez systemd kmod ];
+    path = with pkgs; [ coreutils gnugrep gnused gawk findutils procps util-linux iproute2 networkmanager bluez systemd kmod ];
     serviceConfig.Type = "oneshot";
     script = ''
       # NixOS runs unit scripts with `set -e`; a grep without matches must not kill the report.
@@ -411,13 +413,27 @@
         echo "== systemctl --failed"; systemctl --failed --no-legend --plain 2>&1
         echo "== journal NetworkManager/wpa_supplicant/bluetooth"; journalctl -b -u NetworkManager -u wpa_supplicant -u bluetooth -o short-monotonic --no-pager 2>&1 | tail -60
         echo "== ~izelnakri/.hyprland.log"; tail -n 40 /home/izelnakri/.hyprland.log 2>&1
+        echo "== MHS screen: SPI devices, framebuffers, modules, kernel log, dashboard"
+        for d in /sys/bus/spi/devices/*; do [ -e "$d" ] && echo "$(basename $d) $(cat $d/modalias) driver=$(basename "$(readlink -f $d/driver)")"; done
+        for f in /sys/class/graphics/fb*/name; do echo "$f: $(cat $f)"; done
+        lsmod | grep -iE 'fbtft|fb_ili|ili9486|spi|ads7846' 2>&1
+        dmesg | grep -iE 'spi|fbtft|ili94|ads7846|graphics fb|fb[0-9]' | tail -40
+        journalctl -b -u pi4-dash -o short-monotonic --no-pager 2>&1 | tail -20
+        echo "== DisplayLink: outputs, DisplayLinkManager"
+        for c in /sys/class/drm/card*-*/status; do echo "$c: $(cat $c)"; done
+        journalctl -b -u dlm -o short-monotonic --no-pager 2>&1 | tail -20
+        echo "== Bluetooth auto-pair + paired devices"
+        journalctl -b -u bt-autopair -u bt-access -o short-monotonic --no-pager 2>&1 | tail -40
+        timeout 10 bluetoothctl devices Paired 2>&1
+        echo "== Home Manager"; journalctl -b -u home-manager-izelnakri --no-pager 2>&1 | tail -15
+        echo "== sd diag all --quick"; bash ${../../static/scripts/diag}/all --quick 2>&1
       } > "$out.tmp" 2>&1
       mv "$out.tmp" "$out"; sync
     '';
   };
 
   networking = {
-    hostName = "pi4-nas";
+    hostName = "izels-pi4"; # the one name everywhere: Tailscale, Bluetooth, LAN (izels-pi4.lan), prompt, dashboard
 
     networkmanager = {
       enable = true;
@@ -457,14 +473,7 @@
   # services.displayManager.defaultSession = "hyprland";
   # services.displayManager.hiddenUsers = [ "root" ];
 
-  # Stable address on your tailnet, from any network (no LAN/mDNS needed): after first boot run
-  # once `sudo tailscale up --hostname=izels-pi4` and open the printed login URL. Then
-  # `ssh izelnakri@izels-pi4` works from every tailnet device (laptop, Fairphone, Omnibook).
-  # FOSS alternative later: point the same client at a self-hosted Headscale (--login-server).
-  services.tailscale = {
-    enable = true;
-    openFirewall = true; # WireGuard UDP port, for direct (non-relayed) connections
-  };
+  # Tailscale + joining by itself on first boot: modules/raspberry-pi/tailscale-join.nix
 
   services.avahi = {
     enable = true;
@@ -474,7 +483,12 @@
   services.openssh = {
     enable = true;
     settings.PermitRootLogin = lib.mkForce "no";
+    # ed25519 only: what every current client uses. Generating the default RSA key too is the
+    # slowest step of the first boot (seconds on the Pi, minutes in the emulated test VM).
+    hostKeys = [ { type = "ed25519"; path = "/etc/ssh/ssh_host_ed25519_key"; } ];
   };
+  # Flakes only (deploys use this repo): no nix-channel, whose first-boot setup is wasted work.
+  nix.channel.enable = false;
 
   services.timesyncd.enable = true;
 

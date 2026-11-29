@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Disks, partitions, filesystems, free space, btrfs compression and subvolumes
+
+#  sd diag disk
+. "$(dirname "$0")/.lib.sh"
+section disk
+try lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINTS
+echo; try df -h -x tmpfs -x devtmpfs -x efivarfs
+kv "root mount" "$(findmnt -no SOURCE,FSTYPE,OPTIONS / 2>/dev/null)"
+if [ "$(findmnt -no FSTYPE / 2>/dev/null)" = btrfs ]; then
+  for p in /home /nix /.snapshots; do kv "subvolume $p" "$([ "$(stat -c %i $p 2>/dev/null)" = 256 ] && echo yes || echo no)"; done
+  kv "/home snapshots" "$(ls -1d /.snapshots/home-* 2>/dev/null | wc -l)"
+  have btrfs && [ "$(id -u)" = 0 ] && { echo; btrfs filesystem usage -h / 2>/dev/null | sed -n '1,8p' | sed 's/^/  /'; }
+fi

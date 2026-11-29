@@ -7,7 +7,7 @@
 #
 # Listens on 127.0.0.1 only: connect through SSH, which also does the login. Android: AVNC
 # (F-Droid/Play, FOSS) → new server → host 127.0.0.1, port 5900 → "SSH tunnel": host
-# izels-pi4 / pi4-nas.lan / 10.44.0.1 (Bluetooth), user izelnakri. Desktop: `ssh -L
+# izels-pi4 / izels-pi4.lan / 10.44.0.1 (Bluetooth), user izelnakri. Desktop: `ssh -L
 # 5900:127.0.0.1:5900 izels-pi4` + any VNC viewer on localhost:5900.
 #
 # It shares the session Hyprland runs on the HDMI screen: log in there once (tty1 starts

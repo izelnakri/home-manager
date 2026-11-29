@@ -11,7 +11,7 @@ Login: `izelnakri` / `testing` (temporary — change with `passwd`). Root has th
 | Image | Root FS | Status |
 |---|---|---|
 | `make pi4-image` → `result-pi4-nas` | ext4 | boot chain verified on the real Pi; that `result-pi4-nas` is an older build without the features below: rebuild (`make pi4-image`) or use btrfs |
-| `make pi4-image-btrfs` → `result-pi4-nas-btrfs` | btrfs, zstd | **recommended.** QEMU: 67/67 (2026-11-29, every feature below: locked desktop, VNC, Bluetooth access, VITURE driver, BitBox, audio, Wi-Fi, Bluetooth) |
+| `make pi4-image-btrfs` → `result-pi4-nas-btrfs` | btrfs, zstd (compressed at build: 5.8 GB) | **recommended.** QEMU: 81/81 (2026-11-29): locked desktop, VNC, Bluetooth access + keyboard auto-pair, DisplayLink, MHS screen dashboard, VITURE driver, BitBox, audio, Wi-Fi, /home snapshots |
 | `nix build .#images.pi4-nas-btrfs-displaylink` | btrfs + DisplayLink | builds (evdi without pyevdi); see the full image for checks |
 | `nix build .#images.pi4-nas-btrfs-full` → `result-pi4-nas-btrfs-full` | btrfs + DisplayLink + Sunshine/Moonlight | QEMU: 71/71 (2026-11-29): everything in the btrfs image + evdi card, DisplayLinkManager starts/stays up (udev starts it on plug-in), Sunshine waits for Hyprland and listens only on tailscale0. Not run on the Pi yet: Moonlight streaming (no Wayland capture in the VM) ⏳ |
 
@@ -35,9 +35,9 @@ Sunshine). Insert, power on, wait ~2 min. Then, in this order (each step only ne
 1. **Bluetooth, within 5 min of boot:** phone → Bluetooth → pair **izels-pi4** (no code).
    Serial Bluetooth Terminal → izels-pi4 → `login:` izelnakri / testing. You have a shell.
    Missed the window? Any shell: `bt-visible`, or power-cycle.
-2. **Wi-Fi** (in that shell): `nmcli dev wifi connect "<SSID>" --ask`; then
-   `sudo tailscale up --hostname=izels-pi4`, open the URL on the phone. From now on:
-   `ssh izelnakri@izels-pi4` from anywhere.
+2. **Wi-Fi** (in that shell, if it isn't a known network): `nmcli dev wifi connect "<SSID>" --ask`.
+   Tailscale then joins by itself (key placed by `pi4-flash`, see "Stable SSH address"; no key:
+   `sudo tailscale up --hostname=izels-pi4`). From now on: `ssh izelnakri@izels-pi4` from anywhere.
 3. **Desktop:** AVNC → server 127.0.0.1:5900 with SSH tunnel to `izels-pi4` (or `10.44.0.1` over
    Bluetooth after enabling "Internet access" for izels-pi4) → lock screen → password → Hyprland.
    Same on the Quest 3 (AVNC from the store / sideloaded) with the Bluetooth keyboard.
@@ -82,7 +82,7 @@ Bluetooth, `hyprctl` needs the session first: `export HYPRLAND_INSTANCE_SIGNATUR
 | No monitor | boot without HDMI | AVNC shows a 1920x1080 lock screen | `$ hyprctl monitors` should list `PI4-REMOTE`; `$ systemctl --user status wayvnc` |
 | Phone: Bluetooth console | pair izels-pi4 ≤5 min after boot; Serial Bluetooth Terminal | `login:` prompt, then commands + their output as plain text; M1 macro `03` = Ctrl+C | `$ journalctl -u bt-access -f` while pairing; `bt-visible` reopens the window; on the phone "forget" izels-pi4 and pair again |
 | Phone: SSH over Bluetooth | izels-pi4 → enable "Internet access"; Termux `ssh izelnakri@10.44.0.1` | phone gets 10.44.0.x | `$ journalctl -u bt-pan -u bt-access`; `$ ip addr show pan0` (10.44.0.1/24) |
-| Phone / Fold / Quest: AVNC | 127.0.0.1:5900 + SSH tunnel (izels-pi4, pi4-nas.lan or 10.44.0.1) | lock screen → password → desktop, keyboard + touch work | SSH alone first (Termux); `$ systemctl --user status wayvnc`; a frozen picture refreshes on the next key press |
+| Phone / Fold / Quest: AVNC | 127.0.0.1:5900 + SSH tunnel (izels-pi4, izels-pi4.lan or 10.44.0.1) | lock screen → password → desktop, keyboard + touch work | SSH alone first (Termux); `$ systemctl --user status wayvnc`; a frozen picture refreshes on the next key press |
 | Wi-Fi | `$ nmcli dev wifi connect "<SSID>" --ask` | `nmcli dev` shows wlan0 connected | `$ nmcli dev wifi list`; `$ journalctl -b -u NetworkManager -u wpa_supplicant` |
 | Tailscale | `$ sudo tailscale up --hostname=izels-pi4`, open URL | `ssh izels-pi4` works from any tailnet device | `$ tailscale status`; `$ journalctl -u tailscaled` |
 | Bluetooth keyboard / mouse | within 5 min of boot (or after `bt-visible`), pairing mode near the Pi (any channel) | types on the lock screen within ~30 s | `$ journalctl -u bt-autopair -f` ("paired <MAC> (<name>, pairing window)"); `$ bluetoothctl devices`; window closed? `bt-visible` |
@@ -132,6 +132,26 @@ straight to /dev/fbN, only changed rows sent over SPI; unprivileged throwaway us
 anywhere: `pi4-dash --print --once` (data as text), `pi4-dash --demo --once --out x.ppm`.
 Tested: `nix build .#checks.x86_64-linux.pi4-dash -L` (VM: real framebuffer, OCR, a login +
 its command shown, command files private, sandbox).
+
+## Your shell: Home Manager (`home/pi4.nix`) + diagnostics (`sd diag`)
+
+`home/pi4.nix` is the Pi's whole user config in one file (built with the system, so
+`make pi4-deploy` updates it): zsh (vi keys, history, the omnibook's prompt + @host,
+suggestions/highlighting on real terminals only), git, tmux (the omnibook's `tmux.conf` +
+theme), fzf (Ctrl+R), direnv + nix-direnv (`use flake` dev shells), `sd` with the same
+`~/scripts` tree as the omnibook. It reuses the files in `static/`, so improving one improves
+both machines; the omnibook's `users/izelnakri/default.nix` is unchanged.
+
+Diagnostics, one script per area (`static/scripts/diag/`, plain bash: the Pi, Limbo on the
+Quest, the laptop):
+
+```sh
+sd diag                 # list: system cpu memory disk gpu network bluetooth usb sensors access bench all
+sd diag all --quick     # everything but the benchmark
+sd diag all --save      # + ~/diag-<host>-<date>.txt, e.g. from Limbo on the Quest
+sd diag access          # what this user may do: sudo, groups, /dev/kvm, DRM, fb, uinput, namespaces
+sd diag bench           # ~20 s: sha256, memory copy, disk write/read MB/s
+```
 
 ## Audio + Bluetooth headphones (PipeWire)
 
@@ -192,8 +212,13 @@ hardware to confirm.
 
 **What the Pi does at boot** (default image):
 1. Logs `izelnakri` in on tty1 and starts Hyprland **locked** (hyprlock): the HDMI screen
-   shows a password field, like a login prompt (`pi4.desktop.alwaysOn`). No monitor? It
-   creates a virtual 1920x1080 screen so remote viewers still get a desktop. If Hyprland exits
+   shows a password field, like a login prompt (`pi4.desktop.alwaysOn`). This lock screen *is*
+   the login screen: same password (PAM), on every screen incl. DisplayLink, and Bluetooth
+   keyboards work on it. Shortcuts are written on it: SUPER+Enter or Ctrl+Alt+T = terminal.
+   Boot messages show on HDMI only: a DisplayLink screen is driven by a program
+   (DisplayLinkManager), so it lights up with the graphical session, not before. No monitor
+   after ~15 s? A virtual 1920x1080 screen for remote viewers, dropped as soon as a real one
+   (HDMI or DisplayLink) connects. If Hyprland exits
    (crash, SUPER+M), tty1 logs out and the next session comes up locked again; it never leaves a
    logged-in console behind (Ctrl+C on tty1 logs out too).
 2. Shares that desktop over VNC on 127.0.0.1:5900 (only reachable through SSH).
@@ -209,7 +234,7 @@ losslessly, so code stays sharp and the Pi stays cool; Moonlight sends video, an
 no usable hardware encoder (software x264: ~720p30, blurry small text, CPU pegged). Moonlight
 is better for video/animation, and from the laptop (hardware encoder). Setup once in AVNC:
 - New server → Host `127.0.0.1`, Port `5900` → enable **SSH tunnel**: SSH host
-  `izels-pi4` (Tailscale) or `pi4-nas.lan` (same Wi-Fi) or `10.44.0.1` (Bluetooth, see below),
+  `izels-pi4` (Tailscale) or `izels-pi4.lan` (same Wi-Fi) or `10.44.0.1` (Bluetooth, see below),
   user `izelnakri`, password (or key).
 - Connect → the lock screen → type your password → the desktop. Touch = mouse; the keyboard
   button = keyboard; your Bluetooth keyboard works too (pair it with the phone/Quest).
@@ -218,7 +243,7 @@ is better for video/animation, and from the laptop (hardware encoder). Setup onc
   ~1–2 Mbit/s: fine for terminals/editors in VNC, slow for big redraws. ⏳
 
 **Text-only, any network: Termux** (`pkg install openssh tmux`): `ssh izelnakri@izels-pi4`,
-`pi4-nas.lan` or `10.44.0.1`. No network at all: "Serial Bluetooth Terminal" → izels-pi4 →
+`izels-pi4.lan` or `10.44.0.1`. No network at all: "Serial Bluetooth Terminal" → izels-pi4 →
 `login:` (✅ the whole Bluetooth pairing + serial login runs in `checks.x86_64-linux.bt-access`).
 
 **Meta Quest 3:** AVNC and Termux run as side-by-side panels (several windows = several
@@ -249,6 +274,13 @@ phone with **izels-pi4** in its Bluetooth settings (no code). Then, any time:
     `04` = Ctrl+D (log out), `1A` = Ctrl+Z, `09` = Tab (completion).
   - Settings → Send → Newline: **CR** (or CR+LF); Settings → Terminal → Local echo **off** (the
     Pi echoes what you type), Receive newline: **CR+LF**.
+  - Settings in short: Send newline **CR**, Local echo **off**, Receive newline **CR+LF**,
+    macros M1 = `03` (Ctrl+C, HEX).
+  - Full-screen programs (htop, vim, less) can't draw in it: it shows lines of text, it isn't
+    a terminal emulator. Use SSH for those (Termux; over Bluetooth: `ssh izelnakri@10.44.0.1`).
+  - Which app over which link: desktop = **AVNC** over **Wi-Fi** (Bluetooth PAN only without
+    Wi-Fi: ~1-2 Mbit/s, set AVNC's quality low + 16-bit colour); terminal = Termux/SSH (fine over
+    either); no network at all = this serial console.
   - The desktop doesn't fit through a serial line (text only). For the desktop over Bluetooth,
     use the Bluetooth network below + **AVNC** (the whole Hyprland desktop, with a full terminal
     in it: the closest to one app for everything); for a proper terminal, Termux/ConnectBot.
@@ -286,44 +318,59 @@ first boot it grows to the whole card (57 GB card: ~50 GB free).
 - A card flashed from an image before this layout (2026-11-29 morning) keeps a plain `/home`:
   `pi4-snapshot` says so and does nothing; reflash to get it.
 
-## Stable SSH address (Tailscale)
+## Stable SSH address (Tailscale), joining by itself
 
-Once, on the Pi: `sudo tailscale up --hostname=izels-pi4` and open the printed URL.
-Then from any tailnet device: `ssh izelnakri@izels-pi4`. On the LAN without Tailscale:
-`ssh izelnakri@pi4-nas.lan` (router DNS; mDNS `.local` is blocked on campus Wi-Fi).
+`ssh izelnakri@izels-pi4` from any tailnet device, any network. The Pi joins your tailnet on
+its own on first boot, if the card got a key at flash time; it stays joined across reboots
+(`/var/lib/tailscale`), and deletes the key once joined.
+
+One-time setup (then every `make pi4-flash` does it). Images build the same with or without
+a key, forever: the key only matters when a freshly flashed card joins.
+1. Tailscale admin console:
+   - **Access controls**: add `"tagOwners": { "tag:izels-pi4": ["autogroup:admin"] }` (who may use the tag).
+   - **Settings → OAuth clients → Generate**: scope **Auth Keys (write)**, tag **tag:izels-pi4** →
+     copy the secret (`tskey-client-...`). It **never expires**; the Pi joins tagged `tag:izels-pi4`,
+     pre-approved, and tagged devices have no key expiry, so it stays joined.
+   - (Or Keys → Generate auth key, Reusable + Pre-approved: `tskey-auth-...`, works the same
+     but expires after at most 90 days, i.e. reflashed cards can't join with it after that.)
+2. Encrypt it into the repo (only ciphertext is committed):
+   `ragenix -e secrets/tailscale-authkey.age` → paste the secret → save → commit.
+3. Flash as usual: `make pi4-flash` decrypts it with your age identity straight onto the card's
+   FIRMWARE partition (root-only on the Pi). Not in the image, the Nix store, or git.
+
+Without a key: on the Pi, `sudo tailscale up --hostname=izels-pi4` once and open the URL.
+The key is readable on the card between flashing and the first boot (minutes); keep the card
+with you until then. On the LAN without Tailscale: `ssh izelnakri@izels-pi4.lan`.
 FOSS control server later: Headscale (same client, `--login-server`).
 
-## Fast feedback loop (native, minutes)
+## Testing: fastest first
 
-```sh
-make pi4-deploy                                  # nixinate: cross-build here, switch on the Pi
-make run-pi4 ARGS="--ssh izels-pi4"              # ~22 checks in seconds (or --ssh pi4-nas.lan)
-```
+| Tier | Command | Time | Catches |
+|---|---|---|---|
+| 1. fast | `make pi4-test-fast` | ~2 min cold, seconds cached | Rust unit tests; native KVM NixOS VMs of the Pi's services + Home Manager (`tests/pi4-services.nix`: no failed units, nothing makes boot wait for a network, tty1 autologin, `sd diag`, Tailscale join idle without a key), the dashboard (OCR), Bluetooth pairing + serial login. Most changes stop here. |
+| 2. image | `make pi4-verify` | tier 1 + ~15 min | The image you flash (full) booted in emulated aarch64 QEMU: U-Boot → extlinux → kernel, DTB overlays, partitions, btrfs layout, first boot, ~85 checks. For boot chain / kernel / image changes, and before flashing. |
+| 3. real Pi | `make pi4-deploy` then `make run-pi4 ARGS="--ssh izels-pi4"` | minutes + seconds | Real hardware: HDMI, Wi-Fi, 8 GB, peripherals. Needs Tailscale (or `--ssh izels-pi4.lan`). |
 
-## Pre-flash verification (QEMU, no hardware)
-
-```sh
-make pi4-check                    # static image checks, seconds
-make run-pi4                      # raspi4b (real U-Boot path) + virt (A72x4/8G) system checks
-make run-pi4 ARGS="--tier uboot"  # U-Boot → extlinux → kernel only, ~1 min
-make pi4-vm                       # interactive serial console
-```
-
-Runs on Deno (`scripts/run-pi4.ts`, all I/O async). Fails fast on the first FAIL (`--keep-going`
-for a full report). Static stage includes a unit test of the keyboard auto-pair script against a
-mock `bluetoothctl` (seconds). The virt VM runs its check groups concurrently (Wi-Fi via
-mac80211_hwsim, Bluetooth, DisplayLink if enabled, diagnostics, Hyprland config + tty1 autostart +
-screenshot, serial login + sudo). A full run takes ~12–13 min on an idle laptop; run nothing
-heavy alongside (a kernel build slowed boots 5x). Use it for image/boot-chain changes and the
-native loop (`pi4-deploy` + `--ssh`, minutes) for config changes.
+Tier 2 is slow because every instruction is emulated (no KVM for aarch64 on this x86 laptop): the
+boot itself takes most of it. `make pi4-check` = static image checks only (seconds);
+`make pi4-vm` = interactive serial console of the image. The harness (`scripts/run-pi4.ts`,
+Deno) runs its check groups concurrently and fails fast unless `--keep-going`.
 
 ## Meta Quest 3 (Limbo, emulated)
 
-Bundle: `~/pi4-nas-limbo/` (also pushed to the headset at `/sdcard/Download/pi4-nas-limbo/`):
-`nixos-pi4-nas-btrfs.qcow2` (64G virtual), `Image`, `initrd`, `cmdline.txt`, `SHA256SUMS`.
-Limbo VM: ARM64, machine `virt`, CPU `cortex-a72`, 4 cores, 3072 MB, kernel `Image`,
-initrd `initrd`, kernel cmdline = contents of `cmdline.txt`, disk = the qcow2 (virtio),
-user networking. First boot takes long under emulation (device timeout is set to 30 min).
+The same system, emulated in **Limbo** (ARM64 QEMU for Android; no KVM on the Quest, so it's
+slow: first boot ~30+ min, then minutes). Bundle on the laptop: `~/pi4-nas-limbo/`; copy it to
+the headset (`adb push ~/pi4-nas-limbo /sdcard/Download/`, check with `SHA256SUMS`).
+
+Limbo → new machine: Architecture **ARM64** (aarch64), Machine **virt**, CPU **cortex-a72**,
+CPU cores **4**, RAM **3072 MB**; Kernel = `Image`, Initrd = `initrd`, Kernel params = the
+line in `cmdline.txt`; Hard disk A = `nixos-pi4-nas-btrfs.qcow2` (interface **virtio**);
+Network **User** (NAT); Display **VNC** or SDL. Boot, wait (the device timeout is 30 min).
+What to check there: log in on the console as izelnakri / testing, then
+`sd diag all --save` (a report of what the emulated machine can do: CPU, memory, devices,
+access; the file lands in `~`). No GPU or Bluetooth inside Limbo: the desktop and pairing
+are for the real Pi.
+
 
 ## Root causes fixed (see git log for details)
 
