@@ -596,8 +596,10 @@ async function systemChecks(t: Target, o: CheckOpts) {
   // pi4.desktop.alwaysOn: tty1 (only) logs in izelnakri into a session that starts locked
   // (hyprlock); tty2 and the serial console must still ask for a login.
   await check("only tty1 auto-logs in (locked desktop); tty2 + serial ask for a login",
-              "systemctl cat getty@tty1 | grep -o -- '--autologin [a-z]*' | head -1; " +
-              "systemctl cat getty@tty2 serial-getty@ttyS1 2>/dev/null | grep -c -- '--autologin' || true",
+              // Unit files directly (`systemctl cat` prints nothing in the VM's debug shell).
+              "grep -ho -- '--autologin [a-z]*' /etc/systemd/system/getty@tty1.service | head -1; " +
+              "cat /etc/systemd/system/getty@.service.d/*.conf /etc/systemd/system/serial-getty@.service.d/*.conf " +
+              "2>/dev/null | grep -c -- '--autologin' || true",
               (_, o) => { const [tty1 = "", others = ""] = o.trim().split("\n"); return tty1 === "--autologin izelnakri" && others.trim() === "0"; });
   if (t.real) await check("izelnakri has root via sudo", `${sudo()} id -u`, (_, o) => o.trim().endsWith("0"));
   await check("no kernel oops/BUG", "journalctl -k -b --no-pager -o cat | grep -cE 'Oops|BUG:|Call trace' || true",

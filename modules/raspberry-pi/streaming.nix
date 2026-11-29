@@ -44,7 +44,13 @@ in
         # No tray icon (headless Pi, streamed): drops Qt 6, the only thing it's built for.
         package = pkgs.sunshine.overrideAttrs (old: {
           ui = inputs.nixpkgs.legacyPackages.${pkgs.stdenv.buildPlatform.system}.sunshine.ui;
-          cmakeFlags = old.cmakeFlags ++ [ (lib.cmakeBool "SUNSHINE_ENABLE_TRAY" false) ];
+          cmakeFlags = old.cmakeFlags ++ [
+            (lib.cmakeBool "SUNSHINE_ENABLE_TRAY" false)
+            # Cross: FindPython doesn't look for the build machine's interpreter; glad's generator
+            # needs it (with Jinja2 + setuptools, like nativeBuildInputs) at configure time.
+            (lib.cmakeFeature "Python_EXECUTABLE"
+              "${pkgs.buildPackages.python3.withPackages (ps: [ ps.jinja2 ps.setuptools ])}/bin/python3")
+          ];
           buildInputs = lib.filter (p: !(lib.hasPrefix "qt" (p.pname or ""))) old.buildInputs;
           nativeBuildInputs = lib.filter (p: !(lib.hasInfix "wrap-qt" (p.name or ""))) old.nativeBuildInputs
             ++ [ pkgs.buildPackages.makeWrapper ];
