@@ -82,6 +82,13 @@ in
     };
   };
 
+  # Start the audio stack with the login session, not on the first audio client (the sockets still
+  # activate it as a fallback). WirePlumber is what registers the A2DP/HFP endpoints with BlueZ: if
+  # it isn't running yet, a headset that connects (bt-pair, or reconnecting by itself) finds no
+  # audio profile on the Pi and connects without sound. pipewire.service pulls in wireplumber.
+  systemd.user.services.pipewire.wantedBy = [ "default.target" ];
+  systemd.user.services.pipewire-pulse.wantedBy = [ "default.target" ];
+
   # Headset (HFP) audio over BlueZ's native backend; let BlueZ expose the audio profiles.
   hardware.bluetooth.settings.General = {
     Enable = "Source,Sink,Media,Socket";

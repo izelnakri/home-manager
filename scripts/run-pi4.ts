@@ -716,14 +716,20 @@ async function vmAudioChecks(t: Target) {
   const tag = `[${t.tag}]`;
   const asUser = "runuser -u izelnakri -- env XDG_RUNTIME_DIR=/run/user/1000";
   let st = "";
-  for (let i = 0; i < 30 && st !== "active active active"; i++) { // user session appears after a login
+  for (let i = 0; i < 60 && st !== "active active active"; i++) { // user session appears after a login (~t+480s under TCG)
     st = (await t.sh(`${asUser} systemctl --user is-active pipewire wireplumber pipewire-pulse 2>/dev/null | paste -sd' '`, 30))[1].trim();
     if (st !== "active active active") await sleep(10000);
   }
   report(st === "active active active", `${tag} PipeWire + WirePlumber + pipewire-pulse active for izelnakri`, st);
   const [wc] = await t.sh(`${asUser} wpctl status >/dev/null`, 60);
   report(wc === 0, `${tag} wpctl status works`);
-  const [, conf] = await t.sh("cat /etc/wireplumber/wireplumber.conf.d/*bluez* 2>/dev/null | grep -cE 'enable-msbc|hfp_hf|a2dp_sink'", 30);
+  // NixOS ships WirePlumber's drop-ins in a store package on wireplumber.service's XDG_DATA_DIRS
+  // (not /etc), as one-line JSON: take the dirs from the unit, count distinct keys, not lines.
+  const [, conf] = await t.sh(
+    `for d in $(grep -ho 'XDG_DATA_DIRS=[^" ]*' /etc/systemd/user/wireplumber.service.d/*.conf | cut -d= -f2 | tr : ' '); do ` +
+      `cat "$d"/wireplumber/wireplumber.conf.d/*.conf 2>/dev/null; done | grep -oE 'enable-msbc|hfp_hf|a2dp_sink' | sort -u | wc -l`,
+    30,
+  );
   report(Number(conf) >= 3, `${tag} WirePlumber Bluetooth config: mSBC + HFP + A2DP roles`, `matches=${conf.trim()}`);
   const [, sp] = await t.sh("systemctl list-unit-files 'speech-dispatcher*' --no-legend | wc -l", 30);
   report(sp.trim() === "0", `${tag} speech-dispatcher not installed`, sp.trim());
