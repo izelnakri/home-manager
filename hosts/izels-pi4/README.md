@@ -10,10 +10,10 @@ Login: `izelnakri` / `testing` (temporary — change with `passwd`). Root has th
 
 | Image | Root FS | Status |
 |---|---|---|
-| `make pi4-image` → `result-pi4-nas` | ext4 (default) | verified on the real Pi |
-| `make pi4-image-btrfs` → `result-pi4-nas-btrfs` | btrfs, zstd | verified in QEMU: 48/49 + the 1 fixed check (all inodes root-owned, resize, services, Wi-Fi, Bluetooth, Hyprland config, keyboard auto-pair unit test) |
-| `nix build .#images.pi4-nas-btrfs-displaylink` | btrfs + DisplayLink | builds once (kernel + cross rustc for evdi), then cached |
-| `nix build .#images.pi4-nas-btrfs-full` | btrfs + DisplayLink + Sunshine/Moonlight | large one-time build (Boost, FFmpeg, Node.js) |
+| `make pi4-image` → `result-pi4-nas` | ext4 | boot chain verified on the real Pi; that `result-pi4-nas` is an older build without the features below: rebuild (`make pi4-image`) or use btrfs |
+| `make pi4-image-btrfs` → `result-pi4-nas-btrfs` | btrfs, zstd | **recommended.** QEMU: 67/67 (2026-11-29, every feature below: locked desktop, VNC, Bluetooth access, VITURE driver, BitBox, audio, Wi-Fi, Bluetooth) |
+| `nix build .#images.pi4-nas-btrfs-displaylink` | btrfs + DisplayLink | builds (evdi without pyevdi); see the full image for checks |
+| `nix build .#images.pi4-nas-btrfs-full` → `result-pi4-nas-btrfs-full` | btrfs + DisplayLink + Sunshine/Moonlight | QEMU: 71/71 (2026-11-29): everything in the btrfs image + evdi card, DisplayLinkManager starts/stays up (udev starts it on plug-in), Sunshine waits for Hyprland and listens only on tailscale0. Not run on the Pi yet: Moonlight streaming (no Wayland capture in the VM) ⏳ |
 
 Flash (card must be removable + unmounted; ~3 min):
 
@@ -25,6 +25,29 @@ lsblk -o NAME,LABEL,FSTYPE /dev/sdc            # NIXOS_SD shows ext4 / btrfs
 
 If you run the btrfs card, set `pi4.rootFs = "btrfs";` in `configuration.nix` before any
 `make pi4-deploy` (deploys must match the card's root filesystem).
+
+## First-boot test plan (no laptop needed)
+
+Flash `sudo make pi4-flash DEV=/dev/sdc ROOTFS=btrfs` (or `ROOTFS=btrfs-full` for DisplayLink +
+Sunshine). Insert, power on, wait ~2 min. Then, in this order (each step only needs the previous):
+
+1. **Bluetooth, within 5 min of boot:** phone → Bluetooth → pair **izels-pi4** (no code).
+   Serial Bluetooth Terminal → izels-pi4 → `login:` izelnakri / testing. You have a shell.
+   Missed the window? Any shell: `bt-visible`, or power-cycle.
+2. **Wi-Fi** (in that shell): `nmcli dev wifi connect "<SSID>" --ask`; then
+   `sudo tailscale up --hostname=izels-pi4`, open the URL on the phone. From now on:
+   `ssh izelnakri@izels-pi4` from anywhere.
+3. **Desktop:** AVNC → server 127.0.0.1:5900 with SSH tunnel to `izels-pi4` (or `10.44.0.1` over
+   Bluetooth after enabling "Internet access" for izels-pi4) → lock screen → password → Hyprland.
+   Same on the Quest 3 (AVNC from the store / sideloaded) with the Bluetooth keyboard.
+4. **VITURE:** HDMI0 → VITURE HDMI→USB-C cable (USB-A into the Pi) → glasses. Unlock on the
+   glasses, `SUPER+G` for head-mouse, `xr-glasses status`.
+5. **Audio:** `bt-pair "JBL Tune Beam 2"`. **BitBox02:** plug it in, `systemctl status bitbox-bridge`.
+6. Full image only: `https://izels-pi4:47990` (Sunshine, izelnakri / testing) → Moonlight pair.
+
+If something is off, everything is in `/boot/pi4-diagnostics.txt` (readable on any card reader,
+written 2 min after boot), and `make run-pi4 ARGS="--ssh izels-pi4"` re-runs every check on the
+real Pi in seconds (from any machine with this repo).
 
 ## On the Pi
 
@@ -53,7 +76,7 @@ Headphones are not in `autoPair` on purpose (it would keep reconnecting them awa
 ## Streaming (Sunshine host + Moonlight client), Tailscale-only
 
 `pi4.streaming.sunshine.enable` / `pi4.streaming.moonlight.enable` (on in `images.pi4-nas-btrfs-full`).
-Sunshine starts with your login (retries until Hyprland is up) and only listens through `tailscale0`.
+Sunshine starts with your login, waits for Hyprland (retries every 10 s; `journalctl --user -u sunshine`) and only listens through `tailscale0`.
 Pair: in Moonlight add host `izels-pi4`, open `https://izels-pi4:47990` (izelnakri / testing — change
 it there), enter the PIN. The mainline Pi 4 kernel has no HW H.264 encoder, so it's software x264
 (superfast/zerolatency): ~720p/30. For coding, `ssh izels-pi4` + tmux is faster than any stream.
@@ -152,7 +175,8 @@ phone with **izels-pi4** in its Bluetooth settings (no code). Then, any time:
   connect → `login:` izelnakri / testing.
 - **SSH over Bluetooth:** phone's Bluetooth settings → izels-pi4 → enable "Internet access", then
   `ssh izelnakri@10.44.0.1` (Termux). The phone gets 10.44.0.x; if the Pi is online it shares it.
-- **Phone as keyboard/mouse:** any Bluetooth HID keyboard app.
+- **Phone as keyboard/mouse:** any Bluetooth HID keyboard app (the Pi accepts HID input devices;
+  BlueZ `uhid` is loaded). ⏳ Simpler: AVNC's keyboard + touchpad already do this inside the session.
 
 During the window anyone nearby could pair (they'd still face the password): change `testing`.
 `bluetoothctl remove <MAC>` revokes a device. Logs: `journalctl -u bt-access -f`.

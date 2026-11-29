@@ -758,7 +758,15 @@ async function vmDisplayLinkChecks(t: Target) {
                             "[ \"$(basename $(readlink -f $c/device/driver) 2>/dev/null)\" = evdi ] && ls -d $c/card*-*; done | xargs -rn1 basename | paste -sd' '", 60);
   const [loaded, conns = ""] = ev.split("\n");
   report(Number(loaded) > 0 && conns.length > 0, `${tag} DisplayLink: evdi loaded with a DRM card + connector`, `evdi=${loaded} ${conns}`);
-  report((await waitActive(t, ["dlm"], 300)) === "active", `${tag} DisplayLink: DisplayLinkManager (dlm.service) running`);
+  // dlm.service has no wantedBy: DisplayLink's udev rule starts it when an adapter (17e9) is
+  // plugged in. No adapter in a VM, so: the rule is installed, and the manager starts and stays up.
+  const [, rule] = await t.sh("grep -Rl 'SYSTEMD_WANTS.*dlm.service' /etc/udev/rules.d/ 2>/dev/null | wc -l", 30);
+  report(Number(rule) > 0, `${tag} DisplayLink: udev rule starts dlm.service when an adapter is plugged in`, `rules=${rule.trim()}`);
+  await t.sh("lsusb 2>/dev/null | grep -q ' 17e9:' || systemctl start dlm", 60);
+  await sleep(15000);
+  const [, dlm] = await t.sh("systemctl is-active dlm; systemctl show dlm -p NRestarts --value", 30);
+  const [state, restarts = "?"] = dlm.trim().split("\n");
+  report(state === "active" && restarts === "0", `${tag} DisplayLink: DisplayLinkManager (dlm.service) starts and stays up`, `${state} restarts=${restarts}`);
 }
 
 /** Audio: PipeWire stack in the user session + Bluetooth headset (A2DP/HFP) endpoints in BlueZ. */
@@ -796,14 +804,31 @@ async function vmAudioChecks(t: Target) {
 async function vmSunshineChecks(t: Target) {
   const tag = `[${t.tag}]`;
   // The user service starts with the session (serial/tty1 login) and retries until Wayland exists.
-  let up = "";
-  for (let i = 0; i < 30 && !up; i++) {
-    up = (await t.sh("pgrep -u izelnakri -x sunshine >/dev/null && echo up", 30))[1].trim();
-    if (!up) await sleep(10000);
+  // (The process is ".sunshine-wrapped": ask systemd. Hyprland down, e.g. no 3D in a VM: Sunshine
+  // must be retrying, not running blind.)
+  const asUser = "runuser -u izelnakri -- env XDG_RUNTIME_DIR=/run/user/1000";
+  // The user session appears after the tty1 autologin (~t+480s under TCG): wait for its manager.
+  for (let i = 0; i < 60; i++) {
+    if ((await t.sh(`${asUser} systemctl --user is-system-running >/dev/null 2>&1 || ${asUser} systemctl --user list-units >/dev/null 2>&1`, 30))[0] === 0) break;
+    await sleep(10000);
   }
-  report(!!up, `${tag} Sunshine running for izelnakri`);
-  const [, fw] = await t.sh("nft list ruleset 2>/dev/null | grep -E '4798[49]|47990|48010' | grep -c tailscale0; " +
-                            "nft list ruleset 2>/dev/null | grep -E 'dport (47984|47989|47990|48010)' | grep -vc tailscale0", 30);
+  let st = "", hypr = "";
+  for (let i = 0; i < 30 && st !== "active"; i++) {
+    [st = "", hypr = ""] = (await t.sh(`${asUser} systemctl --user is-active sunshine; pgrep -x Hyprland >/dev/null && echo hypr`, 30))[1]
+      .trim().split("\n");
+    if (!hypr && i >= 6) break; // a minute without Hyprland: it isn't coming (VM)
+    if (st !== "active") await sleep(10000);
+  }
+  if (hypr) {
+    report(st === "active", `${tag} Sunshine running for izelnakri (Hyprland is up)`, st);
+  } else {
+    const [, w] = await t.sh("journalctl -b _UID=1000 --no-pager | grep -c 'waiting for Hyprland'", 30);
+    report(Number(w) > 0 ? null : false, `${tag} Sunshine waits for Hyprland and retries (no Hyprland here)`,
+           `state=${st} retries=${w.trim()}`);
+  }
+  // The image uses the iptables firewall (networking.nftables is off): one rule per port.
+  const [, fw] = await t.sh("iptables-save 2>/dev/null | grep -E 'dport (47984|47989|47990|48010)\\b' | grep -c 'tailscale0'; " +
+                            "iptables-save 2>/dev/null | grep -E 'dport (47984|47989|47990|48010)\\b' | grep -vc 'tailscale0'", 30);
   const [onTs, elsewhere] = fw.split("\n").map((x) => Number(x.trim()));
   report(onTs > 0 && elsewhere === 0, `${tag} Sunshine ports open only on tailscale0`, `tailscale0 rules=${onTs}, other=${elsewhere}`);
 }

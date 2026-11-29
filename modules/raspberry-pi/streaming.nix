@@ -95,11 +95,18 @@ in
         };
       };
 
-      # Web UI credentials on first start (pairing a Moonlight client needs the web UI).
-      systemd.user.services.sunshine.serviceConfig.ExecStartPre =
-        "-${pkgs.bash}/bin/sh -c 'mkdir -p ${state}; test -s ${state}/sunshine_state.json || "
-        + "${lib.getExe config.services.sunshine.package} credentials_file=${state}/sunshine_state.json "
-        + "--creds ${cfg.user} testing'";
+      systemd.user.services.sunshine.serviceConfig.ExecStartPre = [
+        # Started with the user session, usually before Hyprland: without its Wayland socket
+        # Sunshine stays up with no capture ("Unable to find display or encoder") and never
+        # retries. Fail instead, so Restart= tries again every 10 s until Hyprland is up.
+        # ($$: the shell expands it, not systemd.)
+        ("${pkgs.bash}/bin/sh -c 'test -n \"$$WAYLAND_DISPLAY\" && test -S \"$$XDG_RUNTIME_DIR/$$WAYLAND_DISPLAY\" "
+          + "|| { echo waiting for Hyprland; exit 1; }'")
+        # Web UI credentials on first start (pairing a Moonlight client needs the web UI).
+        ("-${pkgs.bash}/bin/sh -c 'mkdir -p ${state}; test -s ${state}/sunshine_state.json || "
+          + "${lib.getExe config.services.sunshine.package} credentials_file=${state}/sunshine_state.json "
+          + "--creds ${cfg.user} testing'")
+      ];
     })
 
     (lib.mkIf cfg.moonlight.enable {
