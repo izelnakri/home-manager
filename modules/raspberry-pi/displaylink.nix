@@ -31,6 +31,17 @@ in
             url = "https://www.synaptics.com/products/displaylink-usb-graphics-software-ubuntu";
           };
         });
+
+        # evdi's postBuild also builds pyevdi (Python bindings nothing installs) by running
+        # `python3 -m pybind11 --includes` at build time, which doesn't exist when cross-compiling
+        # ("python3: command not found" → "Python.h: No such file"). Build only the kernel module
+        # + libevdi, which is all DisplayLinkManager uses. The kernel itself stays the same.
+        linuxPackages_latest = prev.linuxPackages_latest.extend (_: kprev: {
+          evdi = kprev.evdi.overrideAttrs (old: {
+            postBuild = "make library";
+            buildInputs = lib.remove null (map (p: if lib.hasInfix "python3" (p.name or "") then null else p) old.buildInputs);
+          });
+        });
       })
     ];
 
