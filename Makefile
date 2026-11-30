@@ -179,7 +179,7 @@ pi4-vm: pi4-image
 #                       emulated boot (~15 min) only if the boot chain changed since the last one
 #                       that passed (FULL=1: always). Before flashing.
 #   make pi4-deploy && make run-pi4 ARGS="--ssh izels-pi4"   the real Pi, minutes.
-PI4_FAST_CHECKS = pi4-rust pi4-headset pi4-services pi4-hotspot pi4-dashboard bt-access
+PI4_FAST_CHECKS = pi4-rust pi4-headset pi4-bt-keepalive pi4-services pi4-hotspot pi4-dashboard bt-access
 pi4-test-fast:
 	nix build $(foreach c,$(PI4_FAST_CHECKS),.#checks.x86_64-linux.$(c)) --no-link -L --keep-going
 

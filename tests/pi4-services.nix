@@ -17,6 +17,7 @@ pkgs.testers.runNixOSTest {
       ../modules/raspberry-pi/audio.nix
       ../modules/raspberry-pi/bt-autopair.nix
       ../modules/raspberry-pi/bt-access.nix
+      ../modules/raspberry-pi/bt-keepalive.nix
       ../modules/raspberry-pi/desktop-session.nix
       ../modules/raspberry-pi/vnc.nix
       ../modules/raspberry-pi/mhs-screen.nix

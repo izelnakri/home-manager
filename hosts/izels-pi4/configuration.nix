@@ -9,6 +9,7 @@
     ../../modules/raspberry-pi/audio.nix # PipeWire + Bluetooth headsets (A2DP + HFP mic)
     ../../modules/raspberry-pi/xr-glasses.nix # pi4.xrGlasses: VITURE One display + head tracking
     ../../modules/raspberry-pi/bt-access.nix # pi4.bluetooth.access: phone pairing, serial console, SSH over Bluetooth
+    ../../modules/raspberry-pi/bt-keepalive.nix # Bluetooth always on: powers it on, restarts a hung chip
     ../../modules/raspberry-pi/vnc.nix # pi4.vnc: the Hyprland desktop over VNC (localhost, via SSH)
     ../../modules/raspberry-pi/desktop-session.nix # pi4.desktop.alwaysOn: boot into a locked Hyprland
     ../../modules/raspberry-pi/mhs-screen.nix # pi4.screen: MHS SPI screen + pi4-dashboard dashboard

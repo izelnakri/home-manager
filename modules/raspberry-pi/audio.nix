@@ -124,7 +124,10 @@ in
       RemainAfterExit = true;
     };
     script = ''
-      for _ in $(seq 10); do [ -e /sys/class/bluetooth/hci0 ] && break; sleep 1; done
+      # Wait until the adapter is *up*, not just present: at boot hci0 exists seconds before
+      # it's powered, and the command then fails ("Network is down"; seen on the Pi). bt-keepalive
+      # re-runs this after restarting a hung chip (the routing is lost with it).
+      for _ in $(seq 60); do ${pkgs.bluez}/bin/bluetoothctl show 2>/dev/null | grep -q "Powered: yes" && break; sleep 1; done
       [ -e /sys/class/bluetooth/hci0 ] || { echo "no hci0: nothing to route"; exit 0; }
       # Broadcom vendor command Write_SCO_PCM_Int_Param: routing 1 = HCI, 512 kHz, short frame
       ${pkgs.bluez}/bin/hcitool -i hci0 cmd 0x3f 0x1c 0x01 0x02 0x00 0x01 0x01 >/dev/null ||

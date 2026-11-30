@@ -229,7 +229,14 @@
       #                  reaches SSH + a dev server, shows in pi4-links as "hotspot"
       #   pi4-dashboard       NixOS VM: the SPI-screen dashboard on the VM's framebuffer: a login and
       #                  its last command show up (OCR), command files stay private, sandboxed
+      # Sandboxed script tests (no VM): they run natively on the Pi too, from its own checkout:
+      #   nix build .#checks.aarch64-linux.pi4-bt-keepalive -L
+      checks.aarch64-linux = let armPkgs = nixpkgs.legacyPackages.aarch64-linux; in {
+        pi4-bt-keepalive = import ./tests/pi4-bt-keepalive.nix { pkgs = armPkgs; };
+        pi4-headset = import ./tests/pi4-headset.nix { pkgs = armPkgs; };
+      };
       checks.x86_64-linux = {
+        pi4-bt-keepalive = import ./tests/pi4-bt-keepalive.nix { pkgs = x86Pkgs; };
         pi4-rust = self.packages.x86_64-linux.pi4-rust;
         bt-access = import ./pkgs/pi4-rust/bt-access-test.nix { pkgs = x86Pkgs; };
         pi4-dashboard = import ./pkgs/pi4-rust/pi4-dashboard-test.nix { pkgs = x86Pkgs; };
