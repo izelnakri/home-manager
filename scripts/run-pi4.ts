@@ -13,6 +13,8 @@
  *   deno run -A scripts/run-pi4.ts [img] [opts]   (`nix run .#run-pi4` pins Deno + the tools)
  *     opts: --keep-going (default: stop at the first FAIL)  --ssh [user@]host[:port]  --password PW (default "testing": SSH + sudo)  --static-only
  *           --tier uboot|system  --full --reboot --interactive --keep --workdir DIR --run CMD
+ *           --boot-if-changed: skip the emulated boot when the boot fingerprint (bootFingerprint)
+ *             equals the last one that passed it (stamp: .pi4-verified-boot); make pi4-verify
  *   Tools on PATH: VM mode: qemu-system-aarch64 qemu-img qemu-io sfdisk mtype mdir mcopy fdtget fdtput;
  *   --ssh: ssh (+ sshpass for password auth). `nix run .#run-pi4` provides pinned ones.
  *
@@ -47,6 +49,7 @@
  * so it would also run under Node >= 23.6 with native type stripping.
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
@@ -205,7 +208,8 @@ async function screenOverlayCheck(fat: string, dtbOnFat: string) {
 // "@{" stands for bash's "${" (a JS template literal can't hold "${" without interpolating).
 const bash = (src: string) => src.replaceAll("@{", "${");
 const MOCK_BTCTL = bash(String.raw`#!/usr/bin/env bash
-# Devices: $STATE/dev/<MAC>/{icon,name,discoverable(=in pairing mode/in range),known,paired,trusted,connected};
+# Devices: $STATE/dev/<MAC>/{icon,name,discoverable(=in pairing mode/in range),known,paired,bonded,trusted,connected};
+# bonded: paired while the adapter was pairable (like BlueZ: otherwise no key is saved).
 # $STATE/pairable = the adapter's pairing window is open. Every call is logged to $STATE/calls.
 echo "$*" >> "$STATE/calls"
 args=("$@"); while [[ "@{args[0]}" == --* ]]; do args=("@{args[@]:2}"); done
@@ -218,9 +222,12 @@ case "@{args[0]}" in
              echo "Device $m $(cat "$x/name" 2>/dev/null)"; done;;
   info) [ -e "$d/known" ] || { echo "Device @{args[1]} not available"; exit 1; }
         echo "Device @{args[1]}"; echo "	Name: $(cat "$d/name" 2>/dev/null)"; echo "	Icon: $(cat "$d/icon" 2>/dev/null)"
-        echo "	Paired: $(yn paired)"; echo "	Trusted: $(yn trusted)"; echo "	Connected: $(yn connected)";;
+        echo "	Paired: $(yn paired)"; echo "	Bonded: $(yn bonded)"; echo "	Trusted: $(yn trusted)"; echo "	Connected: $(yn connected)";;
+  pairable) if [ "@{args[1]}" = on ]; then touch "$STATE/pairable"; else rm -f "$STATE/pairable"; fi;;
+  remove) rm -f "$d/paired" "$d/bonded" "$d/trusted" "$d/connected";;
   scan) for x in "$STATE"/dev/*/; do [ -e "$x/discoverable" ] && touch "$x/known"; done;;
-  pair) if [ -e "$d/known" ] && [ -e "$d/discoverable" ]; then touch "$d/paired"; echo "Pairing successful"; else echo "Device not available"; exit 1; fi;;
+  pair) if [ -e "$d/known" ] && [ -e "$d/discoverable" ]; then touch "$d/paired"; [ -e "$STATE/pairable" ] && touch "$d/bonded"
+          echo "Pairing successful"; else echo "Device not available"; exit 1; fi;;
   trust) [ -e "$d/known" ] && touch "$d/trusted";;
   connect) [ -e "$d/paired" ] && [ -e "$d/discoverable" ] && touch "$d/connected" && echo "Connection successful";;
 esac`);
@@ -234,7 +241,9 @@ async function btAutopairUnitTest(top: string) {
   if (!(await exists(unit))) { report(null, "bt-autopair unit test", "no bt-autopair in this image"); return; }
   const exec = /^ExecStart=(\S+)/m.exec(await fsp.readFile(unit, "utf8"))?.[1];
   const script = (await fsp.readFile(exec!, "utf8")).replace(/\/nix\/store\/[a-z0-9]{32}-bluez-[^/]+\/bin\/bluetoothctl/g, "bluetoothctl");
-  const mac = /devices="([^"]+)"/.exec(script)?.[1] ?? "?";
+  // The first listed device plays "the keyboard"; a second one (headphones) is checked too.
+  const listed = (/devices="([^"]*)"/.exec(script)?.[1] ?? "").split(/\s+/).filter(Boolean);
+  const mac = listed[0] ?? "?", mac2 = listed[1];
   /** One scenario in its own temp dir. `state`: "pairable", or "<MAC>/<file>[=content]".
    *  Returns the calls made (command names) and the final state. */
   const scenario = async (state: string[], loops: number) => {
@@ -259,32 +268,111 @@ async function btAutopairUnitTest(top: string) {
       .map((c) => c.replace(/^(--\S+ \S+ )+/, ""));
     const has = async (dev: string, f: string) => exists(path.join(st, "dev", dev, f));
     const r = { calls, seq: calls.map((c) => c.split(" ")[0]).filter((c) => !["info", "show", "devices"].includes(c)).join(">"),
-                paired: await has(mac, "paired"), connected: await has(mac, "connected"),
+                paired: await has(mac, "paired"), connected: await has(mac, "connected"), bonded: await has(mac, "bonded"),
+                pairableLeftOn: await exists(path.join(st, "pairable")),
+                second: mac2 ? { paired: await has(mac2, "paired"), bonded: await has(mac2, "bonded"), connected: await has(mac2, "connected") } : null,
                 other: { paired: await has(OTHER, "paired"), connected: await has(OTHER, "connected") } };
     await fsp.rm(d, { recursive: true, force: true });
     return r;
   };
   const OTHER = "C4:11:22:33:44:55"; // another device nearby (another keyboard channel, or headphones)
   const kbd = (m: string) => [`${m}/icon=input-keyboard`, `${m}/name=Bluetooth 5.1 Keyboard`];
-  const [pairing, off, reconnect, windowKbd, closedKbd, windowPhone] = await Promise.all([
+  const headset = (m: string) => [`${m}/icon=audio-headset`, `${m}/name=JBL Tune Beam 2`];
+  const [pairing, off, reconnect, windowKbd, closedKbd, windowPhone, listedHeadset, keyless] = await Promise.all([
     scenario([...kbd(mac), `${mac}/discoverable`], 2),                                       // listed keyboard in pairing mode
     scenario([...kbd(mac)], 2),                                                              // listed keyboard off
-    scenario([...kbd(mac), ...["known", "paired", "trusted", "discoverable"].map((f) => `${mac}/${f}`)], 1), // paired, back in range
+    scenario([...kbd(mac), ...["known", "paired", "bonded", "trusted", "discoverable"].map((f) => `${mac}/${f}`)], 1), // paired, back in range
     scenario(["pairable", ...kbd(OTHER), `${OTHER}/discoverable`], 2),                       // other channel, window open
     scenario([...kbd(OTHER), `${OTHER}/discoverable`], 2),                                   // same, window closed
     scenario(["pairable", `${OTHER}/icon=audio-headset`, `${OTHER}/name=JBL`, `${OTHER}/discoverable`], 2), // headphones, window open
+    mac2 ? scenario([...headset(mac2), `${mac2}/discoverable`], 2) : Promise.resolve(null),  // listed headphones, window closed
+    scenario([...kbd(mac), ...["known", "paired", "trusted", "discoverable"].map((f) => `${mac}/${f}`)], 2), // key-less pairing, in pairing mode
   ]);
-  report(/scan>pair>trust>connect/.test(pairing.seq) && pairing.connected,
-         `bt-autopair unit: listed keyboard ${mac} in pairing mode gets paired, trusted, connected`, pairing.seq);
+  report(/pair>trust>connect/.test(pairing.seq) && pairing.connected && pairing.bonded && !pairing.pairableLeftOn,
+         `bt-autopair unit: listed keyboard ${mac} in pairing mode gets paired with a saved key (bonded), trusted, connected; adapter back to not pairable`,
+         pairing.seq);
+  report(keyless.bonded && keyless.connected && keyless.calls.some((c) => c.startsWith("remove")),
+         "bt-autopair unit: a key-less (Bonded: no) pairing gets replaced by a bonded one next time it's in pairing mode", keyless.seq);
   report(!off.paired && !off.calls.some((c) => c.startsWith("trust") || c.startsWith("connect")),
          "bt-autopair unit: keyboard off -> keeps scanning, no trust/connect", off.seq);
-  report(reconnect.connected && !reconnect.calls.some((c) => c.startsWith("pair")),
+  report(reconnect.connected && !reconnect.calls.some((c) => c.startsWith("pair") && c.includes(mac)),
          "bt-autopair unit: paired keyboard back in range -> reconnects without re-pairing", reconnect.seq);
   report(windowKbd.other.paired && windowKbd.other.connected,
          "bt-autopair unit: any keyboard in pairing mode during the window (e.g. another channel) gets paired + connected",
          windowKbd.seq);
   report(!closedKbd.other.paired, "bt-autopair unit: window closed -> an unknown keyboard is NOT paired", closedKbd.seq);
-  report(!windowPhone.other.paired, "bt-autopair unit: headphones/phones are never auto-paired", windowPhone.seq);
+  report(!windowPhone.other.paired, "bt-autopair unit: unlisted headphones/phones are never auto-paired", windowPhone.seq);
+  if (listedHeadset) {
+    report(!!listedHeadset.second?.bonded && !!listedHeadset.second?.connected,
+           `bt-autopair unit: listed headphones ${mac2} in pairing mode get bonded + connected (any time, outside the window too)`, listedHeadset.seq);
+  }
+}
+
+/** Cross-build trap: a script in the image whose #! interpreter is a *build machine* (x86)
+ *  binary. It's in the image (the script references it), but the Pi can't run it; bash may
+ *  then interpret the script itself under another name (Brave's launcher looped forever that
+ *  way). Every executable script under bin/, sbin/, libexec/ and opt/ of the system closure
+ *  must name an aarch64 interpreter (ELF e_machine 183). */
+async function interpreterCheck(top: string) {
+  const closure = (await run("nix-store", "-qR", top)).split("\n").filter(Boolean);
+  // Packages you run: whatever the system's and users' bin/ link to (the user's profile too).
+  const storeRoot = (p: string) => /^\/nix\/store\/[a-z0-9]{32}-[^/]+/.exec(p)?.[0];
+  const onPath = new Set<string>();
+  for (const bin of [path.join(top, "sw/bin"), ...(await fsp.readdir(path.join(top, "etc/profiles/per-user")).catch(() => []))
+         .map((u) => path.join(top, "etc/profiles/per-user", u, "bin"))]) {
+    for (const n of await fsp.readdir(bin).catch(() => [])) {
+      const r = storeRoot(await fsp.realpath(path.join(bin, n)).catch(() => ""));
+      if (r) onPath.add(r);
+    }
+  }
+  const bad: string[] = [], leftovers: string[] = [];
+  const machine = new Map<string, number>(); // interpreter -> e_machine (-1: not ELF/missing)
+  let scanned = 0;
+  const elfMachine = async (f: string) => {
+    if (!machine.has(f)) {
+      const h = await fsp.open(f, "r").catch(() => null);
+      let m = -1;
+      if (h) {
+        const b = Buffer.alloc(20);
+        await h.read(b, 0, 20, 0);
+        await h.close();
+        if (b.readUInt32BE(0) === 0x7f454c46) m = b.readUInt16LE(18);
+      }
+      machine.set(f, m);
+    }
+    return machine.get(f)!;
+  };
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    const ents = await fsp.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const e of ents) {
+      const f = path.join(dir, e.name);
+      if (e.isDirectory()) { if (depth < 6) await walk(f, depth + 1); continue; }
+      if (!e.isFile()) continue;
+      const fh = await fsp.open(f, "r").catch(() => null);
+      if (!fh) continue;
+      const st = await fh.stat();
+      if (!(st.mode & 0o111)) { await fh.close(); continue; }
+      const head = Buffer.alloc(512); // one per read: the walks run concurrently
+      const { bytesRead } = await fh.read(head, 0, 512, 0);
+      await fh.close();
+      const line = head.subarray(0, bytesRead).toString("latin1").split("\n")[0];
+      const m = /^#!\s*(\/nix\/store\/\S+)/.exec(line);
+      if (!m) continue;
+      scanned++;
+      const mach = await elfMachine(m[1]);
+      if (mach !== 183) {
+        (onPath.has(storeRoot(f) ?? "") ? bad : leftovers).push(`${f.replace(/^\/nix\/store\/[a-z0-9]{32}-/, "")} -> ${m[1].replace(/^\/nix\/store\/[a-z0-9]{32}-/, "")} (${mach === 62 ? "x86_64" : mach === -1 ? "missing/not ELF" : "e_machine " + mach})`);
+      }
+    }
+  };
+  await Promise.all(closure.map(async (p) => {
+    for (const d of ["bin", "sbin", "libexec", "opt"]) await walk(path.join(p, d), 0);
+  }));
+  report(bad.length === 0, "programs on PATH: every script's #! interpreter is an aarch64 binary",
+         bad.length ? `${bad.length}: ${bad.slice(0, 10).join("; ")}` : `${scanned} scripts`);
+  // Not on PATH (build tools, -dev scripts in the closure): reported, not failed.
+  report(leftovers.length === 0 ? true : null, "other scripts in the image with a build-machine #! (not run on the Pi)",
+         leftovers.length ? `${leftovers.length}: ${leftovers.slice(0, 4).join("; ")}` : "none");
 }
 
 // ------------------------------------------------------------------ VM-only DTB ([uboot] --full)
@@ -1072,7 +1160,7 @@ const freePort = () => new Promise<number>((res) => {
 
 // ------------------------------------------------------------------ main
 function parseArgs(argv: string[]) {
-  const a = { image: "", interactive: false, reboot: false, keep: false, full: false, staticOnly: false,
+  const a = { image: "", interactive: false, reboot: false, keep: false, full: false, staticOnly: false, bootIfChanged: false,
               workdir: "", tier: "", ssh: "", run: [] as string[],
               // 4 = the Pi's cores. 8 measured slower on this laptop (4 P + 4 E cores: boot to sshd
               // 705 s vs 584 s), so more vCPUs is only an option: --smp N.
@@ -1085,6 +1173,7 @@ function parseArgs(argv: string[]) {
     else if (x === "--keep-going") FAIL_FAST = false;
     else if (x === "--full") a.full = true;
     else if (x === "--static-only") a.staticOnly = true;
+    else if (x === "--boot-if-changed") a.bootIfChanged = true;
     else if (x === "--workdir") a.workdir = argv[++i];
     else if (x === "--tier") a.tier = argv[++i]; // uboot | system (default: both)
     else if (x === "--smp") a.smp = Number(argv[++i]); // virt VM vCPUs (default 4, like the Pi)
@@ -1103,6 +1192,41 @@ async function copyRange(src: string, dst: string, offset: number, length: numbe
   await pipeline(fs.createReadStream(src, { start: offset, end: offset + length - 1 }), fs.createWriteStream(dst));
 }
 
+
+/** What decides how the image boots, hashed: an unchanged value means the emulated boot would
+ *  exercise exactly the same boot chain as the last time it passed. Covered:
+ *  - every file on the FAT partition (Pi firmware, config.txt, U-Boot, kernel, initrd, DTBs +
+ *    overlays), extlinux.conf with only the system path (init=...) masked: kernel parameters count;
+ *  - the partition table's layout (types, boot flags, FAT placement);
+ *  - from the system: /etc/fstab, the kernel modules + firmware trees (store paths);
+ *  - the image builder + first-boot code, the pinned inputs and this harness itself.
+ *  Not covered, by design: services and the rest of the host config. checks.pi4-host boots that
+ *  natively (the same modules, x86) and the static checks above run on every image. */
+async function bootFingerprint(img: string, fat: string, top: string | undefined): Promise<string> {
+  const h = crypto.createHash("sha256");
+  const add = (label: string, v: string | Buffer) => { h.update(label + "\0"); h.update(v); h.update("\0"); };
+  const [p1, p2] = await partitions(img);
+  add("partitions", JSON.stringify([p1.start, p1.size, p1.type, p1.bootable ?? false, p2.start, p2.type, p2.bootable ?? false]));
+  const files = (await run("mdir", "-/", "-b", "-i", fat, "::/")).split("\n").map((l) => l.trim().replace(/^::/, ""))
+    .filter(Boolean).sort();
+  for (const f of files) {
+    const b = await fatRead(fat, f).catch(() => null); // directories: no content
+    if (b === null) { add("dir " + f, ""); continue; }
+    add("fat " + f, /extlinux\.conf$/.test(f) ? b.toString("utf8").replace(/init=\/nix\/store\/\S+/g, "init=SYSTEM") : b);
+  }
+  if (top) {
+    add("fstab", await fsp.readFile(path.join(top, "etc/fstab")).catch(() => Buffer.from("none")));
+    for (const l of ["kernel-modules", "firmware"]) add(l, await fsp.realpath(path.join(top, l)).catch(() => "none"));
+  }
+  const here = path.dirname(new URL(import.meta.url).pathname);
+  add("harness", await fsp.readFile(new URL(import.meta.url).pathname));
+  for (const f of ["modules/raspberry-pi/rootfs.nix", "modules/raspberry-pi/make-btrfs-fs.nix",
+                   "modules/build-raspberry-pi-image.nix", "modules/raspberry-pi/firmware.nix", "flake.lock"]) {
+    add(f, await fsp.readFile(path.join(process.cwd(), f)).catch(() => Buffer.from(`missing (${here})`)));
+  }
+  return h.digest("hex");
+}
+const STAMP = ".pi4-verified-boot";
 
 const TOOLS = ["qemu-system-aarch64", "qemu-img", "qemu-io", "sfdisk", "mtype", "mdir", "mcopy", "fdtget", "fdtput"];
 
@@ -1154,7 +1278,7 @@ async function main() {
   const hasSunshine = !!top && await exists(path.join(top, "etc/systemd/user/sunshine.service"));
   const hasXr = !!top && await exists(path.join(top, "etc/systemd/user/xr-driver.service"));
   if (top && await exists(top)) { // the image's system closure is in the local store after a build
-    await btAutopairUnitTest(top);
+    await Promise.all([btAutopairUnitTest(top), interpreterCheck(top)]);
     // The binary isn't on the system PATH: dlm.service starts it from its store path.
     const unit = hasDisplayLink ? await fsp.readFile(path.join(top, "etc/systemd/system/dlm.service"), "utf8") : "";
     const exec = /^ExecStart=(\S+)/m.exec(unit)?.[1] ?? "";
@@ -1177,14 +1301,25 @@ async function main() {
     ext.linux ? extract("Image", ext.linux) : undefined, ext.initrd ? extract("initrd", ext.initrd) : undefined,
   ]);
 
+  let bootPassed = false; // the emulated boot ran in full (both tiers) and everything passed
   const finish = async () => {
     const bad = failed();
+    if (bootPassed && !bad.length) await fsp.writeFile(STAMP, `${fp} ${new Date().toISOString()} ${path.basename(img)}\n`);
     step(`Summary: ${rows.length - bad.length}/${rows.length} passed in ${secs(tStart)}`);
     for (const [, n, d] of bad) console.log(`  FAIL ${n}  ${d}`);
     if (bad.length || a.keep) console.log(`  kept ${wd} (*.serial.log, *.qemu.stderr, overlays)`);
     else await fsp.rm(wd, { recursive: true, force: true });
     process.exit(bad.length ? 1 : 0);
   };
+  const fp = await bootFingerprint(img, fat, top);
+  const stamp = (await fsp.readFile(STAMP, "utf8").catch(() => "")).split(/\s+/);
+  if (a.bootIfChanged && !failed().length && stamp[0] === fp) {
+    report(true, "boot chain unchanged since the last full emulated boot: skipped (FULL=1 forces it)",
+           `fingerprint ${fp.slice(0, 12)}, passed ${stamp[1] ?? "?"}`);
+    await fsp.unlink(fat);
+    await finish();
+  }
+  if (a.bootIfChanged) console.log(`  boot chain changed (${fp.slice(0, 12)} vs ${(stamp[0] || "none").slice(0, 12)}): full emulated boot`);
   if (a.staticOnly || failed().length) { await fsp.unlink(fat); await finish(); }
 
   // overlays: the store image is the read-only backing file
@@ -1280,6 +1415,7 @@ async function main() {
   };
   try {
     await Promise.all([a.tier !== "system" && ubootTier(), a.tier !== "uboot" && systemTier()]);
+    bootPassed = !a.tier && !a.run.length;
   } catch (e) {
     if (!(e instanceof FailFast)) throw e;
     console.log(`\n  fail-fast: stopping after "${e.message}" (use --keep-going for a full report)`);

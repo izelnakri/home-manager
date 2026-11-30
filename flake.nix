@@ -51,6 +51,34 @@
       forAllSystems = f: nixpkgs.lib.genAttrs allSystems (system: f {
         pkgs = import nixpkgs { inherit system; };
       });
+      # The Pi's configuration minus its platform (used by nixosConfigurations.pi4-nas, cross-built
+      # for aarch64, and by checks.pi4-host, the same config natively in a KVM VM).
+      pi4Modules = [
+        nixos-hardware.nixosModules.raspberry-pi-4
+        # nix-flatpak.nixosModules.nix-flatpak
+        ./hosts/izels-pi4/configuration.nix
+        # The Pi's own, small Home Manager config (home/pi4.nix), built with the system.
+        home-manager.nixosModules.home-manager
+        {
+          home-manager = {
+            useGlobalPkgs = true; # the Pi's (cross) pkgs + overlays
+            useUserPackages = true;
+            # A file Home Manager now manages but that already exists (e.g. ~/.zshrc on a
+            # card flashed before) is moved aside, not a failed activation.
+            backupFileExtension = "before-home-manager";
+            extraSpecialArgs = { inherit inputs; };
+            users.izelnakri = import ./home/pi4.nix;
+          };
+        }
+      ];
+      # What images.pi4-nas-btrfs-full adds (the image you flash).
+      pi4FullModule = {
+        pi4.rootFs = "btrfs";
+        pi4.displaylink.enable = true;
+        pi4.streaming.sunshine.enable = true;
+        pi4.streaming.moonlight.enable = true;
+      };
+
       overlay-unstable = final: prev: {
         # Use the consuming host's own platform so this overlay is correct on aarch64
         # (pi4) too, instead of the hardcoded x86_64-linux `system` above.
@@ -166,12 +194,7 @@
         # Everything: btrfs + DisplayLink + Sunshine/Moonlight (modules/raspberry-pi/streaming.nix).
         pi4-nas-btrfs-full = (self.nixosConfigurations.pi4-nas.extendModules {
           modules = [
-            {
-              pi4.rootFs = "btrfs";
-              pi4.displaylink.enable = true;
-              pi4.streaming.sunshine.enable = true;
-              pi4.streaming.moonlight.enable = true;
-            }
+            pi4FullModule
             ./modules/build-raspberry-pi-image.nix
             "${nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64-new-kernel-no-zfs-installer.nix"
           ];
@@ -212,6 +235,8 @@
         pi4-dashboard = import ./pkgs/pi4-rust/pi4-dashboard-test.nix { pkgs = x86Pkgs; };
         pi4-services = import ./tests/pi4-services.nix { pkgs = x86Pkgs; inherit inputs; };
         pi4-hotspot = import ./tests/pi4-hotspot.nix { pkgs = x86Pkgs; inherit inputs; };
+        pi4-headset = import ./tests/pi4-headset.nix { pkgs = x86Pkgs; };
+        pi4-host = import ./tests/pi4-host.nix { pkgs = x86Pkgs; inherit inputs pi4Modules pi4FullModule overlay-unstable; };
         monado-viture = import ./pkgs/monado-viture/test.nix {
           pkgs = x86Pkgs;
           monado-viture = self.packages.x86_64-linux.monado-viture;
@@ -256,22 +281,7 @@
               nixpkgs.buildPlatform = "x86_64-linux";
               nixpkgs.overlays = [ overlay-unstable ]; # [ overlay-unstable nixGL.overlay ];
             })
-            nixos-hardware.nixosModules.raspberry-pi-4
-            # nix-flatpak.nixosModules.nix-flatpak
-            ./hosts/izels-pi4/configuration.nix
-            # The Pi's own, small Home Manager config (home/pi4.nix), built with the system.
-            home-manager.nixosModules.home-manager
-            {
-              home-manager = {
-                useGlobalPkgs = true; # the Pi's (cross) pkgs + overlays
-                useUserPackages = true;
-                # A file Home Manager now manages but that already exists (e.g. ~/.zshrc on a
-                # card flashed before) is moved aside, not a failed activation.
-                backupFileExtension = "before-home-manager";
-                extraSpecialArgs = { inherit inputs; };
-                users.izelnakri = import ./home/pi4.nix;
-              };
-            }
+          ] ++ pi4Modules ++ [
             {
               _module.args.nixinate = {
                 # Tailscale MagicDNS name (after `tailscale up --hostname=izels-pi4` on the Pi).

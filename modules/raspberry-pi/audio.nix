@@ -39,20 +39,28 @@ let
       echo "found: $($btctl devices | grep -F "$mac" | cut -d' ' -f2-)"
       [ $find_only = 1 ] && { echo "$mac"; exit 0; }
     fi
+    # Pairable while pairing, so the key is saved (bonded: reconnects later without pairing
+    # mode); back to how it was afterwards (bt-access closes it outside its window).
+    was=$($btctl show | grep -q "Pairable: yes" && echo on || echo off)
+    $btctl pairable on >/dev/null
     # bluetoothctl exits 0 even when pairing fails, so judge by its output.
     out=$($btctl --agent NoInputNoOutput --timeout 30 pair "$mac" 2>&1); echo "$out"
+    $btctl pairable "$was" >/dev/null
     if ! grep -qE "Pairing successful|AlreadyExists" <<<"$out"; then
       echo "pairing failed: is $mac in pairing mode and close to the Pi?" >&2
       exit 1
     fi
     $btctl trust "$mac"
     $btctl --timeout 15 connect "$mac"
-    $btctl info "$mac" | grep -E "Name|Paired|Trusted|Connected"
+    $btctl info "$mac" | grep -E "Name|Paired|Bonded|Trusted|Connected"
     echo "done: it reconnects when you connect it; for the mic see: wpctl status"
   '';
+  # `pi4-headset status|music|mic|test` (+ `pi4-audio-test`): Bluetooth headphones' music and
+  # microphone modes, and a guided check. Tested without headphones: tests/pi4-headset.nix.
+  pi4-headset = pkgs.callPackage ./pi4-headset.nix { };
 in
 {
-  environment.systemPackages = [ bt-pair ];
+  environment.systemPackages = [ bt-pair pi4-headset ];
 
   security.rtkit.enable = true; # realtime scheduling for PipeWire (fewer xruns on 4 A72 cores)
 
@@ -79,6 +87,19 @@ in
         # A2DP for music; HFP/HSP for the microphone.
         "bluez5.roles" = [ "a2dp_sink" "a2dp_source" "bap_sink" "bap_source" "hfp_hf" "hfp_ag" "hsp_hs" "hsp_ag" ];
       };
+      # Bluetooth headphones are the default output while connected, and their mic the default
+      # input in headset mode: above HDMI (1000), and above a DisplayLink adapter's USB audio
+      # (1109 out, 2108 in: it has no microphone), which otherwise won and sent Brave's sound to
+      # the DisplayLink screen. WirePlumber picks the highest priority.session (no saved choice).
+      # Headset mode (the microphone) only when asked: `pi4-headset mic` / `music`. WirePlumber's
+      # automatic switching never switched *to* headset mode here when an app recorded, it only
+      # switched a chosen headset mode back to music within seconds (the mic then vanished
+      # mid-recording: pi4-audio-test recorded silence).
+      "wireplumber.settings"."bluetooth.autoswitch-to-headset-profile" = false;
+      "monitor.bluez.rules" = [
+        { matches = [ { "node.name" = "~bluez_output.*"; } ]; actions.update-props."priority.session" = 2500; }
+        { matches = [ { "node.name" = "~bluez_input.*"; } ]; actions.update-props."priority.session" = 2600; }
+      ];
     };
   };
 
@@ -88,6 +109,28 @@ in
   # audio profile on the Pi and connects without sound. pipewire.service pulls in wireplumber.
   systemd.user.services.pipewire.wantedBy = [ "default.target" ];
   systemd.user.services.pipewire-pulse.wantedBy = [ "default.target" ];
+
+  # The Pi's Bluetooth chip (BCM4345) sends headset-call audio (SCO: the microphone) to its PCM
+  # pins by default, not over the HCI link to Linux: the headset mic records silence. Route SCO
+  # over HCI once the adapter is up (what Raspberry Pi OS's bthelper does). Measured on the Pi:
+  # default routing peak 3 (silence), HCI routing + wideband (mSBC) real signal.
+  systemd.services.bt-sco-route = {
+    description = "Route Bluetooth headset audio (SCO) over HCI (Pi BCM4345: headset microphones)";
+    after = [ "bluetooth.service" ];
+    bindsTo = [ "bluetooth.service" ];
+    wantedBy = [ "bluetooth.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      for _ in $(seq 10); do [ -e /sys/class/bluetooth/hci0 ] && break; sleep 1; done
+      [ -e /sys/class/bluetooth/hci0 ] || { echo "no hci0: nothing to route"; exit 0; }
+      # Broadcom vendor command Write_SCO_PCM_Int_Param: routing 1 = HCI, 512 kHz, short frame
+      ${pkgs.bluez}/bin/hcitool -i hci0 cmd 0x3f 0x1c 0x01 0x02 0x00 0x01 0x01 >/dev/null ||
+        echo "routing command refused (not a Broadcom chip?)"
+    '';
+  };
 
   # Headset (HFP) audio over BlueZ's native backend; let BlueZ expose the audio profiles.
   hardware.bluetooth.settings.General = {

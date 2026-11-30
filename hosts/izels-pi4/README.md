@@ -92,7 +92,7 @@ Bluetooth, `hyprctl` needs the session first: `export HYPRLAND_INSTANCE_SIGNATUR
 | Wi-Fi | `$ nmcli dev wifi connect "<SSID>" --ask` | `nmcli dev` shows wlan0 connected | `$ nmcli dev wifi list`; `$ journalctl -b -u NetworkManager -u wpa_supplicant` |
 | Tailscale | `$ sudo tailscale up --hostname=izels-pi4`, open URL | `ssh izels-pi4` works from any tailnet device | `$ tailscale status`; `$ journalctl -u tailscaled` |
 | Bluetooth keyboard / mouse | within 5 min of boot (or after `bt-visible`), pairing mode near the Pi (any channel) | types on the lock screen within ~30 s | `$ journalctl -u bt-autopair -f` ("paired <MAC> (<name>, pairing window)"); `$ bluetoothctl devices`; window closed? `bt-visible` |
-| Headphones (JBL Tune Beam 2) | pairing mode; `$ bt-pair "JBL Tune Beam 2"` | `wpctl status` shows it as sink; audio plays | `$ systemctl --user status pipewire wireplumber`; `$ bt-pair --find JBL`; mic: `wpctl set-profile <id> headset-head-unit` |
+| Headphones (JBL Tune Beam 2) | pairing mode near the Pi (auto-paired: `pi4.bluetooth.autoPair`), then `$ pi4-headset test` | chime in the headphones, your 5 s recording played back, back to music mode (`result: sound=y microphone=y`). They're the default output while connected (above HDMI/DisplayLink), so Brave plays there; microphone for Brave/calls: `pi4-headset mic`, back: `pi4-headset music`. Tested without headphones: `checks.pi4-headset` | `$ systemctl --user status pipewire wireplumber`; `$ bt-pair --find JBL`; mic: `wpctl set-profile <id> headset-head-unit` |
 | VITURE One (video) | HDMI0 → VITURE HDMI→USB-C cable, its USB-A into a Pi USB port | lock screen in the glasses (1920x1080) | `$ hyprctl monitors`; `$ cat /sys/class/drm/card*-HDMI-A-1/status`; try another USB port (the cable needs power) |
 | VITURE One (head tracking) | `SUPER+G` (or `$ xr-glasses mouse`) | head moves the mouse; `SUPER+SHIFT+G` stops | `$ lsusb \| grep 35ca` (glasses seen on USB); `$ xr-glasses status`; `$ xr-glasses log` |
 | VITURE One 3D (Monado, laptop) | `systemctl --user stop xr-driver; monado-service` + an OpenXR app | log shows "VITURE One", SBS 3D | `VITURE_LOG=1 monado-service`; ⏳ untested with real glasses |
@@ -441,9 +441,19 @@ FOSS control server later: Headscale (same client, `--login-server`).
 
 | Tier | Command | Time | Catches |
 |---|---|---|---|
-| 1. fast | `make pi4-test-fast` | ~2 min cold, seconds cached | Rust unit tests; native KVM NixOS VMs of the Pi's services + Home Manager, the hotspot + remote-links indicator (`tests/pi4-hotspot.nix`) (`tests/pi4-services.nix`: no failed units, nothing makes boot wait for a network, tty1 autologin, `sd diag`, Tailscale join idle without a key), the dashboard (OCR), Bluetooth pairing + serial login. Most changes stop here. |
-| 2. image | `make pi4-verify` | tier 1 + ~15 min | The image you flash (full) booted in emulated aarch64 QEMU: U-Boot → extlinux → kernel, DTB overlays, partitions, btrfs layout, first boot, ~85 checks. For boot chain / kernel / image changes, and before flashing. |
+| 1. fast | `make pi4-test-fast` | ~2 min cold, seconds cached | Rust unit tests; native KVM NixOS VMs: **the real host config** (`tests/pi4-host.nix`: `hosts/izels-pi4` + Home Manager + the full image's options, only the Pi platform swapped for x86: boots with no failed unit, autologin, Bluetooth with the host's device list, host commands run), the services in isolation (`tests/pi4-services.nix`), the hotspot + remote-links indicator (`tests/pi4-hotspot.nix`), the dashboard (OCR), Bluetooth pairing + serial login. |
+| 2. image | `make pi4-verify` | tier 1 + image build + seconds, or + ~15 min | Builds the image you flash, runs its static checks (partitions, firmware, U-Boot, DTB overlays, the bt-autopair logic against a fake `bluetoothctl`: seconds), then boots it in emulated aarch64 QEMU **only if its boot chain changed** since the last emulated boot that passed (`.pi4-verified-boot`). `make pi4-verify FULL=1` always boots. |
 | 3. real Pi | `make pi4-deploy` then `make run-pi4 ARGS="--ssh izels-pi4"` | minutes + seconds | Real hardware: HDMI, Wi-Fi, 8 GB, peripherals. Needs Tailscale (or `--ssh izels-pi4.lan`). |
+
+**The boot chain** (what the fingerprint hashes, `bootFingerprint` in `scripts/run-pi4.ts`):
+- every file on the FAT partition: Pi firmware, `config.txt`, U-Boot, kernel, initrd, DTBs + overlays;
+- `extlinux.conf`, so kernel parameters count; only the system path is masked;
+- the partition layout, `/etc/fstab`, and the kernel modules + firmware trees;
+- the image builder and first-boot code (`rootfs.nix`, `make-btrfs-fs.nix`, `firmware.nix`, `build-raspberry-pi-image.nix`), `flake.lock` (any input bump), and the harness itself.
+
+What that means in practice:
+- **A change to services, scripts, packages or Home Manager** (a Bluetooth address, a new command): verified by tier 1, which boots the real host config natively, plus the image's static checks. That's minutes in total.
+- **A change to the kernel, U-Boot, firmware, DTB, partitions or first boot, or a nixpkgs bump:** gets the full emulated boot automatically.
 
 Tier 2 is slow because every instruction is emulated (no KVM for aarch64 on this x86 laptop): the
 boot itself takes most of it. `make pi4-check` = static image checks only (seconds);

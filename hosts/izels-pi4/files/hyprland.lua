@@ -70,12 +70,12 @@ hl.env("XDG_SESSION_DESKTOP", "Hyprland")
 local mainMod = "SUPER"
 
 -- Applications
--- pi4: foot (alacritty/ghostty are slow to cross-build); dolphin/wofi not in the image yet
-hl.bind("SUPER + Q", hl.dsp.exec_cmd("foot"))
-hl.bind("SUPER + SHIFT + Q", hl.dsp.exec_cmd("foot"))
-hl.bind("SUPER + RETURN", hl.dsp.exec_cmd("foot"))
-hl.bind("CTRL + ALT + T", hl.dsp.exec_cmd("foot")) -- the common one, for keyboards with an odd SUPER key
-hl.bind("SUPER + R", hl.dsp.exec_cmd("foot -e nmtui"))
+-- pi4: alacritty, as on the omnibook (it opens herdr: home/pi4.nix); was foot. dolphin/wofi not in the image yet
+hl.bind("SUPER + Q", hl.dsp.exec_cmd("alacritty"))
+hl.bind("SUPER + SHIFT + Q", hl.dsp.exec_cmd("alacritty"))
+hl.bind("SUPER + RETURN", hl.dsp.exec_cmd("alacritty"))
+hl.bind("CTRL + ALT + T", hl.dsp.exec_cmd("alacritty")) -- the common one, for keyboards with an odd SUPER key
+hl.bind("SUPER + R", hl.dsp.exec_cmd("alacritty -e nmtui"))
 -- pi4: VITURE glasses head tracking (XRLinuxDriver): head moves the mouse / off
 hl.bind("SUPER + G", hl.dsp.exec_cmd("xr-glasses mouse"))
 hl.bind("SUPER + SHIFT + G", hl.dsp.exec_cmd("xr-glasses off"))
@@ -138,5 +138,5 @@ hl.on("hyprland.start", function()
 	-- pi4: virtual output when no monitor is connected, then lock (pi4.desktop.alwaysOn: the
 	-- session starts at boot by autologin, so it must start locked)
 	hl.exec_cmd("command -v pi4-session-start >/dev/null && pi4-session-start")
-	hl.exec_cmd("foot")
+	hl.exec_cmd("alacritty") -- a terminal (herdr) ready behind the lock screen
 end)

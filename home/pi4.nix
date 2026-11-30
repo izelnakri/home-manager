@@ -17,6 +17,24 @@ let
   # x86_64 test VM): the usual pkgs.
   cross = pkgs.stdenv.buildPlatform != pkgs.stdenv.hostPlatform;
   cached = if cross then inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system} else pkgs;
+
+  # alacritty = the omnibook's alacritty.toml (same font, colours, env, paste/new-window/
+  # PageUp-Down/Ctrl+digit keys), running herdr instead of tmux, like the omnibook's Ghostty
+  # (static/.config/ghostty/config: `command = herdr`, multiplexer keys left to herdr). Left
+  # out, because they'd swallow keys herdr binds (static/.config/herdr/config.toml):
+  # - bindings that run `tmux ...`/`sd tmux ...` (Alt+h/j/k/l/z/p/c/t/y/1-9/[/]): with herdr
+  #   there's no tmux server, the key would do nothing; herdr binds the same Alt keys itself.
+  # - Alt+1..9 sending Alt+F1..F9 to nvim: herdr's Alt+1..9 = switch tab (as Ghostty unbinds them).
+  alacrittyToml =
+    let
+      omnibook = builtins.fromTOML (withColors ../static/.config/alacritty/alacritty.toml);
+      runsTmux = b: (b.command.program or "") == "tmux" || (b.command.program or "") == "sd";
+      altDigit = b: (b.mods or "") == "Alt" && builtins.match "Key[1-9]" (b.key or "") != null;
+    in
+    (pkgs.formats.toml { }).generate "alacritty.toml" (omnibook // {
+      terminal = omnibook.terminal // { shell = { program = "herdr"; args = [ ]; }; };
+      keyboard.bindings = lib.filter (b: !(runsTmux b || altDigit b)) omnibook.keyboard.bindings;
+    });
 in
 {
   imports = [ ./git.nix ]; # git + delta: the omnibook's, shared
@@ -31,8 +49,18 @@ in
     "scripts".source = ../static/scripts;
   };
   xdg.configFile."tmux/theme.conf".text = withColors ../static/.config/tmux/theme.conf;
+  # herdr: the omnibook's config as is (a read-only copy: herdr's Settings UI saves on the
+  # omnibook, where it's the repo file). Popups need lazygit/systemctl-tui/bluetui/wifui (below).
+  xdg.configFile."herdr/config.toml".source = ../static/.config/herdr/config.toml;
+  xdg.configFile."alacritty/alacritty.toml".source = alacrittyToml;
 
   home.packages = with pkgs; [
+    (callPackage ../pkgs/herdr-bin.nix { }) # herdr 0.9.3 (the omnibook's version), official static binary
+    # herdr's popups (prefix+alt+g/s/b/w): prebuilt from the binary cache, wifui from pkgs/
+    cached.lazygit
+    cached.systemctl-tui
+    cached.bluetui
+    (callPackage ../pkgs/wifui.nix { })
     cached.neovim-unwrapped # nvim (the wrapper's Ruby/Python providers are only for remote plugins)
     # What the nvim config's plugins use: telescope (rg, fd), fzf-native/avante (make + cc),
     # mason (curl, unzip; its downloaded binaries run through nix-ld, host config).
@@ -46,10 +74,18 @@ in
     pass
     # brave without its Qt shim and speech-dispatcher (cross-building Qt 6 alone takes hours;
     # brave uses GTK either way).
-    (brave.override {
+    ((brave.override {
       qt6 = { qtbase = emptyDirectory; };
       speechd-minimal = emptyDirectory;
-    })
+    }).overrideAttrs (old: {
+      # Cross: nixpkgs writes the *build* machine's bash (x86) into Brave's inner launcher
+      # (substituteInPlace /bin/bash ${"$"}{stdenv.shell}). The Pi can't run it, so bash
+      # interprets the script itself under the wrapper's name: it computes bin/ as its folder
+      # and re-runs the wrapper forever (no window, 100s of processes). Use the Pi's bash.
+      postFixup = (old.postFixup or "") + ''
+        sed -i '1s|^#!.*|#!${pkgs.runtimeShell}|' $out/opt/brave.com/brave/brave-browser
+      '';
+    }))
   ];
   # The omnibook's nvim config (static/.config/nvim). There it's a link into the repo so
   # lazy.nvim can write lazy-lock.json back; the Pi has no checkout, so: a writable copy,
@@ -61,6 +97,7 @@ in
 
   home.sessionVariables = {
     BROWSER = "brave";
+    TERMINAL = "alacritty"; # as on the omnibook
     EDITOR = "nvim";
     PAGER = "less -R";
     DIRENV_LOG_FORMAT = ""; # direnv: no "loading .envrc" chatter

@@ -48,12 +48,21 @@ in
         listed() { [[ " $devices " == *" $1 "* ]]; }
         pair_up() { # mac reason
           stop_background_scan # pairing is more reliable without discovery running (it resumes next round)
+          # Bonding (saving the key, so it reconnects later without pairing mode) needs the
+          # adapter pairable; outside the window it isn't (bt-access): open it just for this.
+          local was_open=0; window_open && was_open=1
+          [ $was_open = 1 ] || ${btctl} pairable on >/dev/null
           if ${btctl} --agent NoInputNoOutput --timeout 30 pair "$1" 2>&1 | grep -q "Pairing successful"; then
             echo "paired $1 ($2)"
             ${btctl} trust "$1"
             ${btctl} --timeout 15 connect "$1"
           fi
+          [ $was_open = 1 ] || ${btctl} pairable off >/dev/null
         }
+        # Paired *with a saved key*. A pairing made while the adapter wasn't pairable has none
+        # ("Bonded: no"): it lasts only until the device disconnects. (Older BlueZ without the
+        # Bonded property: Paired is all there is.)
+        bonded() { if grep -q "Bonded:" <<<"$1"; then grep -q "Bonded: yes" <<<"$1"; else grep -q "Paired: yes" <<<"$1"; fi; }
         scanner=""
         declare -A last_try # mac -> $SECONDS of the last reconnect attempt
         # Pairing window: discovery runs all the time in the background and the loop below
@@ -72,12 +81,15 @@ in
             [ "$scanned" = 1 ] || { ${btctl} --timeout 10 scan on >/dev/null 2>&1; scanned=1; }
           }
           if window_open; then background_scan; else stop_background_scan; fi
-          # 1. Listed devices: pair whenever they're in pairing mode.
+          # 1. Listed devices: pair (with a saved key) whenever they're in pairing mode.
           for mac in $devices; do
-            if ! ${btctl} info "$mac" 2>&1 | grep -q "Paired: yes"; then
-              scan
-              pair_up "$mac" listed
-            fi
+            info=$(${btctl} info "$mac" 2>&1)
+            bonded "$info" && continue
+            # Key-less pairing still connected: leave it working; re-bond once it's gone.
+            grep -q "Connected: yes" <<<"$info" && continue
+            grep -q "Paired: yes" <<<"$info" && ${btctl} remove "$mac" >/dev/null # stale, key-less
+            scan
+            pair_up "$mac" listed
           done
           # 2. Pairing window open: any keyboard or mouse in pairing mode.
           if window_open; then

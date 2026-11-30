@@ -14,6 +14,7 @@
     ../../modules/raspberry-pi/mhs-screen.nix # pi4.screen: MHS SPI screen + pi4-dashboard dashboard
     ../../modules/raspberry-pi/tailscale-join.nix # Tailscale, joining by itself with a key from pi4-flash
     ../../modules/raspberry-pi/remote.nix # pi4-hotspot, pi4-links, mosh, tailnet dev servers
+    ../../modules/raspberry-pi/xremap.nix # pi4.xremap: the omnibook's key remaps (CapsLock = Esc/Ctrl, ...)
   ];
 
   disabledModules = [
@@ -21,7 +22,7 @@
   ];
 
   nix.settings = {
-    experimental-features = lib.mkDefault "nix-command flakes repl-flake";
+    experimental-features = lib.mkDefault "nix-command flakes"; # (repl-flake: built in since Nix 2.19, now an unknown feature)
     max-jobs = lib.mkDefault "auto";
     cores = lib.mkDefault 0;
     trusted-users = [ "root" "@wheel" ];
@@ -282,7 +283,8 @@
       ssid=$(cut -d: -f3- <<<"''${nets[$((n - 1))]}")
       nmcli --ask dev wifi connect "$ssid" && echo "connected; remembered for next time"
     '')
-    foot # terminal (Wayland-native, light: good fit for the Pi 4 GPU)
+    alacritty # terminal (as on the omnibook; runs herdr: home/pi4.nix). Was foot (lighter).
+    # foot # terminal (Wayland-native, light: good fit for the Pi 4 GPU)
     tmux
     bluez # bluetoothctl
     libarchive
