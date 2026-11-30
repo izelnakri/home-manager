@@ -72,6 +72,7 @@ in
     curl
     sqlite # git's *.sqlite diff driver (home/git.nix)
     pass
+    gnupg # gpg (pass uses its own copy; this is for the command line)
     # brave without its Qt shim and speech-dispatcher (cross-building Qt 6 alone takes hours;
     # brave uses GTK either way).
     ((brave.override {
@@ -98,6 +99,15 @@ in
   # ~/.local/bin: Claude Code's own installer puts `claude` there (it updates itself; the
   # managed ~/.zshrc can't be appended to, as the installer suggests).
   home.sessionPath = [ "$HOME/.local/bin" ];
+
+  # pass needs gpg + an agent that can ask for the passphrase: in the terminal (curses), so it
+  # works over SSH and the Bluetooth serial console too. Keys: ~/.gnupg (copied from the
+  # omnibook, GnuPG 2.4 keyboxd layout); gpg-agent.conf is the only file written there.
+  services.gpg-agent = {
+    enable = true;
+    pinentry.package = pkgs.pinentry-curses;
+    defaultCacheTtl = 1800; # 30 min without asking again
+  };
 
   home.sessionVariables = {
     BROWSER = "brave";
