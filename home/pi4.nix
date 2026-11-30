@@ -95,6 +95,10 @@ in
     run cp -rT --no-preserve=mode,ownership ${../static/.config/nvim} "$HOME/.config/nvim"
   '';
 
+  # ~/.local/bin: Claude Code's own installer puts `claude` there (it updates itself; the
+  # managed ~/.zshrc can't be appended to, as the installer suggests).
+  home.sessionPath = [ "$HOME/.local/bin" ];
+
   home.sessionVariables = {
     BROWSER = "brave";
     TERMINAL = "alacritty"; # as on the omnibook
