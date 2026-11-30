@@ -735,6 +735,14 @@ async function systemChecks(t: Target, o: CheckOpts) {
   await check("root partition + btrfs expanded to the whole disk",
               `lsblk -bndo SIZE /dev/${disk}; lsblk -bndo SIZE /dev/${p(2)}; df -B1 --output=size / | tail -1`,
               (c, o) => { const [d, part, fsz] = o.split(/\s+/).map(Number); return c === 0 && part > d * 0.9 && fsz > d * 0.85; });
+  // The kernel's partition size can be ahead of the card (an unflushed table write: the card's
+  // root was then unmountable after a reboot). Read the table from the disk itself (O_DIRECT).
+  await check("partition table ON THE DISK matches the kernel's root partition (survives a reboot)",
+              // MBR entry 2: sector count = 4 bytes at 446 + 16 + 12 = 474.
+              `${t.real ? sudo() + " " : ""}sh -c 'k=$(cat /sys/class/block/${p(2)}/size); ` +
+              `d=$(dd if=/dev/${disk} bs=512 count=1 iflag=direct status=none | od -An -tu4 -j474 -N4 | tr -d " "); ` +
+              `echo "kernel=$k disk=$d"; [ "$k" = "$d" ]'`,
+              (c) => c === 0);
   const bad = await unexpectedFailedUnits(t);
   report(bad.length === 0, `[${t.tag}] no unexpected failed units`, bad.join(" "));
   const [, act] = await t.sh("systemctl is-active sshd NetworkManager systemd-timesyncd avahi-daemon | paste -sd' '");

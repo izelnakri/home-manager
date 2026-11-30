@@ -98,7 +98,21 @@ in
           bootDevice="/dev/$(basename "$(readlink -f "$sys/..")")"
           echo "expanding $rootPart (partition $partNum of $bootDevice)"
           echo ",+," | ${lib.getExe' pkgs.util-linux "sfdisk"} -N"$partNum" --no-reread "$bootDevice"
+          # --no-reread also makes sfdisk skip its fsync: the new table stayed in the page cache
+          # (the kernel used it, btrfs grew to the whole card) but never reached the card. After
+          # a reboot the root partition was 5.6 GB again under a 58 GB btrfs: unmountable. Flush,
+          # then check the table on the card itself (O_DIRECT, past any cache) before growing btrfs.
+          sync
+          ${lib.getExe' pkgs.util-linux "blockdev"} --flushbufs "$bootDevice"
           ${lib.getExe' pkgs.parted "partprobe"} "$bootDevice"
+          kernel=$(cat "$sys/size")
+          # MBR entry N: 16 bytes from offset 446; its sector count is the 4 bytes at +12.
+          ondisk=$(${lib.getExe' pkgs.coreutils "dd"} if="$bootDevice" bs=512 count=1 iflag=direct status=none |
+            ${lib.getExe' pkgs.coreutils "od"} -An -tu4 -j $(( 446 + (partNum - 1) * 16 + 12 )) -N4 | tr -d ' ')
+          if [ "$ondisk" != "$kernel" ]; then
+            echo "partition table on the card ($ondisk sectors) != kernel ($kernel): not growing btrfs"
+            exit 1
+          fi
           ${lib.getExe' pkgs.btrfs-progs "btrfs"} filesystem resize max /
         '';
       };
