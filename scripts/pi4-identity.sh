@@ -23,6 +23,10 @@ PATHS=(var/lib/bluetooth var/lib/tailscale etc/ssh/ssh_host_ed25519_key etc/ssh/
 mode=${1:?usage: pi4-identity.sh save|restore /dev/sdX}
 dev=${2:-}
 mnt=/mnt/pi4-identity-root
+if [ -n "$dev" ] && [ -z "${PI4_ROOT_DIR:-}" ] && [ "$(lsblk -bdno SIZE "$dev" 2>/dev/null || echo 0)" = 0 ]; then
+  echo "no card in $dev (size 0): push the card fully into the reader, then check with: lsblk $dev" >&2
+  exit 1
+fi
 
 # The root partition: the card's 2nd partition, labelled NIXOS_SD.
 with_root() { # ro|rw command...
@@ -71,7 +75,7 @@ case "$mode" in
       if [ -s "$STASH" ]; then echo "keeping the identity saved earlier (from the previous card)"
       else echo "(no Pi identity saved: the new card starts fresh)"; fi
     fi
-    [ -e "$STASH" ] && chmod 600 "$STASH"
+    if [ -e "$STASH" ]; then chmod 600 "$STASH"; fi
     ;;
   restore)
     [ -s "$STASH" ] || exit 0

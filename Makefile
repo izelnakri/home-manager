@@ -121,6 +121,7 @@ pi4-flash:
 	@echo "flashing $(ROOTFS) image: $(PI4_IMG)"
 	@test -n "$(DEV)" || { echo "usage: sudo make pi4-flash DEV=/dev/sdX"; exit 1; }
 	@test "$$(lsblk -dno RM $(DEV))" = 1 || { echo "$(DEV) is not removable, refusing"; exit 1; }
+	@test "$$(lsblk -bdno SIZE $(DEV))" != 0 || { echo "no card in $(DEV) (size 0): push it fully into the reader"; exit 1; }
 	@! lsblk -no MOUNTPOINTS $(DEV) | grep -q . || { echo "$(DEV) has mounted partitions, refusing"; exit 1; }
 	lsblk -o NAME,SIZE,MODEL,TRAN $(DEV)
 	@# The Pi's identity (Bluetooth bonds, Tailscale node, SSH host key, Wi-Fi networks) from the
