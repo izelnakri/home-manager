@@ -3,6 +3,8 @@
 #
 #   pi4-identity.sh save    /dev/sdX   before writing the image: from the old card's root
 #   pi4-identity.sh restore /dev/sdX   after writing it: onto the new card's root
+# A *new* card: `save` the old card first (in the reader), then `make pi4-flash` the new one:
+# its own save finds nothing and keeps the old card's identity.
 #
 # Identity = what pairing/joining created on the device, so a reflash doesn't undo it:
 #   var/lib/bluetooth                        bonds: keyboard, phone, headphones reconnect
@@ -48,9 +50,10 @@ with_root() { # ro|rw command...
 save_from() {
   local root=$1 have=()
   for p in "${PATHS[@]}"; do [ -e "$root/$p" ] && have+=("$p"); done
-  if [ ${#have[@]} -eq 0 ]; then echo "(old card has no Pi identity to keep)"; return 0; fi
+  if [ ${#have[@]} -eq 0 ]; then echo "(this card has no Pi identity)"; return 3; fi
   # (explicit checks: set -e doesn't apply inside a function called from `if`)
-  (umask 077; tar -C "$root" -cpf "$STASH" "${have[@]}") || return 1
+  (umask 077; tar -C "$root" -cpf "$STASH.new" "${have[@]}") || return 1
+  mv -f "$STASH.new" "$STASH"
   echo "kept from the old card: ${have[*]}"
 }
 
@@ -62,9 +65,13 @@ restore_to() {
 
 case "$mode" in
   save)
-    (umask 077; : > "$STASH") # fresh and root-only, also when there's nothing to save
-    chmod 600 "$STASH"        # (also if a stale one existed)
-    with_root ro save_from || true # no old identity: flash anyway
+    # A card with an identity replaces the saved one. A new/blank card keeps what was saved
+    # before (so: `save` the old card, then flash the new one with make pi4-flash).
+    if ! with_root ro save_from; then
+      if [ -s "$STASH" ]; then echo "keeping the identity saved earlier (from the previous card)"
+      else echo "(no Pi identity saved: the new card starts fresh)"; fi
+    fi
+    [ -e "$STASH" ] && chmod 600 "$STASH"
     ;;
   restore)
     [ -s "$STASH" ] || exit 0
