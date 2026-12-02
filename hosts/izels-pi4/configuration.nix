@@ -17,6 +17,7 @@
     ../../modules/raspberry-pi/remote.nix # pi4-hotspot, pi4-links, mosh, tailnet dev servers
     ../../modules/raspberry-pi/xremap.nix # pi4.xremap: the omnibook's key remaps (CapsLock = Esc/Ctrl, ...)
     ../../modules/android.nix # scrcpy + adb: mirror/control a USB-connected phone or Quest
+    ../../modules/raspberry-pi/dashboard-web.nix # the dashboard in any browser: http://izels-pi4:8090/
   ];
 
   disabledModules = [
