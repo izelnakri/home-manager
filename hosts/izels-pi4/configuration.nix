@@ -16,6 +16,7 @@
     ../../modules/raspberry-pi/tailscale-join.nix # Tailscale, joining by itself with a key from pi4-flash
     ../../modules/raspberry-pi/remote.nix # pi4-hotspot, pi4-links, mosh, tailnet dev servers
     ../../modules/raspberry-pi/xremap.nix # pi4.xremap: the omnibook's key remaps (CapsLock = Esc/Ctrl, ...)
+    ../../modules/android.nix # scrcpy + adb: mirror/control a USB-connected phone or Quest
   ];
 
   disabledModules = [

@@ -1,4 +1,9 @@
+{ lib, pkgs, ... }:
 {
+  imports = [
+    ../../modules/android.nix # scrcpy + adb (shared with the Pi)
+  ];
+
   # Fairphone 6 / 6+ NixOS userspace scaffold.
   #
   # This is intentionally NOT a flashable image yet. Do not flash this
