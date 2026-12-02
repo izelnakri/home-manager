@@ -1,0 +1,91 @@
+# pi4-netd's policy, end to end on three virtual radios (mac80211_hwsim; like the Pi's chip it
+# allows one client + one access point on ONE channel):
+#   radio 0  the Pi: wlan0 managed by NetworkManager, pi4-netd adds uap0 next to it
+#   radio 1  a home router (own netns): WPA2 "home", DHCP, and an "internet" address behind it
+#   radio 2  a phone (own netns)
+# Checks: 5 GHz uplink -> hotspot alongside it on the same channel, the phone joins, gets DHCP
+# and reaches the internet through the Pi (NAT: the router has no route back to the hotspot);
+# router moves to 2.4 GHz -> hotspot gone (Bluetooth's band); router gone -> fallback hotspot.
+#
+#   nix build .#checks.<system>.pi4-netd -L     (aarch64: runs on the Pi itself, KVM)
+{ pkgs, inputs }:
+pkgs.testers.runNixOSTest {
+  name = "pi4-netd";
+
+  nodes.machine = { lib, ... }: {
+    imports = [ ../modules/raspberry-pi/remote.nix ];
+    _module.args.inputs = inputs;
+    networking.hostName = "izels-pi4";
+    networking.networkmanager.enable = true;
+    networking.networkmanager.settings."device-wifi-managed" = { match-device = "type:wifi"; managed = 1; };
+    networking.networkmanager.unmanaged = [ "interface-name:wlan1" "interface-name:wlan2" ];
+    networking.wireless.enable = lib.mkOverride 5 true; # NetworkManager's wpa_supplicant (as on the Pi)
+    # A country that allows a 5 GHz access point on channel 36 (the Pi uses ES too).
+    hardware.wirelessRegulatoryDatabase = true;
+    boot.extraModprobeConfig = "options cfg80211 ieee80211_regdom=ES";
+    pi4.hotspot.fallbackAfter = 20; # the default is 60 s
+    services.openssh.enable = true;
+    environment.systemPackages = with pkgs; [ iw wpa_supplicant hostapd dnsmasq busybox netcat-openbsd ];
+    virtualisation.qemu.networkingOptions = lib.mkForce [ ];
+  };
+
+  testScript = ''
+    router, phone = "ip netns exec router", "ip netns exec phone"
+    machine.wait_for_unit("NetworkManager.service")
+    machine.succeed("modprobe mac80211_hwsim radios=3")
+    machine.wait_until_succeeds("nmcli -t -f DEVICE,STATE dev | grep -q '^wlan0:disconnected'", timeout=30)
+    for ns, dev in (("router", "wlan1"), ("phone", "wlan2")):
+        phy = machine.succeed(f"cat /sys/class/net/{dev}/phy80211/name").strip()
+        machine.succeed(f"ip netns add {ns} && iw phy {phy} set netns name {ns} && ip netns exec {ns} ip link set lo up")
+
+    def router_up(hw_mode, channel):
+        machine.succeed(f"{router} pkill hostapd || true; {router} pkill dnsmasq || true; sleep 1")
+        machine.succeed(
+            "printf 'interface=wlan1\\ndriver=nl80211\\nssid=home\\n"
+            f"hw_mode={hw_mode}\\nchannel={channel}\\nieee80211n=1\\nwpa=2\\nwpa_key_mgmt=WPA-PSK\\n"
+            "rsn_pairwise=CCMP\\nwpa_passphrase=homepassword\\n' > /tmp/router.conf")
+        machine.succeed(f"{router} hostapd -B /tmp/router.conf")
+        machine.succeed(f"{router} ip addr replace 192.168.50.1/24 dev wlan1")
+        machine.succeed(f"{router} ip link add internet type dummy 2>/dev/null || true; {router} ip addr replace 203.0.113.1/32 dev internet; {router} ip link set internet up")
+        machine.succeed(f"{router} dnsmasq --conf-file=/dev/null --interface=wlan1 --bind-interfaces --port=0 "
+                        "--dhcp-range=192.168.50.10,192.168.50.50,12h --dhcp-option=option:router,192.168.50.1 "
+                        "--dhcp-leasefile=/tmp/router.leases --pid-file=/tmp/router-dnsmasq.pid")
+
+    def state():
+        return machine.succeed("cat /run/pi4-netd/state").strip()
+
+    with subtest("the Pi joins a 5 GHz home network (channel 36)"):
+        router_up("a", 36)
+        machine.wait_until_succeeds("nmcli dev wifi rescan; nmcli dev wifi connect home password homepassword ifname wlan0", timeout=90)
+        machine.wait_until_succeeds("ip -4 addr show wlan0 | grep -q 'inet 192.168.50.'", timeout=60)
+
+    with subtest("hotspot ALONGSIDE the Wi-Fi, same channel, internet shared"):
+        machine.wait_until_succeeds("grep -q '^share 36' /run/pi4-netd/state", timeout=60)
+        print(state())
+        machine.succeed("iw dev uap0 info | grep -q 'type AP'")
+        machine.succeed("iw dev uap0 info | grep -q 'channel 36'")
+        machine.succeed("nmcli -t -f DEVICE,STATE dev | grep -q '^wlan0:connected'") # uplink untouched
+        psk = machine.succeed("pi4-hotspot psk").strip()
+        machine.succeed(f"printf 'network={{\\n ssid=\"izels-pi4\"\\n psk=\"{psk}\"\\n}}\\n' > /tmp/phone.conf")
+        machine.succeed(f"{phone} wpa_supplicant -B -i wlan2 -c /tmp/phone.conf")
+        machine.wait_until_succeeds(f"{phone} iw dev wlan2 link | grep -q 'SSID: izels-pi4'", timeout=60)
+        machine.succeed("printf '#!/bin/sh\\ncase \"$1\" in bound) ip addr add $ip/$mask dev $interface; ip route add default via $router;; esac\\nexit 0\\n' > /tmp/udhcpc.sh && chmod +x /tmp/udhcpc.sh")
+        machine.succeed(f"{phone} busybox udhcpc -i wlan2 -q -n -t 10 -s /tmp/udhcpc.sh")
+        machine.succeed(f"{phone} ip -4 addr show wlan2 | grep -q 'inet 10.42.4.'")
+        machine.succeed(f"{phone} nc -z -w 5 10.42.4.1 22")                      # the Pi itself
+        machine.wait_until_succeeds(f"{phone} ping -c 1 -W 3 203.0.113.1", timeout=30) # the internet, via NAT
+
+    with subtest("router moves to 2.4 GHz -> no hotspot alongside (Bluetooth's band)"):
+        router_up("g", 6)
+        machine.wait_until_succeeds("ip -4 addr show wlan0 | grep -q 'inet 192.168.50.' && iw dev wlan0 link | grep -q 'freq: 24'", timeout=120)
+        machine.wait_until_succeeds("grep -q '^off 2.4GHz' /run/pi4-netd/state", timeout=60)
+        machine.fail("ip link show uap0")
+        machine.succeed("nmcli -t -f DEVICE,STATE dev | grep -q '^wlan0:connected'")
+
+    with subtest("no network at all -> the fallback hotspot (never unreachable)"):
+        machine.succeed(f"{router} pkill hostapd")
+        machine.wait_until_succeeds("nmcli -t -f NAME connection show --active | grep -qx pi4-hotspot", timeout=120)
+        machine.wait_until_succeeds("grep -q '^fallback' /run/pi4-netd/state", timeout=30)
+        print(machine.succeed("pi4-access"))
+  '';
+}

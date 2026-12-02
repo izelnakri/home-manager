@@ -234,6 +234,9 @@
       checks.aarch64-linux = let armPkgs = nixpkgs.legacyPackages.aarch64-linux; in {
         pi4-bt-keepalive = import ./tests/pi4-bt-keepalive.nix { pkgs = armPkgs; };
         pi4-headset = import ./tests/pi4-headset.nix { pkgs = armPkgs; };
+        # NixOS VM tests run natively on the Pi too (it has KVM):
+        pi4-netd = import ./tests/pi4-netd.nix { pkgs = armPkgs; inherit inputs; };
+        pi4-hotspot = import ./tests/pi4-hotspot.nix { pkgs = armPkgs; inherit inputs; };
       };
       checks.x86_64-linux = {
         pi4-bt-keepalive = import ./tests/pi4-bt-keepalive.nix { pkgs = x86Pkgs; };
@@ -242,6 +245,7 @@
         pi4-dashboard = import ./pkgs/pi4-rust/pi4-dashboard-test.nix { pkgs = x86Pkgs; };
         pi4-services = import ./tests/pi4-services.nix { pkgs = x86Pkgs; inherit inputs; };
         pi4-hotspot = import ./tests/pi4-hotspot.nix { pkgs = x86Pkgs; inherit inputs; };
+        pi4-netd = import ./tests/pi4-netd.nix { pkgs = x86Pkgs; inherit inputs; };
         pi4-headset = import ./tests/pi4-headset.nix { pkgs = x86Pkgs; };
         pi4-host = import ./tests/pi4-host.nix { pkgs = x86Pkgs; inherit inputs pi4Modules pi4FullModule overlay-unstable; };
         monado-viture = import ./pkgs/monado-viture/test.nix {

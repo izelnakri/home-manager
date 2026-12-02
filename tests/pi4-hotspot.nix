@@ -24,6 +24,9 @@ pkgs.testers.runNixOSTest {
     # turns wireless off by default.
     networking.wireless.enable = lib.mkOverride 5 true; # beats qemu-vm.nix mkVMOverride false
     services.openssh.enable = true;
+    # This test drives pi4-hotspot by hand; pi4-netd's automatic policy has its own test
+    # (tests/pi4-netd.nix).
+    systemd.services.pi4-netd.wantedBy = lib.mkForce [ ];
     users.users.izelnakri = {
       isNormalUser = true;
       extraGroups = [ "networkmanager" ];

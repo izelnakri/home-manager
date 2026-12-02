@@ -2,9 +2,11 @@
 #
 #   pi4.bluetooth.access.enable = true;   (on in the default image)
 #
-# For 5 minutes after boot (or after `bt-visible`) the Pi is visible as "izels-pi4" and pairable
-# without a code: pair from the phone's Bluetooth settings. The phone becomes trusted and can
-# then, any time (crates/bt-access, Rust):
+# The Pi is always visible as "izels-pi4". Pair from the phone's Bluetooth settings: the Pi shows
+# "Pair <phone>? <code>" (MHS screen + desktop notification) with the same code as the phone;
+# accept with SUPER+Y (also on the lock screen) or `bt-accept` from any session. For 2 minutes
+# after boot (or `bt-visible`) it pairs without asking (a first phone with no screen/keyboard
+# around). The phone becomes trusted and can then, any time (crates/bt-access, Rust):
 #   * Serial console: an app like "Serial Bluetooth Terminal" (Android) → Devices → izels-pi4 →
 #     connect → `login:` prompt. Works with no network at all.
 #   * SSH over Bluetooth networking (PAN): phone's Bluetooth settings → izels-pi4 → enable
@@ -12,16 +14,37 @@
 #     The phone gets 10.44.0.x by DHCP; if the Pi is online it also shares its connection (NAT).
 #   * Phone as keyboard/mouse: any Bluetooth HID keyboard app (pairs as an input device).
 #
-# Security: during the window anyone in radio range could pair, and then reach a login prompt
-# (password still required): change the temporary password. After the window only already
-# trusted devices get in. `bluetoothctl remove <MAC>` revokes one.
+# Security: outside the 2-minute window nobody pairs without someone at the Pi (or logged in)
+# accepting; during it anyone in radio range could pair and reach a login prompt (password still
+# required). Trusted devices keep access; `bluetoothctl remove <MAC>` revokes one.
 { config, lib, pkgs, ... }:
 let
   cfg = config.pi4.bluetooth.access;
   tools = pkgs.callPackage ../../pkgs/pi4-rust { };
+  # No sudo: a polkit rule (below) lets wheel users signal bt-access, and nothing else.
   bt-visible = pkgs.writeShellScriptBin "bt-visible" ''
-    # Make the Pi visible + pairable again for ${toString cfg.window}s (to pair another phone).
-    exec sudo ${config.systemd.package}/bin/systemctl kill --signal=USR1 bt-access.service
+    # Pairing WITHOUT a code again for ${toString cfg.window}s (a first phone, no screen/keyboard).
+    exec ${config.systemd.package}/bin/systemctl kill --signal=USR1 bt-access.service
+  '';
+  bt-accept = pkgs.writeShellScriptBin "bt-accept" ''
+    # Accept the Bluetooth pairing request the Pi is showing ("Pair <name>? <code>"; SUPER+Y).
+    if [ ! -s /run/bt-access/pending ]; then echo "no pairing request waiting"; exit 1; fi
+    IFS=$(printf '\t') read -r code name _ < /run/bt-access/pending
+    ${config.systemd.package}/bin/systemctl kill --signal=USR2 bt-access.service &&
+      echo "accepted: $name''${code:+ (code $code)}"
+  '';
+  # Called by bt-access with "<name> <code>": the request on every desktop session (the MHS
+  # dashboard reads /run/bt-access/pending itself).
+  bt-pair-prompt = pkgs.writeShellScript "bt-pair-prompt" ''
+    # hyprctl: the system's own (no desktop: no sessions to notify, nothing to do).
+    export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.util-linux ]}:/run/current-system/sw/bin:$PATH
+    msg="Bluetooth: pair \"$1\"?''${2:+  Code $2 (same as on the device)}   SUPER+Y accepts (or: bt-accept)"
+    for d in /run/user/*/hypr/*/; do
+      [ -d "$d" ] || continue
+      uid=$(stat -c %u "$d"); user=$(id -nu "$uid") || continue
+      runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$uid" HYPRLAND_INSTANCE_SIGNATURE="$(basename "$d")" \
+        hyprctl notify 1 25000 0 "$msg" >/dev/null 2>&1 || true
+    done
   '';
 in
 {
@@ -33,9 +56,13 @@ in
       description = "Bluetooth name the phone sees.";
     };
     window = lib.mkOption {
-      type = lib.types.ints.between 30 3600;
-      default = 300;
-      description = "Seconds after boot (or bt-visible) during which new devices can pair.";
+      type = lib.types.ints.between 0 3600;
+      default = 120;
+      description = ''
+        Seconds after boot (or bt-visible) during which new devices pair WITHOUT a code (a first
+        phone when there's no screen/keyboard to accept on). Any other time a device pairs when
+        accepted on the Pi: SUPER+Y or bt-accept (the Pi shows the request and its code).
+      '';
     };
     serialChannel = lib.mkOption {
       type = lib.types.ints.between 1 30;
@@ -62,7 +89,18 @@ in
       # Re-pairing a phone that forgot the Pi goes through the agent (i.e. the window), too.
       hardware.bluetooth.settings.General.JustWorksRepairing = "confirm";
       boot.kernelModules = [ "uhid" ]; # phone-as-keyboard: BlueZ HID devices via /dev/uhid
-      environment.systemPackages = [ bt-visible ];
+      environment.systemPackages = [ bt-visible bt-accept ];
+      # bt-visible / bt-accept without sudo (also from a key binding): wheel users may send
+      # signals to bt-access.service, and only that.
+      security.polkit.extraConfig = ''
+        polkit.addRule(function(action, subject) {
+          if (action.id == "org.freedesktop.systemd1.manage-units" &&
+              action.lookup("unit") == "bt-access.service" && action.lookup("verb") == "kill" &&
+              subject.isInGroup("wheel")) {
+            return polkit.Result.YES;
+          }
+        });
+      '';
 
       systemd.services.bt-access = {
         description = "Bluetooth access: pairing window, serial console, PAN";
@@ -77,9 +115,14 @@ in
             "--window" (toString cfg.window)
             "--serial-channel" (toString cfg.serialChannel)
             "--login" "${pkgs.shadow}/bin/login"
+            "--state-dir" "/run/bt-access"
+            "--prompt-cmd" "${bt-pair-prompt}"
           ] ++ lib.optionals cfg.network.enable [ "--nap-bridge" "pan0" ]);
           Restart = "always";
           RestartSec = 3;
+          # /run/bt-access: "pending" (the request the dashboard shows), "window" (bt-autopair).
+          RuntimeDirectory = "bt-access";
+          RuntimeDirectoryMode = "0755";
           # Root: it spawns `login` (PAM) for serial sessions, like getty.
         };
       };

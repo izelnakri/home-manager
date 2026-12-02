@@ -89,6 +89,12 @@ fn print(s: &model::Snapshot) {
         "net {:?} {} signal {:?} ip {:?} tailscale {:?}",
         s.net.kind, s.net.name, s.net.signal_pct, s.net.ip, s.net.tailscale_ip
     );
+    if let Some(h) = &s.net.hotspot {
+        println!("hotspot {h}");
+    }
+    if let Some(p) = &s.pairing {
+        println!("pairing {} code {} {}s (SUPER+Y / bt-accept)", p.name, p.code, p.secs_left);
+    }
     let devs: Vec<&str> = s.bt.connected.iter().map(|d| d.name.as_str()).collect();
     println!(
         "bt present {} powered {} alias {} paired {} connected {:?}",

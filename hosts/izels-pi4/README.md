@@ -51,9 +51,10 @@ host. A brand-new card: nothing to keep (pair/join once). Deploys build for btrf
 Flash `sudo make pi4-flash DEV=/dev/sdc ROOTFS=btrfs` (or `ROOTFS=btrfs-full` for DisplayLink +
 Sunshine). Insert, power on, wait ~2 min. Then, in this order (each step only needs the previous):
 
-1. **Bluetooth, within 5 min of boot:** phone → Bluetooth → pair **izels-pi4** (no code).
-   Serial Bluetooth Terminal → izels-pi4 → `login:` izelnakri / testing. You have a shell.
-   Missed the window? Any shell: `bt-visible`, or power-cycle.
+1. **Bluetooth:** phone → Bluetooth → pair **izels-pi4**. The Pi shows "Pair <phone>? <code>"
+   (MHS screen + desktop): press **SUPER+Y**. Within 2 min of boot it pairs without asking (no
+   screen/keyboard yet). Serial Bluetooth Terminal → izels-pi4 → `login:`. You have a shell.
+   Missed the 2 min and nothing to press SUPER+Y on? Power-cycle (or `bt-visible` in any shell).
 2. **Wi-Fi** (in that shell, if it isn't a known network): `nmcli dev wifi connect "<SSID>" --ask`.
    Tailscale then joins by itself (key placed by `pi4-flash`, see "Stable SSH address"; no key:
    `sudo tailscale up --hostname=izels-pi4`). From now on: `ssh izelnakri@izels-pi4` from anywhere.
@@ -80,7 +81,7 @@ real Pi in seconds (from any machine with this repo).
   the password), or `nmtui` on a real terminal, or `nmcli dev wifi connect "<SSID>" --ask`.
   No sudo needed. Joined networks are remembered; the default profile stays.
 - Bluetooth: `bluetoothctl` → `power on`, `scan on`.
-- Bluetooth keyboards and mice: within 5 min of boot (or after `bt-visible`), put one in pairing
+- Bluetooth keyboards and mice: within 2 min of boot (or after `bt-visible`), put one in pairing
   mode near the Pi: it's paired (no passkey), trusted and connected by itself, and reconnects
   afterwards. Multi-device keyboards: any channel works (each channel has its own address; a
   channel bonded to the Quest has to be put in pairing mode again). Phones/headphones are never
@@ -101,12 +102,12 @@ Bluetooth, `hyprctl` needs the session first: `export HYPRLAND_INSTANCE_SIGNATUR
 |---|---|---|---|
 | HDMI monitor (HDMI0, port next to USB-C power) | power on with it plugged in | lock screen after ~2 min, password unlocks | `journalctl -b -u getty@tty1`; `tail ~/.hyprland.log` (also in `/boot/pi4-diagnostics.txt`); Ctrl+Alt+F2 for a text login |
 | No monitor | boot without HDMI | AVNC shows a 1920x1080 lock screen | `$ hyprctl monitors` should list `PI4-REMOTE`; `$ systemctl --user status wayvnc` |
-| Phone: Bluetooth console | pair izels-pi4 ≤5 min after boot; Serial Bluetooth Terminal | `login:` prompt, then commands + their output as plain text; M1 macro `03` = Ctrl+C | `$ journalctl -u bt-access -f` while pairing; `bt-visible` reopens the window; on the phone "forget" izels-pi4 and pair again |
+| Phone: Bluetooth console | pair izels-pi4 (SUPER+Y on the Pi, or ≤2 min after boot); Serial Bluetooth Terminal | `login:` prompt, then commands + their output as plain text; M1 macro `03` = Ctrl+C | `$ journalctl -u bt-access -f` while pairing; `bt-visible` reopens the window; on the phone "forget" izels-pi4 and pair again |
 | Phone: SSH over Bluetooth | izels-pi4 → enable "Internet access"; Termux `ssh izelnakri@10.44.0.1` | phone gets 10.44.0.x | `$ journalctl -u bt-pan -u bt-access`; `$ ip addr show pan0` (10.44.0.1/24) |
 | Phone / Fold / Quest: AVNC | 127.0.0.1:5900 + SSH tunnel (izels-pi4, izels-pi4.lan or 10.44.0.1) | lock screen → password → desktop, keyboard + touch work | SSH alone first (Termux); `$ systemctl --user status wayvnc`; a frozen picture refreshes on the next key press |
 | Wi-Fi | `$ nmcli dev wifi connect "<SSID>" --ask` | `nmcli dev` shows wlan0 connected | `$ nmcli dev wifi list`; `$ journalctl -b -u NetworkManager -u wpa_supplicant` |
 | Tailscale | `$ sudo tailscale up --hostname=izels-pi4`, open URL | `ssh izels-pi4` works from any tailnet device | `$ tailscale status`; `$ journalctl -u tailscaled` |
-| Bluetooth keyboard / mouse | within 5 min of boot (or after `bt-visible`), pairing mode near the Pi (any channel) | types on the lock screen within ~30 s | `$ journalctl -u bt-autopair -f` ("paired <MAC> (<name>, pairing window)"); `$ bluetoothctl devices`; window closed? `bt-visible` |
+| Bluetooth keyboard / mouse | within 2 min of boot (or after `bt-visible`), pairing mode near the Pi (any channel) | types on the lock screen within ~30 s | `$ journalctl -u bt-autopair -f` ("paired <MAC> (<name>, pairing window)"); `$ bluetoothctl devices`; window closed? `bt-visible` |
 | Headphones (JBL Tune Beam 2) | pairing mode near the Pi (auto-paired: `pi4.bluetooth.autoPair`), then `$ pi4-headset test` | chime in the headphones, your 5 s recording played back, back to music mode (`result: sound=y microphone=y`). They're the default output while connected (above HDMI/DisplayLink), so Brave plays there; microphone for Brave/calls: `pi4-headset mic`, back: `pi4-headset music`. Tested without headphones: `checks.pi4-headset` | `$ systemctl --user status pipewire wireplumber`; `$ bt-pair --find JBL`; mic: `wpctl set-profile <id> headset-head-unit` |
 | VITURE One (video) | HDMI0 → VITURE HDMI→USB-C cable, its USB-A into a Pi USB port | lock screen in the glasses (1920x1080) | `$ hyprctl monitors`; `$ cat /sys/class/drm/card*-HDMI-A-1/status`; try another USB port (the cable needs power) |
 | VITURE One (head tracking) | `SUPER+G` (or `$ xr-glasses mouse`) | head moves the mouse; `SUPER+SHIFT+G` stops | `$ lsusb \| grep 35ca` (glasses seen on USB); `$ xr-glasses status`; `$ xr-glasses log` |
@@ -230,10 +231,23 @@ the hotspot, gets DHCP, reaches SSH + a dev server, shows in `pi4-links`.)
 screens) with the current addresses and states, then who's connected; `pi4-access qr` adds
 the hotspot's join QR code. Works on the Bluetooth serial console too.
 
-**Never unreachable:** without Wi-Fi/Ethernet for 3 minutes the Pi opens its own hotspot
-(`pi4-net-fallback`); with nobody on it for 10 minutes it tries your known Wi-Fi networks again.
-Its password: `pi4-hotspot` (Bluetooth console or any session). So from a new place: open the
-Bluetooth serial console → `pi4-wifi` to join the local Wi-Fi, or join "izels-pi4" directly.
+**The Pi's own Wi-Fi "izels-pi4" is on whenever it costs nothing** (`pi4-netd`, decided every
+10 s from what the Pi finds; the Wi-Fi card on the MHS screen and `pi4-access` say which):
+
+| The Pi's network | Hotspot | Why |
+|---|---|---|
+| Wi-Fi on **5 GHz** | **on, alongside it** (same channel), sharing its internet | idle: no cost; busy: shares airtime |
+| Wi-Fi on **2.4 GHz** | off (`pi4.hotspot.alongside24GHz = true` to allow) | Bluetooth's band, same chip: audio/keyboards stutter |
+| 5 GHz on a channel the chip refuses (DFS 52–144, country rules) | off for 30 min, then retried | hardware limit |
+| **Ethernet**, no Wi-Fi | **on**, the whole radio, sharing Ethernet | free |
+| **nothing for 60 s** | **on** (never unreachable); idle 10 min → retries known Wi-Fi | |
+
+Router you control? Put its 5 GHz on channel **36–48** (admin page → Wireless → 5 GHz →
+Channel; 80 MHz): no radar waits, every device supports it, and the hotspot runs alongside.
+Its password: `pi4-hotspot` (or `pi4-access qr` for the join QR). From a new place: join
+"izels-pi4", or the Bluetooth serial console → `pi4-wifi` to join the local Wi-Fi.
+Fastest way in, best first: Ethernet → the hotspot (1 hop) → same Wi-Fi → Tailscale direct →
+Tailscale relay → Bluetooth; `pi4-links` shows each device's real route and round trip.
 
 **SSH passwords only over your own links:** Tailscale, the Pi's hotspot, Bluetooth, the Pi
 itself. On any other network (shared Wi-Fi, campus, cafés) SSH takes keys only, so nobody
@@ -360,7 +374,7 @@ hardware to confirm.
    (crash, SUPER+M), tty1 logs out and the next session comes up locked again; it never leaves a
    logged-in console behind (Ctrl+C on tty1 logs out too).
 2. Shares that desktop over VNC on 127.0.0.1:5900 (only reachable through SSH).
-3. Is visible over Bluetooth as **izels-pi4** for 5 minutes (pairing without a code) and
+3. Is visible over Bluetooth as **izels-pi4** (phones pair with SUPER+Y on the Pi; without a code for 2 minutes after boot) and
    joins known Wi-Fi. Tailscale needs one login, once per card: `sudo tailscale up
    --hostname=izels-pi4` (do it over Bluetooth SSH if there's no screen); after that
    `izels-pi4` works from anywhere. (Zero-touch would need a Tailscale auth key in the image's
@@ -376,7 +390,7 @@ is better for video/animation, and from the laptop (hardware encoder). Setup onc
   user `izelnakri`, password (or key).
 - Connect → the lock screen → type your password → the desktop. Touch = mouse; the keyboard
   button = keyboard; your Bluetooth keyboard works too (pair it with the phone/Quest).
-- Over Bluetooth only (no Wi-Fi anywhere): pair with izels-pi4 in the first 5 minutes after
+- Over Bluetooth only (no Wi-Fi anywhere): pair with izels-pi4 in the first 2 minutes after (or SUPER+Y)
   boot, turn on "Internet access" for it, then use `10.44.0.1` as SSH host. Bluetooth carries
   ~1–2 Mbit/s: fine for terminals/editors in VNC, slow for big redraws. ⏳
 
@@ -401,8 +415,14 @@ touch + keyboard included; over Wi-Fi/Tailscale (Bluetooth is too slow for video
 
 ## Phone access over Bluetooth (`modules/raspberry-pi/bt-access.nix`, on by default)
 
-Nothing to configure on the Pi. Within **5 minutes of boot** (or after `bt-visible`), pair the
-phone with **izels-pi4** in its Bluetooth settings (no code). Then, any time:
+Nothing to configure on the Pi. The Pi is always visible as **izels-pi4**: pair from the phone's
+Bluetooth settings, any time. The Pi shows **"Pair <phone>? <code>"** (MHS screen banner +
+desktop notification, 25 s) with the code your phone shows: if they match, press **SUPER+Y**
+(works on the lock screen) or run `bt-accept` from any session (SSH/Tailscale from another
+device too). Nobody nearby can pair without that. Within **2 minutes of boot** (or after
+`bt-visible`) it pairs without asking, for a first phone when there's no screen or keyboard
+yet. Unknown Bluetooth keyboards auto-pair only in those 2 minutes (a stranger's keyboard can't
+type into the Pi later); listed ones (`pi4.bluetooth.autoPair`) any time. Then, any time:
 
 - **Console, no network needed:** Android app "Serial Bluetooth Terminal" → Devices → izels-pi4 →
   connect → `login:` izelnakri / testing. It's a text console (the Pi announces `TERM=dumb`, so

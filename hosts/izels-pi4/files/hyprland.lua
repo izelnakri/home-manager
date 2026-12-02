@@ -77,6 +77,9 @@ hl.bind("SUPER + RETURN", hl.dsp.exec_cmd("alacritty"))
 hl.bind("CTRL + ALT + T", hl.dsp.exec_cmd("alacritty")) -- the common one, for keyboards with an odd SUPER key
 hl.bind("SUPER + R", hl.dsp.exec_cmd("alacritty -e nmtui"))
 -- pi4: VITURE glasses head tracking (XRLinuxDriver): head moves the mouse / off
+-- pi4: accept the Bluetooth pairing request the Pi shows ("Pair <phone>? <code>"); also on the
+-- lock screen (locked), so pairing a phone never needs the password first
+hl.bind("SUPER + Y", hl.dsp.exec_cmd("bt-accept"), { locked = true })
 hl.bind("SUPER + G", hl.dsp.exec_cmd("xr-glasses mouse"))
 hl.bind("SUPER + SHIFT + G", hl.dsp.exec_cmd("xr-glasses off"))
 -- hl.bind("SUPER + Q", hl.dsp.exec_cmd("alacritty"))

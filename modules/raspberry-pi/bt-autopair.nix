@@ -43,14 +43,18 @@ in
       script = ''
         set +e
         devices="${lib.concatStringsSep " " cfg.autoPair}"
-        window_open() { ${btctl} show 2>/dev/null | grep -q "Pairable: yes"; }
+        # The no-code window: bt-access keeps this file while it's open. (Not "Pairable: yes":
+        # the adapter is pairable all the time now, with bt-access asking a human to accept;
+        # auto-pairing any nearby keyboard at any time would let a stranger's keyboard type.)
+        window_open() { [ -e "''${BT_WINDOW_FILE:-/run/bt-access/window}" ]; }
+        adapter_pairable() { ${btctl} show 2>/dev/null | grep -q "Pairable: yes"; }
         is_input() { grep -qE "Icon: input-(keyboard|mouse)" <<<"$1"; }
         listed() { [[ " $devices " == *" $1 "* ]]; }
         pair_up() { # mac reason
           stop_background_scan # pairing is more reliable without discovery running (it resumes next round)
           # Bonding (saving the key, so it reconnects later without pairing mode) needs the
           # adapter pairable; outside the window it isn't (bt-access): open it just for this.
-          local was_open=0; window_open && was_open=1
+          local was_open=0; adapter_pairable && was_open=1
           [ $was_open = 1 ] || ${btctl} pairable on >/dev/null
           if ${btctl} --agent NoInputNoOutput --timeout 30 pair "$1" 2>&1 | grep -q "Pairing successful"; then
             echo "paired $1 ($2)"

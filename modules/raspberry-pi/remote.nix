@@ -105,6 +105,7 @@ let
         if active && [ -z "$(clients)" ]; then nmcli connection down "$con"; echo "nobody joined: hotspot off"; fi
         ;;
       status) show ;;
+      psk) exists || create; psk ;; # (pi4-netd: the same password for the hotspot alongside Wi-Fi)
       qr) exists || create; qrencode -t UTF8 "WIFI:T:WPA;S:$ssid;P:$(psk);;" ;;
       password)
         new=''${2:?usage: pi4-hotspot password NEW (8+ characters)}
@@ -145,19 +146,27 @@ let
       ts=$(tailscale ip -4 2>/dev/null | head -1 || true)
       wifi=$(nmcli -t -f ACTIVE,SSID dev wifi list --rescan no 2>/dev/null | awk -F: '$1 == "yes" { print $2; exit }')
       lan=$(ip -4 -o route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }')
-      hot=$(on sh -c 'nmcli -t -f NAME connection show --active | grep -qx pi4-hotspot')
+      # pi4-netd's view: "share <ch> ...", "fallback - ...", "radio - ...", "off <why> ...".
+      netd=$(cat /run/pi4-netd/state 2>/dev/null || echo "off - pi4-netd not running")
+      hot=$(cut -d' ' -f3- <<<"$netd")
+      case "$netd" in
+        share*) hot="ON (channel $(cut -d' ' -f2 <<<"$netd")): $hot" ;;
+        fallback*|radio*) hot="ON: $hot" ;;
+        *) hot="off: $hot" ;;
+      esac
       bt=$(bluetoothctl show 2>/dev/null | awk '/Powered:/ { p = $2 } /Discoverable:/ { d = $2 } END { print (p == "yes" ? "on" : "off") (d == "yes" ? ", visible: pair now" : "") }')
       cat <<EOF
-    $host: ways in (password: Tailscale/hotspot/Bluetooth; elsewhere SSH keys only)
+    $host: ways in, lowest latency first (password: Tailscale/hotspot/Bluetooth; elsewhere SSH keys only)
 
-      Tailscale   ''${ts:-down}    ssh / mosh izelnakri@$host   AVNC: SSH tunnel to $host, 127.0.0.1:5900
-                  Moonlight: $host   dev servers: http://$host:PORT   (any network, encrypted)
-      Wi-Fi/LAN   ''${wifi:+"$wifi" }''${lan:-not connected}   ssh izelnakri@$host.lan (keys)   join Wi-Fi: pi4-wifi
-      Hotspot     $hot   Wi-Fi "${cfg.ssid}" -> ${ip}: ssh/mosh/Moonlight/http   pi4-hotspot on|qr
-                  (turns itself on after 3 min without any network: pi4-net-fallback)
-      Bluetooth   $bt   phone: serial console "$host", or "Internet access" -> ssh izelnakri@${btAddress}
-                  pairing window: bt-visible
-      Screens     DisplayLink/HDMI: plug in any time   XR glasses: plug in, SUPER+G head-mouse
+      1 Hotspot     $hot
+                    Wi-Fi "${cfg.ssid}" -> ${ip}: ssh/mosh/Moonlight/http, one radio hop   (QR: pi4-access qr)
+      2 Wi-Fi/LAN   ''${wifi:+"$wifi" }''${lan:-not connected}   ssh izelnakri@$host.lan (keys)   join Wi-Fi: pi4-wifi
+      3 Tailscale   ''${ts:-down}    ssh / mosh izelnakri@$host   AVNC: SSH tunnel to $host, 127.0.0.1:5900
+                    Moonlight: $host   dev servers: http://$host:PORT   (any network, encrypted; direct or relayed)
+      4 Bluetooth   $bt   phone: serial console "$host", or "Internet access" -> ssh izelnakri@${btAddress}
+                    slow but needs nothing else; pair: phone's Bluetooth settings, type the code the Pi shows
+        Screens     DisplayLink/HDMI: plug in any time   XR glasses: plug in, SUPER+G head-mouse
+      (pi4-links below: each connected device's actual route and round trip)
 
     Connected now:
     EOF
@@ -166,37 +175,14 @@ let
     '';
   };
 
-  # Never unreachable: with no Wi-Fi/Ethernet for 3 minutes, the Pi opens its own hotspot (join it:
-  # Wi-Fi "izels-pi4", password: `pi4-hotspot` on the Bluetooth console). With nobody on it for
-  # 10 minutes it lets NetworkManager try the known Wi-Fi networks again for 2 minutes.
-  pi4-net-fallback = pkgs.writeShellApplication {
-    name = "pi4-net-fallback";
-    runtimeInputs = with pkgs; [ networkmanager gawk gnugrep coreutils pi4-hotspot ];
-    text = ''
-      online() { nmcli -t -f TYPE,STATE dev | grep -qE '^(wifi|ethernet):connected$'; }
-      hotspot() { nmcli -t -f NAME connection show --active | grep -qx pi4-hotspot; }
-      clients() { awk 'NR > 1 && $3 == "0x2" && $6 ~ /^wl/ && $1 ~ /^${lib.replaceStrings [ "." ] [ "\\." ] (lib.concatStringsSep "." (lib.take 3 (lib.splitString "." ip)))}\./' /proc/net/arp | wc -l; }
-      offline=0 idle=0
-      while true; do
-        sleep 30
-        if hotspot; then
-          if [ "$(clients)" -gt 0 ]; then idle=0; else idle=$((idle + 30)); fi
-          if [ $idle -ge 600 ]; then
-            echo "hotspot idle for 10 min: trying the known Wi-Fi networks"
-            pi4-hotspot off; idle=0; offline=-90 # 2 min to connect before falling back again
-          fi
-        elif online; then
-          offline=0
-        else
-          offline=$((offline + 30))
-          if [ $offline -ge 180 ]; then
-            echo "no network for 3 min: opening the hotspot"
-            pi4-hotspot on || true; offline=0 idle=0
-          fi
-        fi
-      done
-    '';
-  };
+  # The Pi's own Wi-Fi network, on whenever it costs nothing: alongside a 5 GHz Wi-Fi uplink
+  # (sharing its internet), on the whole radio with Ethernet, and after 60 s without any network
+  # (never unreachable). Policy and details: pi4-netd.sh. Was pi4-net-fallback (3 min, no sharing).
+  pi4-netd = pkgs.writeShellScriptBin "pi4-netd" ''
+    export PATH=${lib.makeBinPath (with pkgs; [ networkmanager iw iproute2 hostapd dnsmasq gawk gnugrep coreutils pi4-hotspot ])}:$PATH
+    export SSID=''${SSID:-${cfg.ssid}} ADDR=''${ADDR:-${cfg.address}} FALLBACK=''${FALLBACK:-${toString cfg.fallbackAfter}} ALLOW_24=''${ALLOW_24:-${if cfg.alongside24GHz then "1" else "0"}}
+    ${builtins.readFile ./pi4-netd.sh}
+  '';
 in
 {
   options.pi4.hotspot = {
@@ -213,6 +199,19 @@ in
         10.42.0.0/24, which other NetworkManager hotspots (a laptop's) use too.
       '';
     };
+    fallbackAfter = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 60;
+      description = "Seconds without any network before the Pi opens its own hotspot.";
+    };
+    alongside24GHz = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Also run the hotspot alongside a 2.4 GHz Wi-Fi uplink. Off: that's Bluetooth's band on
+        the same chip (headphones and keyboards stutter); on 5 GHz it's alongside by default.
+      '';
+    };
   };
 
   config = {
@@ -223,16 +222,27 @@ in
 
     environment.systemPackages = [ pi4-hotspot pi4-links pi4-access mosh-server ];
 
-    systemd.services.pi4-net-fallback = {
-      description = "Open the Pi's own hotspot when it has no network (never unreachable)";
+    systemd.services.pi4-netd = {
+      description = "The Pi's own hotspot whenever it costs nothing (alongside 5 GHz Wi-Fi, Ethernet, no network)";
       after = [ "NetworkManager.service" ];
       wants = [ "NetworkManager.service" ];
       wantedBy = [ "multi-user.target" ];
       serviceConfig = {
-        ExecStart = lib.getExe pi4-net-fallback;
+        ExecStart = "${pi4-netd}/bin/pi4-netd";
+        ExecStopPost = "-${pkgs.iw}/bin/iw dev uap0 del"; # the hotspot interface goes with it
+        RuntimeDirectory = "pi4-netd";
+        RuntimeDirectoryPreserve = "no";
         Restart = "always";
-        RestartSec = 30;
+        RestartSec = 10;
       };
+    };
+    # The hotspot alongside Wi-Fi lives on its own interface, run by hostapd + dnsmasq (pi4-netd):
+    # NetworkManager must leave it alone (it would try to join Wi-Fi networks on it).
+    networking.networkmanager.unmanaged = [ "interface-name:uap0" ];
+    # Its devices reach the internet through whatever the Pi uses (Wi-Fi/Ethernet): NAT.
+    networking.nat = {
+      enable = true;
+      internalInterfaces = [ "uap0" ];
     };
 
     # SSH: keys everywhere; passwords only from your own links (trustedNets above).
@@ -257,9 +267,12 @@ in
     # The same on the Pi's own hotspot: devices that joined it (with its password) reach every
     # port on the hotspot address. -d: only while the Pi is that address, i.e. the hotspot is on
     # (another network using the same subnet can't use this rule). DHCP for joining devices.
+    # uap0: the hotspot alongside Wi-Fi (pi4-netd), same subnet; its DNS forwarder too.
     networking.firewall.extraCommands = ''
       iptables -I nixos-fw -i wl+ -s ${cfg.address} -d ${ip} -j nixos-fw-accept
       iptables -I nixos-fw -i wl+ -p udp --dport 67 -j nixos-fw-accept
+      iptables -I nixos-fw -i uap0 -s ${cfg.address} -d ${ip} -j nixos-fw-accept
+      iptables -I nixos-fw -i uap0 -p udp --dport 67 -j nixos-fw-accept
     '';
   };
 }

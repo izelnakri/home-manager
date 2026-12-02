@@ -262,7 +262,9 @@ async function btAutopairUnitTest(top: string) {
     }
     // The loop ends when the mock `sleep` kills it, so a non-zero exit is expected.
     await execFileP("bash", [path.join(d, "script.sh")], {
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STATE: st, LOOPS: String(loops) }, timeout: 20000,
+      // BT_WINDOW_FILE: the mock's "pairable" doubles as bt-access's no-code window file.
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STATE: st, LOOPS: String(loops),
+             BT_WINDOW_FILE: path.join(st, "pairable") }, timeout: 20000,
     }).catch(() => {});
     const calls = (await fsp.readFile(path.join(st, "calls"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean)
       .map((c) => c.replace(/^(--\S+ \S+ )+/, ""));

@@ -63,6 +63,18 @@ pub struct Net {
     pub tx_bps: f64,
     pub rx_bps: f64,
     pub tailscale_ip: Option<String>,
+    /// The Pi's own Wi-Fi network when it's on (pi4-netd): "izels-pi4 · 10.42.4.1 · ch 36, sharing".
+    pub hotspot: Option<String>,
+}
+
+/// A Bluetooth pairing request waiting for a human on the Pi (bt-access): shown big, so the code
+/// can be compared with the phone's and accepted with SUPER+Y.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Pairing {
+    pub name: String,
+    /// The 6-digit code the phone shows too; empty for devices without a display.
+    pub code: String,
+    pub secs_left: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -203,6 +215,7 @@ pub struct Snapshot {
     pub bt: Bluetooth,
     pub users: Vec<User>,
     pub links: Vec<Link>,
+    pub pairing: Option<Pairing>,
     pub battery: Option<Battery>,
     /// Supply voltage sensor (the Pi's): Some(true) = fine, Some(false) = undervoltage.
     pub power_ok: Option<bool>,
@@ -256,6 +269,7 @@ impl Snapshot {
                 tx_bps: 12_400.0,
                 rx_bps: 340_000.0,
                 tailscale_ip: Some("100.101.7.12".into()),
+                hotspot: Some("hotspot izels-pi4 · 10.42.4.1 · ch 36, sharing".into()),
             },
             bt: Bluetooth {
                 present: true,
@@ -268,6 +282,7 @@ impl Snapshot {
                     BtDevice { name: "Bluetooth 5.1 Keyboard".into(), battery_pct: None },
                 ],
             },
+            pairing: None,
             links: vec![
                 Link {
                     name: "omnibook".into(),

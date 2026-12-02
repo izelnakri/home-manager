@@ -139,6 +139,27 @@ fn battery() -> Option<Battery> {
     dirs.iter().find_map(|d| parse_battery(&parse_uevent(&read(&d.join("uevent").to_string_lossy())?)))
 }
 
+/// bt-access's waiting pairing request ("<code>\t<name>\t<deadline unix s>"), if still current.
+pub fn parse_pending(s: &str, now_unix: u64) -> Option<Pairing> {
+    let mut it = s.trim_end_matches('\n').splitn(3, '\t');
+    let code = it.next()?.to_string();
+    let name = it.next()?.to_string();
+    let deadline: u64 = it.next()?.trim().parse().ok()?;
+    (deadline > now_unix).then(|| Pairing { name, code, secs_left: deadline - now_unix })
+}
+
+/// pi4-netd's state ("share 36 ...", "fallback - ...", "radio - ...", "off ...") as the Wi-Fi
+/// card's hotspot line; None while the hotspot is off.
+pub fn hotspot_line(state: &str, ssid: &str, ip: &str) -> Option<String> {
+    let mut w = state.split_whitespace();
+    match (w.next()?, w.next()) {
+        ("share", Some(ch)) => Some(format!("hotspot {ssid} · {ip} · ch {ch}, sharing")),
+        ("fallback", _) => Some(format!("hotspot {ssid} · {ip} (no other network)")),
+        ("radio", _) => Some(format!("hotspot {ssid} · {ip} · sharing Ethernet")),
+        _ => None,
+    }
+}
+
 /// Seconds since boot from /proc/uptime.
 pub fn parse_uptime(s: &str) -> u64 {
     s.split_whitespace().next().and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0) as u64
@@ -660,6 +681,13 @@ impl Sampler {
             self.net = Some((iface, rx, tx));
         }
         net.tailscale_ip = ipv4_of("tailscale0");
+        let env_or = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
+        let hot_ip = env_or("PI4_DASHBOARD_HOTSPOT", "10.42.4.1/24");
+        let hot_ip = hot_ip.split('/').next().unwrap_or_default().to_string();
+        net.hotspot = read(&env_or("PI4_DASHBOARD_NETD", "/run/pi4-netd/state"))
+            .and_then(|s| hotspot_line(&s, &self.name, &hot_ip));
+        let pairing = read(&env_or("PI4_DASHBOARD_BT_PENDING", "/run/bt-access/pending"))
+            .and_then(|s| parse_pending(&s, now));
         let mem = read("/proc/meminfo").and_then(|s| parse_meminfo(&s)).unwrap_or_default();
         push(&mut self.history.gpu, gpu.busy_pct.unwrap_or(0.0) as f64);
         push(&mut self.history.mem, fmt::pct(mem.used, mem.total) as f64);
@@ -688,6 +716,7 @@ impl Sampler {
             net,
             bt,
             links,
+            pairing,
             users: fold_users(&ss)
                 .into_iter()
                 .map(|u| User { last_command: last_command(LAST_COMMAND_DIR, &u.name, u.uid), ..u })
@@ -805,6 +834,25 @@ mod tests {
         // Quiet link: 2 kB/s against a 50 kB/s floor stays low, not full height.
         assert_eq!(scaled(&[2_000.0], 50_000.0), vec![4.0]);
         assert!(scaled(&[], 1.0).is_empty());
+    }
+
+    #[test]
+    fn pairing_requests_until_their_deadline() {
+        let p = parse_pending("123456\tPixel 8\t1000\n", 990).unwrap();
+        assert_eq!((p.name.as_str(), p.code.as_str(), p.secs_left), ("Pixel 8", "123456", 10));
+        assert_eq!(parse_pending("123456\tPixel 8\t1000\n", 1000), None); // expired
+        assert_eq!(parse_pending("\tOld keyboard\t1000", 1).map(|p| p.code), Some(String::new()));
+        assert_eq!(parse_pending("garbage", 1), None);
+    }
+
+    #[test]
+    fn hotspot_lines_from_pi4_netd() {
+        let l = |s| hotspot_line(s, "izels-pi4", "10.42.4.1");
+        assert_eq!(l("share 36 alongside the Wi-Fi").as_deref(), Some("hotspot izels-pi4 · 10.42.4.1 · ch 36, sharing"));
+        assert!(l("fallback - no network: own hotspot (0 devices)").unwrap().contains("no other network"));
+        assert!(l("radio - whole radio, sharing Ethernet").unwrap().contains("Ethernet"));
+        assert_eq!(l("off 2.4GHz uplink on 2.4 GHz"), None);
+        assert_eq!(l(""), None);
     }
 
     #[test]

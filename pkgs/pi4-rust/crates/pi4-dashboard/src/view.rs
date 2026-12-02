@@ -165,6 +165,7 @@ pub fn draw(s: &Snapshot, f: &mut Fonts, w: usize, h: usize) -> Canvas {
     let k = (w.min(h) as f32 / 320.0).max(1.0);
     let mut c = Canvas::scaled(w, h, BG, k);
     let (lw, lh) = c.logical();
+    let pairing = s.pairing.clone();
     for (wd, r) in layout(lw, lh) {
         match wd {
             Widget::Title => title(&mut c, f, r, s),
@@ -180,6 +181,9 @@ pub fn draw(s: &Snapshot, f: &mut Fonts, w: usize, h: usize) -> Canvas {
             Widget::Bluetooth => bluetooth(&mut c, f, r, &s.bt),
             Widget::Users => users(&mut c, f, r, s),
         }
+    }
+    if let Some(p) = &pairing {
+        pairing_banner(&mut c, f, lw, p);
     }
     c
 }
@@ -403,7 +407,27 @@ fn net(c: &mut Canvas, f: &mut Fonts, r: Box2, n: &Net, charts: &Charts) {
     if let Some(ip) = &n.ip {
         parts.push(ip.clone());
     }
-    c.text_fit(f, a.x, a.y + 34.0, &parts.join(" · "), 10.0, false, SUBTLE, a.w);
+    // The Pi's own Wi-Fi network, when it's on: how anyone looking at the Pi can join it.
+    match &n.hotspot {
+        Some(h) => c.text_fit(f, a.x, a.y + 34.0, h, 10.0, true, GREEN, a.w),
+        None => c.text_fit(f, a.x, a.y + 34.0, &parts.join(" · "), 10.0, false, SUBTLE, a.w),
+    };
+}
+
+/// A Bluetooth pairing request, over the top of the screen: the code to compare with the phone,
+/// and how to accept. Drawn last, so nothing covers it.
+fn pairing_banner(c: &mut Canvas, f: &mut Fonts, w: f32, p: &Pairing) {
+    let r = Box2 { x: 8.0, y: 6.0, w: w - 16.0, h: 48.0 };
+    c.rounded(r, 6.0, PURPLE);
+    let dark = BG;
+    c.text(f, r.x + PAD, r.y + 4.0, "BLUETOOTH PAIRING", 10.0, true, dark);
+    let code_w = if p.code.is_empty() { 0.0 } else { c.measure(f, &p.code, 26.0, true) };
+    c.text_fit(f, r.x + PAD, r.y + 17.0, &p.name, 16.0, true, BRIGHT, r.w - 2.0 * PAD - code_w - 12.0);
+    let hint = format!("SUPER+Y accepts · {}s", p.secs_left);
+    c.text_fit(f, r.x + PAD, r.y + 35.0, &hint, 10.0, false, dark, r.w - 2.0 * PAD - code_w - 12.0);
+    if !p.code.is_empty() {
+        c.text(f, r.x + r.w - PAD - code_w, r.y + 8.0, &p.code, 26.0, true, BRIGHT);
+    }
 }
 
 fn bluetooth(c: &mut Canvas, f: &mut Fonts, r: Box2, b: &Bluetooth) {
@@ -586,6 +610,20 @@ fn user_row(c: &mut Canvas, f: &mut Fonts, a: Box2, y: f32, u: &User, now: u64, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pairing_banner_draws_on_every_screen_shape() {
+        let font = std::env::var("PI4_DASHBOARD_FONT").ok().and_then(|p| std::fs::read(p).ok());
+        let bold = std::env::var("PI4_DASHBOARD_FONT_BOLD").ok().and_then(|p| std::fs::read(p).ok());
+        let (Some(font), Some(bold)) = (font, bold) else { return }; // fonts: set by the Nix build
+        let mut f = Fonts::load(&font, &bold).unwrap();
+        let mut s = Snapshot::demo();
+        s.pairing = Some(Pairing { name: "A very long phone name that must be cut".into(), code: "123456".into(), secs_left: 21 });
+        for (w, h) in [(480, 320), (320, 480), (1116, 2484)] {
+            let c = draw(&s, &mut f, w, h);
+            assert!(c.ppm().len() > w * h);
+        }
+    }
 
     #[test]
     fn layout_fills_the_screen_without_overlaps() {
