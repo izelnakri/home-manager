@@ -1,4 +1,4 @@
--- Hyprland 0.57.2: pi4-nas port of static/.config/hypr/hyprland.lua (the config the laptop
+-- Hyprland 0.57.2: izels-pi4 port of static/.config/hypr/hyprland.lua (the config the laptop
 -- runs without errors). Installed as /etc/hypr/hyprland.lua and started via
 -- `start-hyprland -- --config ...` from the tty1 login; ~/.config/hypr/hyprland.lua wins if
 -- it exists. Changes for the Pi are marked "pi4:".

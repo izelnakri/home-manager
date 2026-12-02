@@ -1,5 +1,5 @@
 { pkgs, nixpkgs, self, config, lib, ... }:
-# SD-image-only settings for pi4-nas. Anything that must also hold on the running
+# SD-image-only settings for izels-pi4. Anything that must also hold on the running
 # system (kernel, device tree, bootloader, filesystems) lives in
 # hosts/izels-pi4/configuration.nix, so `make pi4-deploy` (nixinate) deploys
 # exactly what the image booted.
@@ -48,7 +48,7 @@
 
   # The installer profile auto-logs in a passwordless `nixos` user on every console.
   # That autologin looped with "System error", so HDMI never showed a usable prompt.
-  # Plain `pi4-nas login:` instead: log in as izelnakri, or use SSH in parallel.
+  # Plain `izels-pi4 login:` instead: log in as izelnakri, or use SSH in parallel.
   # Root has a password (host config) for the emergency shell.
   services.getty.autologinUser = lib.mkForce null;
   users.users.nixos.hashedPassword = lib.mkForce "!"; # locked; not a NAS account

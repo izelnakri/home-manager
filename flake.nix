@@ -51,8 +51,8 @@
       forAllSystems = f: nixpkgs.lib.genAttrs allSystems (system: f {
         pkgs = import nixpkgs { inherit system; };
       });
-      # The Pi's configuration minus its platform (used by nixosConfigurations.pi4-nas, cross-built
-      # for aarch64, and by checks.pi4-host, the same config natively in a KVM VM).
+      # The Pi's configuration minus its platform (used by pi4System below, and by checks.pi4-host,
+      # the same config natively in a KVM VM).
       pi4Modules = [
         nixos-hardware.nixosModules.raspberry-pi-4
         # nix-flatpak.nixosModules.nix-flatpak
@@ -71,13 +71,54 @@
           };
         }
       ];
-      # What images.pi4-nas-btrfs-full adds (the image you flash).
+      # What the Pi actually runs on top of pi4Modules (izels-pi4, izels-pi4-image-full).
       pi4FullModule = {
         pi4.rootFs = "btrfs";
         pi4.displaylink.enable = true;
         pi4.streaming.sunshine.enable = true;
         pi4.streaming.moonlight.enable = true;
       };
+      # One machine (izels-pi4), built on whichever computer you have: natively on an aarch64
+      # machine (the Pi itself; packages come prebuilt from cache.nixos.org) or cross-compiled
+      # from x86_64 (the laptop; more compiles, but no ARM machine needed). Same modules either
+      # way; only nixpkgs.buildPlatform differs.
+      pi4System = { buildSystem, modules ? [ ] }: nixpkgs.lib.nixosSystem {
+        system = "aarch64-linux";
+        modules = [
+          {
+            # nixGL.overlay dropped: redundant on NixOS (hardware.graphics provides GL
+            # from the store) and its `auto` variant pulled in builtins.currentTime,
+            # forcing --impure and defeating the flake eval cache. wrapNixGL is now a
+            # no-op passthrough (see modules/functions/wrap-nix-gl.nix). Re-add
+            # `nixGL.overlay` here (and restore the input + real wrapper) for a
+            # generic-Linux / non-NixOS host.
+            nixpkgs.hostPlatform = "aarch64-linux";
+            nixpkgs.overlays = [ overlay-unstable ]; # [ overlay-unstable nixGL.overlay ];
+          }
+        ] ++ nixpkgs.lib.optional (buildSystem != "aarch64-linux") { nixpkgs.buildPlatform = buildSystem; }
+        ++ pi4Modules ++ modules;
+        specialArgs = { inherit inputs; };
+      };
+      # SD card images (`make pi4-image*`): packages.<your system>.izels-pi4-image-*, so
+      # `nix build .#izels-pi4-image-full` builds natively on the Pi and cross on the laptop.
+      pi4ImageModules = [
+        ./modules/build-raspberry-pi-image.nix
+        "${nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64-new-kernel-no-zfs-installer.nix"
+      ];
+      pi4Images = buildSystem:
+        let image = modules: (pi4System { inherit buildSystem; modules = modules ++ pi4ImageModules; }).config.system.build.sdImage;
+        in {
+          # ext4 root: the first boot chain verified on the real Pi.
+          izels-pi4-image-ext4 = image [ { pi4.rootFs = nixpkgs.lib.mkForce "ext4"; } ]; # the host config says btrfs (the card in use)
+          # zstd btrfs root (modules/raspberry-pi/rootfs.nix).
+          izels-pi4-image-btrfs = image [ { pi4.rootFs = "btrfs"; } ];
+          # + DisplayLink (evdi; cross: a one-time kernel + cross-rustc rebuild, see
+          # modules/raspberry-pi/displaylink.nix).
+          izels-pi4-image-btrfs-displaylink = image [ { pi4.rootFs = "btrfs"; pi4.displaylink.enable = true; } ];
+          # Everything, what the Pi runs: btrfs + DisplayLink + Sunshine/Moonlight
+          # (modules/raspberry-pi/streaming.nix). The image you flash.
+          izels-pi4-image-full = image [ pi4FullModule ];
+        };
 
       overlay-unstable = final: prev: {
         # Use the consuming host's own platform so this overlay is correct on aarch64
@@ -161,71 +202,28 @@
       #   };
       # });
 
-      images = {
-        # Existing Raspberry Pi image target is intentionally retained unchanged.
-        pi4-nas = (self.nixosConfigurations.pi4-nas.extendModules {
-          modules = [
-            { pi4.rootFs = nixpkgs.lib.mkForce "ext4"; } # the host config says btrfs (the card in use)
-            ./modules/build-raspberry-pi-image.nix
-            "${nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64-new-kernel-no-zfs-installer.nix"
-          ];
-        }).config.system.build.sdImage;
+      # SD card images, per build machine (pi4Images above): cross-built here on x86_64, native
+      # on aarch64 (the Pi). (Were images.pi4-nas* and images.izels-pi4-btrfs-full.)
+      packages.aarch64-linux = pi4Images "aarch64-linux";
+      packages.x86_64-linux = pi4Images "x86_64-linux" // {
+        # `nix run .#run-pi4 [-- --ssh izels-pi4 | --reboot | --tier uboot | --run CMD ...]`:
+        # tests the ext4 image (result-izels-pi4-ext4) in QEMU (raspi4b: real U-Boot -> extlinux
+        # -> kernel; virt: system to login + checks), or the running Pi over SSH. See
+        # scripts/run-pi4.ts / `make run-pi4`.
+        # Pinned toolchain (Deno + QEMU + tools); `deno run -A scripts/run-pi4.ts` works too.
+        run-pi4 = x86Pkgs.writeShellApplication {
+          name = "run-pi4";
+          runtimeInputs = with x86Pkgs; [ deno qemu dtc mtools util-linux openssh sshpass ];
+          # Deno runs the TypeScript directly (no build step); node: built-ins only, all I/O async.
+          text = ''exec deno run --allow-all --quiet --no-prompt ${./scripts/run-pi4.ts} "$@"'';
+        };
 
-        # Same image with a zstd btrfs root (modules/raspberry-pi/rootfs.nix): the one in use, so
-        # hosts/izels-pi4 sets pi4.rootFs = "btrfs" too (deploys must match the card).
-        pi4-nas-btrfs = (self.nixosConfigurations.pi4-nas.extendModules {
-          modules = [
-            { pi4.rootFs = "btrfs"; }
-            ./modules/build-raspberry-pi-image.nix
-            "${nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64-new-kernel-no-zfs-installer.nix"
-          ];
-        }).config.system.build.sdImage;
-
-        # + DisplayLink (evdi needs a one-time kernel + cross-rustc rebuild; see
-        # modules/raspberry-pi/displaylink.nix).
-        pi4-nas-btrfs-displaylink = (self.nixosConfigurations.pi4-nas.extendModules {
-          modules = [
-            { pi4.rootFs = "btrfs"; pi4.displaylink.enable = true; }
-            ./modules/build-raspberry-pi-image.nix
-            "${nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64-new-kernel-no-zfs-installer.nix"
-          ];
-        }).config.system.build.sdImage;
-
-        # Everything: btrfs + DisplayLink + Sunshine/Moonlight (modules/raspberry-pi/streaming.nix).
-        pi4-nas-btrfs-full = (self.nixosConfigurations.pi4-nas.extendModules {
-          modules = [
-            pi4FullModule
-            ./modules/build-raspberry-pi-image.nix
-            "${nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64-new-kernel-no-zfs-installer.nix"
-          ];
-        }).config.system.build.sdImage;
-
-        # The same full image built ON an aarch64 machine (the Pi itself): no x86 needed for a
-        # new SD card. `make pi4-image-btrfs-full` picks it automatically on ARM.
-        izels-pi4-btrfs-full = (self.nixosConfigurations.izels-pi4.extendModules {
-          modules = [
-            ./modules/build-raspberry-pi-image.nix
-            "${nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64-new-kernel-no-zfs-installer.nix"
-          ];
-        }).config.system.build.sdImage;
+        # Rust tools for the Pi (pkgs/pi4-rust: bt-access, viture-core) and Monado with the VITURE
+        # glasses driver (pkgs/monado-viture), for x86_64 laptops too.
+        pi4-rust = x86Pkgs.callPackage ./pkgs/pi4-rust { };
+        monado-viture = x86XrPkgs.callPackage ./pkgs/monado-viture { };
+        xr-linux-driver = x86XrPkgs.callPackage ./pkgs/xr-linux-driver.nix { };
       };
-
-      # `nix run .#run-pi4 [-- --ssh pi4-nas.local | --reboot | --tier uboot | --run CMD ...]`:
-      # tests images.pi4-nas in QEMU (raspi4b: real U-Boot -> extlinux -> kernel; virt: system
-      # to login + checks), or the running Pi over SSH. See scripts/run-pi4.ts / `make run-pi4`.
-      # Pinned toolchain (Deno + QEMU + tools); `deno run -A scripts/run-pi4.ts` works too.
-      packages.x86_64-linux.run-pi4 = x86Pkgs.writeShellApplication {
-        name = "run-pi4";
-        runtimeInputs = with x86Pkgs; [ deno qemu dtc mtools util-linux openssh sshpass ];
-        # Deno runs the TypeScript directly (no build step); node: built-ins only, all I/O async.
-        text = ''exec deno run --allow-all --quiet --no-prompt ${./scripts/run-pi4.ts} "$@"'';
-      };
-
-      # Rust tools for the Pi (pkgs/pi4-rust: bt-access, viture-core) and Monado with the VITURE
-      # glasses driver (pkgs/monado-viture), for x86_64 laptops too.
-      packages.x86_64-linux.pi4-rust = x86Pkgs.callPackage ./pkgs/pi4-rust { };
-      packages.x86_64-linux.monado-viture = x86XrPkgs.callPackage ./pkgs/monado-viture { };
-      packages.x86_64-linux.xr-linux-driver = x86XrPkgs.callPackage ./pkgs/xr-linux-driver.nix { };
 
       # `nix flake check` / `nix build .#checks.x86_64-linux.<name> -L`:
       #   pi4-rust       cargo test (unit + mock-SDK end-to-end), clippy-clean
@@ -293,21 +291,19 @@
         };
 
         # TODO: Implement btrfs with this: https://mt-caret.github.io/blog/posts/2020-06-29-optin-state.html
-        pi4-nas = nixpkgs.lib.nixosSystem {
-          system = "aarch64-linux";
+        # The Pi (izels-pi4), built ON the Pi (no x86 machine needed):
+        #   sudo nixos-rebuild switch --flake ~/.config/home-manager#izels-pi4
+        # aarch64 packages come prebuilt from cache.nixos.org; only local customisations compile.
+        izels-pi4 = pi4System { buildSystem = "aarch64-linux"; modules = [ pi4FullModule ]; };
+
+        # The same Pi, cross-built from an x86_64 laptop and pushed over SSH: `make pi4-deploy`
+        # (nixinate.izels-pi4-cross). Same modules as izels-pi4, so a deploy from the laptop
+        # can't drop what the Pi runs (it was "pi4-nas", the Pi's old hostname, and lacked
+        # pi4FullModule: a deploy would have removed DisplayLink and Sunshine).
+        izels-pi4-cross = pi4System {
+          buildSystem = "x86_64-linux";
           modules = [
-            ({ config, pkgs, ... }: {
-              # nixGL.overlay dropped: redundant on NixOS (hardware.graphics provides GL
-              # from the store) and its `auto` variant pulled in builtins.currentTime,
-              # forcing --impure and defeating the flake eval cache. wrapNixGL is now a
-              # no-op passthrough (see modules/functions/wrap-nix-gl.nix). Re-add
-              # `nixGL.overlay` here (and restore the input + real wrapper) for a
-              # generic-Linux / non-NixOS host.
-              nixpkgs.hostPlatform = "aarch64-linux";
-              nixpkgs.buildPlatform = "x86_64-linux";
-              nixpkgs.overlays = [ overlay-unstable ]; # [ overlay-unstable nixGL.overlay ];
-            })
-          ] ++ pi4Modules ++ [
+            pi4FullModule
             {
               _module.args.nixinate = {
                 # Tailscale MagicDNS name (after `tailscale up --hostname=izels-pi4` on the Pi).
@@ -320,20 +316,6 @@
               };
             }
           ];
-          specialArgs = { inherit inputs; };
-        };
-
-        # The same Pi, built ON the Pi (no x86 machine needed):
-        #   sudo nixos-rebuild switch --flake ~/.config/home-manager#izels-pi4
-        # Same modules as pi4-nas + what the flashed full image adds. aarch64 packages come
-        # prebuilt from cache.nixos.org; only local customisations compile. (pi4-nas stays the x86
-        # cross build, for images.)
-        izels-pi4 = nixpkgs.lib.nixosSystem {
-          system = "aarch64-linux";
-          modules = [
-            { nixpkgs.hostPlatform = "aarch64-linux"; nixpkgs.overlays = [ overlay-unstable ]; }
-          ] ++ pi4Modules ++ [ pi4FullModule ];
-          specialArgs = { inherit inputs; };
         };
 
         # Fairphone 6 / 6+ AArch64 NixOS userspace scaffold.

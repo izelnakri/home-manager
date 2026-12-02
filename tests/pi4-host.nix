@@ -18,7 +18,7 @@ pkgs.testers.runNixOSTest {
   nodes.machine = { lib, ... }: {
     imports = pi4Modules ++ [ pi4FullModule ];
     nixpkgs.hostPlatform = pkgs.stdenv.hostPlatform.system; # x86_64, or aarch64 on the Pi itself
-    nixpkgs.overlays = [ overlay-unstable ]; # as nixosConfigurations.pi4-nas
+    nixpkgs.overlays = [ overlay-unstable ]; # as nixosConfigurations.izels-pi4
     # The Pi's platform, not part of what's tested here (the emulated image boot covers it):
     hardware.deviceTree.enable = lib.mkForce false; # Pi DTBs + overlays (static DTB checks too)
     boot.loader.generic-extlinux-compatible.enable = lib.mkForce false; # U-Boot's extlinux.conf

@@ -42,7 +42,7 @@
   # NetworkManager reject that (no tmpfiles, no Wi-Fi plugin, broken logins/Hyprland). The
   # ext4 builder (standard NixOS SD image path) produces root-owned files.
   # (fileSystems."/" now comes from modules/raspberry-pi/rootfs.nix; ext4 by default.
-  #  btrfs works again via a fixed builder: images.pi4-nas-btrfs / pi4.rootFs = "btrfs".)
+  #  btrfs works again via a fixed builder: izels-pi4-image-btrfs / pi4.rootFs = "btrfs".)
   # fileSystems."/" = {
   #   device = "/dev/disk/by-label/NIXOS_SD";
   #   fsType = "ext4";
@@ -126,8 +126,8 @@
   # since its one-time build (kernel dev + evdi) is cached. The driver zip (displaylink-630.zip,
   # Synaptics EULA) must be in the store of the machine that builds the image.
   pi4.displaylink.enable = lib.mkDefault true;
-  # The card runs the btrfs image (images.pi4-nas-btrfs, `make pi4-flash ROOTFS=btrfs`), so
-  # deploys (`make pi4-deploy`) build for a btrfs root too. images.pi4-nas stays ext4 (flake.nix).
+  # The card runs the btrfs image (izels-pi4-image-full, `make pi4-flash ROOTFS=btrfs-full`), so
+  # deploys (`make pi4-deploy`) build for a btrfs root too. izels-pi4-image-ext4 stays ext4 (flake.nix).
   pi4.rootFs = "btrfs";
 
   # MHS 3.5" SPI screen on the GPIO header, showing the pi4-dashboard dashboard (starts when the
@@ -137,7 +137,7 @@
   pi4.xrGlasses.enable = true; # small: prebuilt XRLinuxDriver, see modules/raspberry-pi/xr-glasses.nix
   # Sunshine host + moonlight-embedded client, Tailscale-only (modules/raspberry-pi/streaming.nix).
   # Off in the default images (large cross build; software encoding on the Pi 4). On in
-  # images.pi4-nas-btrfs-full.
+  # izels-pi4-image-full.
   pi4.streaming.sunshine.enable = lib.mkDefault false;
   pi4.streaming.moonlight.enable = lib.mkDefault false;
 

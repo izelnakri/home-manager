@@ -1,4 +1,4 @@
-# Root filesystem of pi4-nas: ext4 (default, verified on the real Pi) or btrfs.
+# Root filesystem of izels-pi4: ext4 (default, verified on the real Pi) or btrfs.
 #
 #   pi4.rootFs = "ext4";   # stock nixpkgs ext4 image + stock first-boot resize2fs
 #   pi4.rootFs = "btrfs";  # zstd-compressed btrfs, built with ./make-btrfs-fs.nix (root-owned
@@ -9,8 +9,8 @@
 # snapshots share unchanged data, so they cost only what changed. Backup to another disk or
 # machine: `btrfs send /.snapshots/home-<date> | ssh host btrfs receive /backups`.
 #
-# flake.nix builds both: `images.pi4-nas` (ext4) and `images.pi4-nas-btrfs`. Deploys
-# (nixosConfigurations.pi4-nas) must use the same value as the card that's in the Pi.
+# flake.nix builds both: `izels-pi4-image-ext4` and `izels-pi4-image-btrfs` (and -full). Deploys
+# (nixosConfigurations.izels-pi4 / izels-pi4-cross) must use the same value as the card that's in the Pi.
 { config, lib, options, pkgs, ... }:
 let
   cfg = config.pi4;
@@ -37,7 +37,7 @@ in
   options.pi4.rootFs = lib.mkOption {
     type = lib.types.enum [ "ext4" "btrfs" ];
     default = "ext4";
-    description = "Root filesystem type of the pi4-nas SD card.";
+    description = "Root filesystem type of the Pi's SD card.";
   };
 
   config = lib.mkMerge [

@@ -1,6 +1,6 @@
-# pi4-nas (Raspberry Pi 4 Model B 8GB)
+# izels-pi4 (Raspberry Pi 4 Model B 8GB)
 
-NixOS 26.05, mainline kernel 7.3.5 + mainline DTB, U-Boot → extlinux, cross-built on x86_64.
+NixOS 26.05, mainline kernel 7.3.5 + mainline DTB, U-Boot → extlinux, built on the Pi itself or cross-built on x86_64.
 Verified on the real Pi: boot, HDMI console + Hyprland, Wi-Fi + internet, Bluetooth (BCM4345C0),
 sshd, sudo, NetworkManager without sudo, root expanded to the full card.
 
@@ -17,18 +17,19 @@ sudo nixos-rebuild switch --flake ~/.config/home-manager#izels-pi4
 prebuilt from cache.nixos.org, only this repo's customisations compile (the Hyprland stack,
 Sunshine, PipeWire, the Rust tools). The first build takes a few hours; after that a change
 takes minutes. A changed kernel/initrd applies at the next reboot (`nixos-rebuild boot` +
-`sudo reboot` to do both at once). `pi4-nas` is the same Pi cross-built on an x86_64 machine
-with Nix (`make pi4-image-btrfs-full`, `make pi4-flash`): only needed for a new SD card image.
+`sudo reboot` to do both at once). `izels-pi4-cross` is the same configuration cross-built on an x86_64 machine
+(`make pi4-deploy` pushes it over SSH). SD card images build on either machine: `make pi4-image-btrfs-full`
+(native on the Pi, cross on x86_64), then `make pi4-flash`. Was named `pi4-nas`, the Pi's old hostname.
 Hot during long builds (80C+ is normal under full load; a heatsink/fan helps): the bar shows it.
 
 ## Images
 
 | Image | Root FS | Status |
 |---|---|---|
-| `make pi4-image` → `result-pi4-nas` | ext4 | boot chain verified on the real Pi; that `result-pi4-nas` is an older build without the features below: rebuild (`make pi4-image`) or use btrfs |
-| `make pi4-image-btrfs` → `result-pi4-nas-btrfs` | btrfs, zstd (compressed at build: 5.8 GB) | **recommended.** QEMU: 81/81 (2026-11-29): locked desktop, VNC, Bluetooth access + keyboard auto-pair, DisplayLink, MHS screen dashboard, VITURE driver, BitBox, audio, Wi-Fi, /home snapshots |
-| `nix build .#images.pi4-nas-btrfs-displaylink` | btrfs + DisplayLink | builds (evdi without pyevdi); see the full image for checks |
-| `nix build .#images.pi4-nas-btrfs-full` → `result-pi4-nas-btrfs-full` | btrfs + DisplayLink + Sunshine/Moonlight | QEMU: 71/71 (2026-11-29): everything in the btrfs image + evdi card, DisplayLinkManager starts/stays up (udev starts it on plug-in), Sunshine waits for Hyprland and listens only on tailscale0. Not run on the Pi yet: Moonlight streaming (no Wayland capture in the VM) ⏳ |
+| `make pi4-image` → `result-izels-pi4-ext4` | ext4 | boot chain verified on the real Pi; an old `result-pi4-nas` is an older build without the features below: rebuild (`make pi4-image`) or use btrfs |
+| `make pi4-image-btrfs` → `result-izels-pi4-btrfs` | btrfs, zstd (compressed at build: 5.8 GB) | **recommended.** QEMU: 81/81 (2026-11-29): locked desktop, VNC, Bluetooth access + keyboard auto-pair, DisplayLink, MHS screen dashboard, VITURE driver, BitBox, audio, Wi-Fi, /home snapshots |
+| `nix build .#izels-pi4-image-btrfs-displaylink` | btrfs + DisplayLink | builds (evdi without pyevdi); see the full image for checks |
+| `make pi4-image-btrfs-full` → `result-izels-pi4-full` (`.#izels-pi4-image-full`) | btrfs + DisplayLink + Sunshine/Moonlight | QEMU: 71/71 (2026-11-29): everything in the btrfs image + evdi card, DisplayLinkManager starts/stays up (udev starts it on plug-in), Sunshine waits for Hyprland and listens only on tailscale0. Not run on the Pi yet: Moonlight streaming (no Wayland capture in the VM) ⏳ |
 
 Flash (card must be removable + unmounted; ~3 min):
 
@@ -202,7 +203,7 @@ Headphones are not in `autoPair` on purpose (it would keep reconnecting them awa
 
 ## Streaming (Sunshine host + Moonlight client)
 
-On `images.pi4-nas-btrfs-full`. Sunshine starts with your login, waits for Hyprland, and
+On `izels-pi4-image-full` (what the Pi runs). Sunshine starts with your login, waits for Hyprland, and
 accepts Moonlight through Tailscale (`pi4.streaming.sunshine.lan = true` also allows the local
 network, where Moonlight finds the Pi by itself; change the password first, see below).
 
@@ -440,7 +441,7 @@ head-mouse). From the **Z Fold 5**: plug the glasses straight into USB-C (video 
 adapter), Samsung **DeX** on the glasses, AVNC/Termux windows into the Pi, Bluetooth keyboard:
 the most cable-free big-screen setup. ⏳
 
-**Moonlight** (Android, on `pi4-nas-btrfs-full` with Sunshine): the Pi's desktop as video,
+**Moonlight** (Android, on `izels-pi4-image-full` with Sunshine): the Pi's desktop as video,
 touch + keyboard included; over Wi-Fi/Tailscale (Bluetooth is too slow for video). ⏳
 
 ## Phone access over Bluetooth (`modules/raspberry-pi/bt-access.nix`, on by default)

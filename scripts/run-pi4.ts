@@ -1,6 +1,6 @@
 #!/usr/bin/env -S deno run --allow-all --quiet
 /**
- * Test the pi4-nas system: in QEMU (before flashing) or on the real Pi over SSH.
+ * Test the izels-pi4 system: in QEMU (before flashing) or on the real Pi over SSH.
  *
  *   make run-pi4                         # static image checks + both VM tiers in parallel (exit 0/1)
  *   make run-pi4 ARGS="--ssh izels-pi4"       # same system checks + real-hardware ones (+ XR glasses), on the Pi (seconds)
@@ -1268,7 +1268,7 @@ async function main() {
   }
   let img = a.image;
   if (!img) {
-    const dir = "result-pi4-nas/sd-image";
+    const dir = "result-izels-pi4-ext4/sd-image"; // make pi4-image (was result-pi4-nas)
     const f = (await fsp.readdir(dir).catch(() => [] as string[])).filter((x) => x.endsWith(".img")).sort()[0];
     img = f ? path.join(dir, f) : "";
   }

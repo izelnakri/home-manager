@@ -87,34 +87,36 @@ decrypt-sample-secret-file: decrypt
 # deploy
 #   make update && nix run .nix run .#apps.nixinate.$1
 
-# --- Raspberry Pi 4 (pi4-nas) ------------------------------------------------
-# make pi4-image                  -> ./result-pi4-nas/sd-image/*.img (cross-built, uncompressed)
+# --- Raspberry Pi 4 (izels-pi4) ----------------------------------------------
+# make pi4-image                  -> ./result-izels-pi4-ext4/sd-image/*.img (uncompressed; built natively
+#                                    on an ARM machine like the Pi, cross-compiled on x86_64)
 # sudo make pi4-flash DEV=/dev/sdX -> write the built image to a *removable, unmounted* disk
 #                                    (no build here: don't run nix build as root)
 # make pi4-inspect                -> print partition table, extlinux.conf, config.txt of the image
-# make pi4-deploy                 -> nixinate: push the config to the running Pi over SSH
+# make pi4-deploy                 -> from x86_64: cross-build izels-pi4 and push it over SSH (nixinate)
+#                                    (on the Pi itself: sudo nixos-rebuild switch --flake .#izels-pi4)
 # make run-pi4 [ARGS=...]         -> test the image: static checks + 2 parallel QEMU VMs (raspi4b runs the real
 #                                    U-Boot -> extlinux -> kernel; virt A72x4/8G boots it to login + system checks)
-# make run-pi4 ARGS="--ssh pi4-nas.local" -> the same system checks + HDMI/Wi-Fi/RAM on the real Pi (seconds)
+# make run-pi4 ARGS="--ssh izels-pi4" -> the same system checks + HDMI/Wi-Fi/RAM on the real Pi (seconds)
 #   more ARGS: --tier uboot|system  --reboot  --full  --keep  --run 'CMD'  --password PW   (scripts/run-pi4.ts)
 # make pi4-check                  -> static image checks only (partition flag, bootcmd, extlinux, DTB): seconds
 # make pi4-vm [ARGS=--full]       -> interactive serial console (virt, or raspi4b with --full); Ctrl-A X quits
 #   (also: `deno run -A scripts/run-pi4.ts ...` with the tools on PATH)
-# ROOTFS=btrfs selects the btrfs-root image (images.pi4-nas-btrfs); default ext4. If you flash
-# btrfs, also set `pi4.rootFs = "btrfs";` in hosts/izels-pi4 before `make pi4-deploy`.
+# ROOTFS=btrfs selects the btrfs-root image (izels-pi4-image-btrfs); default ext4. The Pi runs the
+# full btrfs image (hosts/izels-pi4: pi4.rootFs = "btrfs"); if you flash ext4, set "ext4" there before deploying.
 ROOTFS ?= ext4
-# ROOTFS=btrfs-full: the btrfs image + DisplayLink + Sunshine/Moonlight (images.pi4-nas-btrfs-full).
-PI4_RESULT = $(if $(filter btrfs-full,$(ROOTFS)),result-pi4-nas-btrfs-full,$(if $(filter btrfs,$(ROOTFS)),result-pi4-nas-btrfs,result-pi4-nas))
+# ROOTFS=btrfs-full: the btrfs image + DisplayLink + Sunshine/Moonlight (izels-pi4-image-full).
+PI4_RESULT = $(if $(filter btrfs-full,$(ROOTFS)),result-izels-pi4-full,$(if $(filter btrfs,$(ROOTFS)),result-izels-pi4-btrfs,result-izels-pi4-ext4))
 PI4_IMG = $(wildcard $(PI4_RESULT)/sd-image/*.img)
 
 pi4-image:
-	nix build .#images.pi4-nas -o result-pi4-nas -L
+	nix build .#izels-pi4-image-ext4 -o result-izels-pi4-ext4 -L
 
 pi4-image-btrfs:
-	nix build .#images.pi4-nas-btrfs -o result-pi4-nas-btrfs -L
+	nix build .#izels-pi4-image-btrfs -o result-izels-pi4-btrfs -L
 
 pi4-image-btrfs-full:
-	nix build .#images.$(PI4_FULL_IMAGE) -o result-pi4-nas-btrfs-full -L
+	nix build .#izels-pi4-image-full -o result-izels-pi4-full -L
 
 pi4-flash:
 	@test -n "$(PI4_IMG)" || { echo "no $(ROOTFS) image, run: make pi4-image$(if $(filter btrfs btrfs-full,$(ROOTFS)),-$(ROOTFS),)"; exit 1; }
@@ -159,14 +161,14 @@ pi4-inspect:
 	rm -f /tmp/pi4-fw.img
 
 pi4-deploy:
-	nix run .#apps.nixinate.pi4-nas
+	nix run .#apps.nixinate.izels-pi4-cross
 
 pi4-check: pi4-image
 	nix run .#run-pi4 -- --static-only
 
 # --ssh needs no image, so skip the build then.
 run-pi4:
-	$(if $(findstring --ssh,$(ARGS)),,nix build .#images.pi4-nas -o result-pi4-nas -L)
+	$(if $(findstring --ssh,$(ARGS)),,nix build .#izels-pi4-image-ext4 -o result-izels-pi4-ext4 -L)
 	nix run .#run-pi4 -- $(ARGS)
 
 pi4-vm: pi4-image
@@ -182,8 +184,6 @@ pi4-vm: pi4-image
 # On the Pi itself (aarch64, KVM) the native set: the same VM tests + the real host config.
 PI4_ARM := $(filter aarch64 arm64,$(shell uname -m))
 PI4_SYSTEM = $(if $(PI4_ARM),aarch64-linux,x86_64-linux)
-# The full image: cross-built from x86 (pi4-nas), or built natively on an ARM machine (izels-pi4).
-PI4_FULL_IMAGE = $(if $(PI4_ARM),izels-pi4-btrfs-full,pi4-nas-btrfs-full)
 PI4_FAST_CHECKS_x86_64-linux = pi4-rust pi4-headset pi4-bt-keepalive pi4-services pi4-hotspot pi4-dashboard bt-access tailnet-sites
 PI4_FAST_CHECKS_aarch64-linux = pi4-headset pi4-bt-keepalive pi4-netd pi4-hotspot tailnet-sites pi4-host
 PI4_FAST_CHECKS = $(PI4_FAST_CHECKS_$(PI4_SYSTEM))
@@ -191,13 +191,13 @@ pi4-test-fast:
 	nix build $(foreach c,$(PI4_FAST_CHECKS),.#checks.$(PI4_SYSTEM).$(c)) --no-link -L --keep-going
 
 pi4-verify: pi4-test-fast
-	nix build .#images.$(PI4_FULL_IMAGE) -o result-pi4-nas-btrfs-full -L
+	nix build .#izels-pi4-image-full -o result-izels-pi4-full -L
 	@# The image's intermediate root filesystem (~3-6 GB) is garbage once the image exists: free it
 	@# (nix-store --delete refuses anything still referenced), or repeated runs fill the disk.
 	@for fs in /nix/store/*-btrfs-fs.img-*; do [ -e "$$fs" ] && [ -z "$$(nix-store -q --roots "$$fs")" ] && \
 	  nix-store --delete "$$fs" >/dev/null 2>&1 && echo "freed $$fs"; done; true
 	@# (no suspend mid-run: a sleeping laptop stalls the emulated boot and trips the timeouts)
 	systemd-inhibit --what=sleep:idle --why="make pi4-verify" \
-	  nix run .#run-pi4 -- --keep-going $(if $(FULL),,--boot-if-changed) $(ARGS) "$$(ls result-pi4-nas-btrfs-full/sd-image/*.img)"
+	  nix run .#run-pi4 -- --keep-going $(if $(FULL),,--boot-if-changed) $(ARGS) "$$(ls result-izels-pi4-full/sd-image/*.img)"
 
 .PHONY: pi4-image pi4-image-btrfs pi4-image-btrfs-full pi4-flash pi4-tailscale-key pi4-inspect pi4-deploy pi4-check run-pi4 pi4-vm pi4-test-fast pi4-verify

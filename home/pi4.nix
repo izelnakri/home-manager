@@ -3,7 +3,7 @@
 # now. Reuses the same files from static/ (tmux, colours, the `sd` scripts), so improving
 # them improves both machines.
 #
-# Wired in flake.nix (nixosConfigurations.pi4-nas, NixOS module: deploys + images build it).
+# Wired in flake.nix (pi4Modules: izels-pi4, izels-pi4-cross and the images build it).
 # Everything here is cross-compiled for the Pi, so: lean variants where a package drags in a
 # lot (brave without its Qt shim, nvim without Ruby/Python providers).
 { config, lib, pkgs, inputs, ... }:
