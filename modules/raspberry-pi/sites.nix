@@ -1,0 +1,60 @@
+# The Pi's web UIs under easy names on the tailnet (modules/tailnet-sites.nix explains how; one
+# Split DNS entry in the Tailscale admin console makes them work on every device):
+#   http://izels-pi4              start page
+#   http://dashboard.izels-pi4    status dashboard, same as the MHS screen   (also: status)
+#   http://desktop.izels-pi4      the Hyprland desktop in the browser (noVNC) (also: vnc)
+#   http://shell.izels-pi4        a terminal, with the normal login (ttyd)   (also: term)
+#   http://stream.izels-pi4       Sunshine: Moonlight pairing + settings      (also: sunshine)
+{ config, lib, pkgs, ... }:
+let
+  hotspot = config.pi4.hotspot.address or null; # remote.nix: "10.42.4.1/24"
+in
+{
+  imports = [ ../tailnet-sites.nix ];
+
+  tailnetSites = {
+    enable = true;
+    hotspotAddress = if hotspot == null then null else lib.head (lib.splitString "/" hotspot);
+    sites = {
+      dashboard = {
+        description = "Status dashboard: the same as the MHS screen, live";
+        aliases = [ "status" ];
+        upstream = "http://127.0.0.1:${toString config.pi4.dashboardWeb.port}";
+      };
+      shell = {
+        description = "A terminal in the browser: log in as on the console";
+        aliases = [ "term" ];
+        upstream = "http://127.0.0.1:${toString config.services.ttyd.port}";
+      };
+    } // lib.optionalAttrs (config.pi4.vnc.enable && config.pi4.vnc.websocketPort != null) {
+      desktop = {
+        description = "The desktop in the browser (noVNC): unlock with your password";
+        aliases = [ "vnc" ];
+        root = "${pkgs.novnc}/share/webapps/novnc";
+        # Connect at once, scale to the window, reconnect after a Hyprland restart.
+        index = "/vnc.html?autoconnect=true&reconnect=true&resize=scale&path=websockify";
+        websockets."/websockify" = "127.0.0.1:${toString config.pi4.vnc.websocketPort}";
+      };
+    } // lib.optionalAttrs config.pi4.streaming.sunshine.enable {
+      stream = {
+        description = "Sunshine: pair Moonlight, streaming settings";
+        aliases = [ "sunshine" ];
+        upstream = "https://127.0.0.1:47990";
+        insecureTls = true; # Sunshine's own self-signed certificate, on localhost
+      };
+    };
+  };
+
+  # The terminal: `login` (PAM: user + password, like the console), loopback only; the tailnet
+  # reaches it through Caddy as shell.izels-pi4.
+  services.ttyd = {
+    enable = true;
+    interface = "lo";
+    port = 7681;
+    writeable = true;
+    clientOptions = {
+      fontSize = "15";
+      titleFixed = "${config.networking.hostName} shell";
+    };
+  };
+}

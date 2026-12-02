@@ -34,6 +34,14 @@ in
       default = 5900;
       description = "VNC port on 127.0.0.1.";
     };
+    websocketPort = lib.mkOption {
+      type = lib.types.nullOr lib.types.port;
+      default = 5901;
+      description = ''
+        A second wayvnc on 127.0.0.1 speaking WebSocket: the desktop in a browser (noVNC,
+        http://desktop.izels-pi4 via modules/raspberry-pi/sites.nix). null: off.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -48,6 +56,19 @@ in
       startLimitIntervalSec = 0;
       serviceConfig = {
         ExecStart = "${wayvnc}/bin/wayvnc --render-cursor 127.0.0.1 ${toString cfg.port}";
+        Restart = "always";
+        RestartSec = 5;
+      };
+    };
+    # The same desktop for browsers (WebSocket). Its own control socket: two wayvncs run side by
+    # side; each only captures the screen while a client is connected.
+    systemd.user.services.wayvnc-web = lib.mkIf (cfg.websocketPort != null) {
+      description = "VNC over WebSocket for the Hyprland desktop (127.0.0.1, for noVNC)";
+      wantedBy = [ "default.target" ];
+      unitConfig.ConditionUser = cfg.user;
+      startLimitIntervalSec = 0;
+      serviceConfig = {
+        ExecStart = "${wayvnc}/bin/wayvnc --render-cursor --websocket --socket=%t/wayvncctl-web 127.0.0.1 ${toString cfg.websocketPort}";
         Restart = "always";
         RestartSec = 5;
       };

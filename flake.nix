@@ -237,9 +237,12 @@
         # NixOS VM tests run natively on the Pi too (it has KVM):
         pi4-netd = import ./tests/pi4-netd.nix { pkgs = armPkgs; inherit inputs; };
         pi4-hotspot = import ./tests/pi4-hotspot.nix { pkgs = armPkgs; inherit inputs; };
+        # *.izels-pi4 names: Split DNS + Caddy, a second VM resolving through the first
+        tailnet-sites = import ./tests/tailnet-sites.nix { pkgs = armPkgs; };
       };
       checks.x86_64-linux = {
         pi4-bt-keepalive = import ./tests/pi4-bt-keepalive.nix { pkgs = x86Pkgs; };
+        tailnet-sites = import ./tests/tailnet-sites.nix { pkgs = x86Pkgs; };
         pi4-rust = self.packages.x86_64-linux.pi4-rust;
         bt-access = import ./pkgs/pi4-rust/bt-access-test.nix { pkgs = x86Pkgs; };
         pi4-dashboard = import ./pkgs/pi4-rust/pi4-dashboard-test.nix { pkgs = x86Pkgs; };
