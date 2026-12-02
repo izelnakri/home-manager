@@ -1,0 +1,29 @@
+#!/usr/bin/env sh
+# Bluetooth for the status bar (herdr/tmux): connected devices, short names, battery when known.
+#   "BT JBL 80% Keyboard"   two devices; "BT on" nothing connected; "BT off"; nothing without an adapter
+command -v bluetoothctl >/dev/null 2>&1 || exit 0
+[ -d /sys/class/bluetooth ] && [ -n "$(ls /sys/class/bluetooth 2>/dev/null)" ] || exit 0
+
+if ! bluetoothctl show 2>/dev/null | grep -q "Powered: yes"; then
+	echo "BT off"
+	exit 0
+fi
+out="BT"
+devs=$(bluetoothctl devices Connected 2>/dev/null | awk '$1 == "Device" { print $2 }')
+if [ -z "$devs" ]; then
+	echo "BT on"
+	exit 0
+fi
+for mac in $devs; do
+	info=$(bluetoothctl info "$mac" 2>/dev/null)
+	# first word of the name: "JBL Tune Beam 2" -> JBL, "Bluetooth 5.1 Keyboard" -> Keyboard
+	name=$(printf '%s\n' "$info" | sed -n 's/^\s*Name: //p' | head -1)
+	case "$name" in
+		*[Kk]eyboard*) short=Keyboard ;;
+		*[Mm]ouse*) short=Mouse ;;
+		*) short=$(printf '%s' "$name" | awk '{ print $1 }') ;;
+	esac
+	bat=$(printf '%s\n' "$info" | sed -n 's/.*Battery Percentage:.*(\([0-9]*\)).*/\1/p' | head -1)
+	out="$out ${short:-$mac}${bat:+ $bat%}"
+done
+echo "$out"

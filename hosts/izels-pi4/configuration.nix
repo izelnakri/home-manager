@@ -63,7 +63,10 @@
   # boot.initrd.supportedFilesystems = [ "btrfs" ];
   # boot.supportedFilesystems = [ "btrfs" ];
 
-  nixpkgs.overlays = [
+  nixpkgs.overlays = lib.optionals (config.nixpkgs.buildPlatform.system != config.nixpkgs.hostPlatform.system) [
+    # Cross builds only (nixosConfigurations.pi4-nas and the images, from x86). Built on the Pi
+    # itself (nixosConfigurations.izels-pi4), p11-kit comes from the binary cache as is: this
+    # override would make the Pi rebuild everything that depends on it from source.
     # Was only in modules/build-raspberry-pi-image.nix; here so nixinate deploys share the
     # image's (cross-built, already in the store) closure instead of rebuilding from p11-kit up.
     # It also hits the build machine's native p11-kit (buildPackages). Scoping it to the cross
@@ -73,6 +76,7 @@
     (final: super: {
       p11-kit = super.p11-kit.overrideAttrs (_: { doCheck = false; doInstallCheck = false; });
     })
+  ] ++ [
     inputs.hyprland.overlays.hyprland-packages
     inputs.hyprland.overlays.hyprland-extras
 

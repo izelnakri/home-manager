@@ -125,6 +125,78 @@ let
       sed '1i DEVICE         ROUTE        RTT       APPS'
   '';
   pi4-dashboard = "${pkgs.callPackage ../../pkgs/pi4-rust { }}/bin/pi4-dashboard";
+
+  # Networks SSH accepts a password from (elsewhere: keys only). Yours by construction:
+  # Tailscale (authenticated devices), this Pi's own hotspot (its password), Bluetooth (paired
+  # phone), and the machine itself. Shared Wi-Fi (campus, cafés) can't try passwords.
+  net24 = a: "${lib.concatStringsSep "." (lib.take 3 (lib.splitString "." a))}.0/24";
+  btAddress = config.pi4.bluetooth.access.network.address or "10.44.0.1";
+  trustedNets = [ "100.64.0.0/10" "fd7a:115c:a1e0::/48" (net24 ip) (net24 btAddress) "127.0.0.0/8" "::1" ];
+
+  # `pi4-access`: every way into this Pi right now, with addresses and states (and the hotspot's
+  # QR code with `pi4-access qr`). The human-facing overview; pi4-links shows who's connected.
+  pi4-access = pkgs.writeShellApplication {
+    name = "pi4-access";
+    runtimeInputs = with pkgs; [ networkmanager iproute2 gawk gnugrep coreutils bluez config.services.tailscale.package pi4-links pi4-hotspot ];
+    text = ''
+      on() { if "$@" >/dev/null 2>&1; then echo on; else echo off; fi; }
+      v4() { ip -4 -o addr show "$1" 2>/dev/null | awk '{ sub("/.*", "", $4); print $4; exit }'; }
+      host=$(hostname)
+      ts=$(tailscale ip -4 2>/dev/null | head -1 || true)
+      wifi=$(nmcli -t -f ACTIVE,SSID dev wifi list --rescan no 2>/dev/null | awk -F: '$1 == "yes" { print $2; exit }')
+      lan=$(ip -4 -o route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }')
+      hot=$(on sh -c 'nmcli -t -f NAME connection show --active | grep -qx pi4-hotspot')
+      bt=$(bluetoothctl show 2>/dev/null | awk '/Powered:/ { p = $2 } /Discoverable:/ { d = $2 } END { print (p == "yes" ? "on" : "off") (d == "yes" ? ", visible: pair now" : "") }')
+      cat <<EOF
+    $host: ways in (password: Tailscale/hotspot/Bluetooth; elsewhere SSH keys only)
+
+      Tailscale   ''${ts:-down}    ssh / mosh izelnakri@$host   AVNC: SSH tunnel to $host, 127.0.0.1:5900
+                  Moonlight: $host   dev servers: http://$host:PORT   (any network, encrypted)
+      Wi-Fi/LAN   ''${wifi:+"$wifi" }''${lan:-not connected}   ssh izelnakri@$host.lan (keys)   join Wi-Fi: pi4-wifi
+      Hotspot     $hot   Wi-Fi "${cfg.ssid}" -> ${ip}: ssh/mosh/Moonlight/http   pi4-hotspot on|qr
+                  (turns itself on after 3 min without any network: pi4-net-fallback)
+      Bluetooth   $bt   phone: serial console "$host", or "Internet access" -> ssh izelnakri@${btAddress}
+                  pairing window: bt-visible
+      Screens     DisplayLink/HDMI: plug in any time   XR glasses: plug in, SUPER+G head-mouse
+
+    Connected now:
+    EOF
+      pi4-links | sed 's/^/  /'
+      if [ "''${1:-}" = qr ]; then pi4-hotspot qr; fi
+    '';
+  };
+
+  # Never unreachable: with no Wi-Fi/Ethernet for 3 minutes, the Pi opens its own hotspot (join it:
+  # Wi-Fi "izels-pi4", password: `pi4-hotspot` on the Bluetooth console). With nobody on it for
+  # 10 minutes it lets NetworkManager try the known Wi-Fi networks again for 2 minutes.
+  pi4-net-fallback = pkgs.writeShellApplication {
+    name = "pi4-net-fallback";
+    runtimeInputs = with pkgs; [ networkmanager gawk gnugrep coreutils pi4-hotspot ];
+    text = ''
+      online() { nmcli -t -f TYPE,STATE dev | grep -qE '^(wifi|ethernet):connected$'; }
+      hotspot() { nmcli -t -f NAME connection show --active | grep -qx pi4-hotspot; }
+      clients() { awk 'NR > 1 && $3 == "0x2" && $6 ~ /^wl/ && $1 ~ /^${lib.replaceStrings [ "." ] [ "\\." ] (lib.concatStringsSep "." (lib.take 3 (lib.splitString "." ip)))}\./' /proc/net/arp | wc -l; }
+      offline=0 idle=0
+      while true; do
+        sleep 30
+        if hotspot; then
+          if [ "$(clients)" -gt 0 ]; then idle=0; else idle=$((idle + 30)); fi
+          if [ $idle -ge 600 ]; then
+            echo "hotspot idle for 10 min: trying the known Wi-Fi networks"
+            pi4-hotspot off; idle=0; offline=-90 # 2 min to connect before falling back again
+          fi
+        elif online; then
+          offline=0
+        else
+          offline=$((offline + 30))
+          if [ $offline -ge 180 ]; then
+            echo "no network for 3 min: opening the hotspot"
+            pi4-hotspot on || true; offline=0 idle=0
+          fi
+        fi
+      done
+    '';
+  };
 in
 {
   options.pi4.hotspot = {
@@ -149,7 +221,30 @@ in
       message = "remote.nix's hotspot firewall rule is written for the iptables firewall";
     } ];
 
-    environment.systemPackages = [ pi4-hotspot pi4-links mosh-server ];
+    environment.systemPackages = [ pi4-hotspot pi4-links pi4-access mosh-server ];
+
+    systemd.services.pi4-net-fallback = {
+      description = "Open the Pi's own hotspot when it has no network (never unreachable)";
+      after = [ "NetworkManager.service" ];
+      wants = [ "NetworkManager.service" ];
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        ExecStart = lib.getExe pi4-net-fallback;
+        Restart = "always";
+        RestartSec = 30;
+      };
+    };
+
+    # SSH: keys everywhere; passwords only from your own links (trustedNets above).
+    services.openssh.settings = {
+      PasswordAuthentication = false;
+      KbdInteractiveAuthentication = false;
+    };
+    services.openssh.extraConfig = ''
+      Match Address ${lib.concatStringsSep "," trustedNets}
+        PasswordAuthentication yes
+        KbdInteractiveAuthentication yes
+    '';
 
     # mosh: UDP 60000-61000 (as NixOS's programs.mosh opens them), after an SSH login.
     networking.firewall.allowedUDPPortRanges = [ { from = 60000; to = 61000; } ];

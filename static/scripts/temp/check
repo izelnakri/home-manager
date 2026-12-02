@@ -1,0 +1,14 @@
+#!/usr/bin/env sh
+# CPU temperature for the status bar (herdr/tmux): "47C", "82C HOT" (the Pi 4 slows itself down
+# from ~80C), plus "LOW-V" when the Pi's supply voltage dropped (bad power supply or cable).
+# Linux; prints nothing where there's no thermal sensor.
+t=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null) || exit 0
+c=$((t / 1000))
+out="${c}C"
+[ "$c" -ge 80 ] && out="$out HOT"
+for h in /sys/class/hwmon/hwmon*; do
+	if [ "$(cat "$h/name" 2>/dev/null)" = rpi_volt ] && [ "$(cat "$h/in0_lcrit_alarm" 2>/dev/null)" = 1 ]; then
+		out="$out LOW-V"
+	fi
+done
+echo "$out"

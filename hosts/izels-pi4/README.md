@@ -6,6 +6,21 @@ sshd, sudo, NetworkManager without sudo, root expanded to the full card.
 
 Login: `izelnakri` / `testing` (temporary — change with `passwd`). Root has the same password.
 
+## Maintaining the Pi from the Pi (no other computer needed)
+
+The repo lives on the Pi (`~/.config/home-manager`, push/pull to GitHub with the Pi's own key).
+Change a `.nix` file, then:
+```
+sudo nixos-rebuild switch --flake ~/.config/home-manager#izels-pi4
+```
+`izels-pi4` is the same configuration as the image, built **on the Pi**: aarch64 packages come
+prebuilt from cache.nixos.org, only this repo's customisations compile (the Hyprland stack,
+Sunshine, PipeWire, the Rust tools). The first build takes a few hours; after that a change
+takes minutes. A changed kernel/initrd applies at the next reboot (`nixos-rebuild boot` +
+`sudo reboot` to do both at once). `pi4-nas` is the same Pi cross-built on an x86_64 machine
+with Nix (`make pi4-image-btrfs-full`, `make pi4-flash`): only needed for a new SD card image.
+Hot during long builds (80C+ is normal under full load; a heatsink/fan helps): the bar shows it.
+
 ## Images
 
 | Image | Root FS | Status |
@@ -154,6 +169,17 @@ with gcc/make/rg/fd/unzip for them and nix-ld for mason's binaries), **pass**, *
 pass: once, import your GPG key (`gpg --import`) and clone your store to `~/.password-store`. It reuses the files in `static/`, so improving one improves
 both machines; the omnibook's `users/izelnakri/default.nix` is unchanged.
 
+**Terminal: alacritty → herdr** (`home/pi4.nix`): the omnibook's alacritty and herdr configs,
+plus on the Pi:
+- **Dev layout** (the omnibook tmux session's 2x2 grid, top-left zoomed: `prefix+z` shows all
+  four): built by itself when herdr starts fresh; in any new tab `prefix+alt+4` (or
+  `herdr-dev-layout`). Prefix is `C-a`, like tmux.
+- **Bottom bar** (the tmux status line, as herdr status entries, refreshed every 5–60 s):
+  `WIFI <network> <signal>% TS` (or `HOTSPOT <n>`) · `BT <devices + battery>` · disk · CPU ·
+  temperature (`HOT` from 80C, `LOW-V` = weak power supply) · memory · zoom · date. Each is a
+  script in `static/scripts/<name>/check` (shared with the omnibook's tmux bar).
+- zsh: **Ctrl+F** takes the grey suggestion, **Ctrl+K/J** search history by what's typed.
+
 Diagnostics, one script per area (`static/scripts/diag/`, plain bash: the Pi, Limbo on the
 Quest, the laptop):
 
@@ -199,6 +225,20 @@ ports publicly, and campus networks don't forward ports anyway); Tailscale is th
 
 (`modules/raspberry-pi/remote.nix`; ✅ `checks.x86_64-linux.pi4-hotspot`: a virtual phone joins
 the hotspot, gets DHCP, reaches SSH + a dev server, shows in `pi4-links`.)
+
+**`pi4-access`** prints every way in right now (Tailscale, Wi-Fi/LAN, hotspot, Bluetooth,
+screens) with the current addresses and states, then who's connected; `pi4-access qr` adds
+the hotspot's join QR code. Works on the Bluetooth serial console too.
+
+**Never unreachable:** without Wi-Fi/Ethernet for 3 minutes the Pi opens its own hotspot
+(`pi4-net-fallback`); with nobody on it for 10 minutes it tries your known Wi-Fi networks again.
+Its password: `pi4-hotspot` (Bluetooth console or any session). So from a new place: open the
+Bluetooth serial console → `pi4-wifi` to join the local Wi-Fi, or join "izels-pi4" directly.
+
+**SSH passwords only over your own links:** Tailscale, the Pi's hotspot, Bluetooth, the Pi
+itself. On any other network (shared Wi-Fi, campus, cafés) SSH takes keys only, so nobody
+there can try passwords. From your devices just use `izels-pi4` (Tailscale) or add a key
+(`ssh-copy-id izelnakri@izels-pi4`).
 
 **Routes, fastest first.** Every device picks one; the Pi's screen and `pi4-links` show which:
 
@@ -271,6 +311,10 @@ mode). The Pi 4 has no USB-C video output, so use VITURE's **HDMI to USB-C Adapt
 micro-HDMI→HDMI from the Pi's HDMI0 port into the adapter, and its **USB-A plug into a Pi USB port**
 (power + the USB data link for head tracking, brightness, SBS). Generic HDMI→USB-C adapters give
 video only. Hyprland uses whatever output is connected at its preferred mode; no config needed.
+Through a **DisplayLink adapter** too (its HDMI out → the same VITURE adapter, the adapter's
+USB-A into the Pi): plug-and-play either way. `pi4-display-watch` (started with the session)
+sees the glasses arrive, gives them 1920x1080 at their best refresh (up to 120 Hz), puts them
+right of other screens and shows a notification (SUPER+G for head tracking).
 
 Head tracking: XRLinuxDriver (wheaney, official VITURE collaboration; prebuilt aarch64 + VITURE's
 closed SDK) runs as a user service and **starts off**: `SUPER+G` / `xr-glasses mouse` = head moves

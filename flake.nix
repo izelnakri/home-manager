@@ -303,6 +303,19 @@
           ];
           specialArgs = { inherit inputs; };
         };
+
+        # The same Pi, built ON the Pi (no x86 machine needed):
+        #   sudo nixos-rebuild switch --flake ~/.config/home-manager#izels-pi4
+        # Same modules as pi4-nas + what the flashed full image adds. aarch64 packages come
+        # prebuilt from cache.nixos.org; only local customisations compile. (pi4-nas stays the x86
+        # cross build, for images.)
+        izels-pi4 = nixpkgs.lib.nixosSystem {
+          system = "aarch64-linux";
+          modules = [
+            { nixpkgs.hostPlatform = "aarch64-linux"; nixpkgs.overlays = [ overlay-unstable ]; }
+          ] ++ pi4Modules ++ [ pi4FullModule ];
+          specialArgs = { inherit inputs; };
+        };
       };
 
         # Fairphone 6 / 6+ AArch64 NixOS userspace scaffold.

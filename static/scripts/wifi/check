@@ -1,0 +1,30 @@
+#!/usr/bin/env sh
+# Network for the status bar (herdr/tmux): "WIFI Moris_2.4GHz 62% TS" / "HOTSPOT 2" / "NET off".
+#   WIFI <ssid> <signal%>   the joined Wi-Fi (NetworkManager); "!" after the signal when weak
+#   HOTSPOT <n>             this machine runs its own hotspot (pi4-hotspot) with n devices on it
+#   TS                      Tailscale is up (izels-pi4 reachable from your other devices)
+# Linux + NetworkManager; prints nothing where there's no nmcli (macOS).
+command -v nmcli >/dev/null 2>&1 || exit 0
+
+out=""
+if nmcli -t -f NAME connection show --active 2>/dev/null | grep -qx pi4-hotspot; then
+	n=$(awk 'NR > 1 && $3 == "0x2" && $6 ~ /^wl/' /proc/net/arp 2>/dev/null | wc -l)
+	out="HOTSPOT $n"
+else
+	line=$(nmcli -t -f ACTIVE,SSID,SIGNAL dev wifi list --rescan no 2>/dev/null | grep '^yes:' | head -1)
+	if [ -n "$line" ]; then
+		sig=${line##*:}
+		ssid=${line#yes:}; ssid=${ssid%:*}
+		[ ${#ssid} -gt 18 ] && ssid="$(printf '%.17s' "$ssid")~"
+		weak=""; [ "${sig:-0}" -lt 30 ] && weak="!"
+		out="WIFI $ssid $sig%$weak"
+	elif nmcli -t -f TYPE,STATE dev 2>/dev/null | grep -q '^ethernet:connected'; then
+		out="ETH"
+	else
+		out="NET off"
+	fi
+fi
+if command -v tailscale >/dev/null 2>&1 && tailscale status --peers=false >/dev/null 2>&1; then
+	out="$out TS"
+fi
+echo "$out"

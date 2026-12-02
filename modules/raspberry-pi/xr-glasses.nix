@@ -33,6 +33,40 @@ let
       *)        echo "usage: xr-glasses mouse|joystick|off|status|recenter|log" >&2; exit 2;;
     esac
   '';
+  # Plug-and-play glasses on any output: the Pi's HDMI, or a DisplayLink adapter's HDMI (both
+  # through VITURE's HDMI → USB-C adapter: the glasses only take USB-C DisplayPort video, which
+  # the Pi has no port for). Hyprland announces new screens on its event socket; when one is
+  # named like XR glasses, it gets 1920x1080 at the highest refresh it offers (VITURE One: up to
+  # 120 Hz), goes right of the other screens, and a notification says how to start head tracking.
+  # Started with the session (hosts/izels-pi4/files/hyprland.lua).
+  pi4-display-watch = pkgs.writeShellApplication {
+    name = "pi4-display-watch";
+    runtimeInputs = with pkgs; [ socat jq coreutils gnugrep ];
+    text = ''
+      sock="''${XDG_RUNTIME_DIR:?}/hypr/''${HYPRLAND_INSTANCE_SIGNATURE:?}/.socket2.sock"
+      glasses() {
+        name=$1
+        mode=$(hyprctl monitors all -j | jq -r --arg n "$name" '
+          .[] | select(.name == $n) | .availableModes[]
+          | select(startswith("1920x1080@")) | sub("Hz$"; "")' |
+          sort -t@ -k2 -n -r | awk -F@ '$2 <= 121 { print; exit }')
+        mode=''${mode:-1920x1080@60}
+        hyprctl eval "hl.monitor({ output = '$name', mode = '$mode', position = 'auto-right', scale = 1 })" >/dev/null
+        hyprctl notify 1 10000 0 "XR glasses on $name ($mode). SUPER+G: head moves the mouse, xr-glasses off: stop" >/dev/null
+        echo "glasses on $name: $mode"
+      }
+      # Already connected when the session starts:
+      hyprctl monitors all -j | jq -r '.[] | select(.description | test("viture|xreal|rokid|rayneo"; "i")) | .name' |
+        while read -r n; do glasses "$n"; done
+      socat -U - "UNIX-CONNECT:$sock" | while IFS= read -r line; do
+        case "$line" in
+          monitoraddedv2'>>'*)
+            rest=''${line#*>>}; rest=''${rest#*,}; name=''${rest%%,*}; desc=''${rest#*,}
+            if printf '%s' "$desc" | grep -qiE 'viture|xreal|rokid|rayneo'; then glasses "$name"; fi ;;
+        esac
+      done
+    '';
+  };
 in
 {
   options.pi4.xrGlasses = {
@@ -45,7 +79,7 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ xr-driver xr-glasses pkgs.usbutils ];
+    environment.systemPackages = [ xr-driver xr-glasses pkgs.usbutils pi4-display-watch ];
     # USB/hidraw access for the logged-in user (uaccess), and uinput for the virtual mouse/joystick.
     services.udev.packages = [ xr-driver ];
     boot.kernelModules = [ "uinput" ];

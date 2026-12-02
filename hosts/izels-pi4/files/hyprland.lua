@@ -138,5 +138,7 @@ hl.on("hyprland.start", function()
 	-- pi4: virtual output when no monitor is connected, then lock (pi4.desktop.alwaysOn: the
 	-- session starts at boot by autologin, so it must start locked)
 	hl.exec_cmd("command -v pi4-session-start >/dev/null && pi4-session-start")
+	-- pi4: XR glasses plug-and-play on any output (pi4.xrGlasses: modules/raspberry-pi/xr-glasses.nix)
+	hl.exec_cmd("command -v pi4-display-watch >/dev/null && pi4-display-watch")
 	hl.exec_cmd("alacritty") -- a terminal (herdr) ready behind the lock screen
 end)

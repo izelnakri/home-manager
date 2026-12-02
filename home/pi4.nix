@@ -32,8 +32,84 @@ let
       altDigit = b: (b.mods or "") == "Alt" && builtins.match "Key[1-9]" (b.key or "") != null;
     in
     (pkgs.formats.toml { }).generate "alacritty.toml" (omnibook // {
-      terminal = omnibook.terminal // { shell = { program = "herdr"; args = [ ]; }; };
+      terminal = omnibook.terminal // { shell = { program = lib.getExe herdr-start; args = [ ]; }; };
       keyboard.bindings = lib.filter (b: !(runsTmux b || altDigit b)) omnibook.keyboard.bindings;
+    });
+
+  herdr = pkgs.callPackage ../pkgs/herdr-bin.nix { }; # 0.9.3 (the omnibook's version), official static binary
+
+  # The omnibook tmux session's layout ("main": tmux.conf's new-session block), in herdr: the
+  # current tab becomes a 2x2 grid, top row and left column larger, the top-left pane zoomed
+  # (prefix+z shows all four). Only in a tab with a single pane: it never rearranges your work.
+  herdr-dev-layout = pkgs.writeShellApplication {
+    name = "herdr-dev-layout";
+    runtimeInputs = [ herdr pkgs.jq ];
+    text = ''
+      cur=$(herdr pane current | jq -r '.result.pane.pane_id // .result.pane_id')
+      tab=$(herdr pane current | jq -r '.result.pane.tab_id // .result.tab_id')
+      n=$(herdr pane list | jq --arg t "$tab" '[.result.panes[] | select(.tab_id == $t)] | length')
+      if [ "$n" != 1 ]; then
+        echo "this tab already has $n panes: new tab first (prefix+c / Alt+t)" >&2
+        exit 0
+      fi
+      id() { jq -r '.result.pane.pane_id // .result.pane_id'; }
+      bottom=$(herdr pane split --pane "$cur" --direction down --ratio 0.6 --no-focus | id)
+      herdr pane split --pane "$cur" --direction right --ratio 0.55 --no-focus >/dev/null
+      herdr pane split --pane "$bottom" --direction right --ratio 0.5 --no-focus >/dev/null
+      herdr pane zoom --pane "$cur" >/dev/null
+    '';
+  };
+
+  # alacritty's shell: herdr, and when that starts a *new* herdr server, the dev layout in its
+  # first tab, like tmux's `new-session` did. Attaching to a running server changes nothing.
+  herdr-start = pkgs.writeShellApplication {
+    name = "herdr-start";
+    runtimeInputs = [ herdr herdr-dev-layout pkgs.coreutils ];
+    text = ''
+      if ! herdr tab list >/dev/null 2>&1; then
+        (
+          for _ in $(seq 100); do sleep 0.1; herdr tab list >/dev/null 2>&1 && break; done
+          sleep 0.5
+          herdr-dev-layout
+        ) >/dev/null 2>&1 &
+      fi
+      exec herdr "$@"
+    '';
+  };
+
+  # herdr on the Pi = the omnibook's config.toml (static/.config/herdr) + the tmux status bar,
+  # rebuilt with herdr's own status entries (bottom tab bar, right side, every N seconds), and a
+  # key for the dev layout. Plain text: herdr colours the bar from the terminal's palette.
+  herdrToml =
+    let
+      omnibook = builtins.fromTOML (builtins.readFile ../static/.config/herdr/config.toml);
+      check = name: secs: {
+        type = "command";
+        command = "sh ${config.home.homeDirectory}/scripts/${name}/check";
+        interval_seconds = secs;
+        timeout_seconds = 3;
+      };
+    in
+    (pkgs.formats.toml { }).generate "herdr-config.toml" (lib.recursiveUpdate omnibook {
+      ui.tab_bar_position = "bottom";
+      ui.tab_bar_right = [
+        (check "wifi" 10) # WIFI <ssid> <signal%> TS | HOTSPOT n
+        (check "bluetooth" 15) # BT JBL 80% Keyboard
+        (check "disk" 60) # the omnibook's tmux bar from here on: disk, cpu, mem
+        (check "cpu" 5)
+        (check "temp" 10) # 52C (HOT from 80C, LOW-V: power supply)
+        (check "memory" 10)
+        { type = "zoom"; }
+        { type = "datetime"; format = "%a %d, %m.%y %H:%M"; } # tmux bar's date
+      ];
+      keys.command = omnibook.keys.command ++ [
+        {
+          key = "prefix+alt+4";
+          type = "shell";
+          command = lib.getExe herdr-dev-layout;
+          description = "dev layout: 2x2 grid (tmux main)";
+        }
+      ];
     });
 in
 {
@@ -49,13 +125,15 @@ in
     "scripts".source = ../static/scripts;
   };
   xdg.configFile."tmux/theme.conf".text = withColors ../static/.config/tmux/theme.conf;
-  # herdr: the omnibook's config as is (a read-only copy: herdr's Settings UI saves on the
-  # omnibook, where it's the repo file). Popups need lazygit/systemctl-tui/bluetui/wifui (below).
-  xdg.configFile."herdr/config.toml".source = ../static/.config/herdr/config.toml;
+  # herdr: the omnibook's config + the Pi's status bar and dev-layout key (herdrToml above; a
+  # read-only copy: edit static/.config/herdr/config.toml or herdrToml, then rebuild).
+  # Popups need lazygit/systemctl-tui/bluetui/wifui (below).
+  xdg.configFile."herdr/config.toml".source = herdrToml;
   xdg.configFile."alacritty/alacritty.toml".source = alacrittyToml;
 
   home.packages = with pkgs; [
-    (callPackage ../pkgs/herdr-bin.nix { }) # herdr 0.9.3 (the omnibook's version), official static binary
+    herdr # 0.9.3 (the omnibook's version), official static binary
+    herdr-dev-layout # the tmux 2x2 layout in the current tab (also prefix+alt+4)
     # herdr's popups (prefix+alt+g/s/b/w): prebuilt from the binary cache, wifui from pkgs/
     cached.lazygit
     cached.systemctl-tui
@@ -200,6 +278,13 @@ in
           source ${pkgs.zsh-autosuggestions}/share/zsh-autosuggestions/zsh-autosuggestions.zsh
           source ${pkgs.zsh-syntax-highlighting}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
           autoload edit-command-line; zle -N edit-command-line; bindkey '^e' edit-command-line
+          # Ctrl+F takes the grey suggestion, as on the omnibook (zsh-vi-mode keeps emacs'
+          # forward-char there; plain viins has nothing on ^F). Ctrl+K/J: history search by
+          # what's typed, also the omnibook's.
+          bindkey -M viins '^F' autosuggest-accept
+          bindkey -M vicmd '^F' autosuggest-accept
+          bindkey -M viins '^K' up-line-or-search
+          bindkey -M viins '^J' down-line-or-search
         fi
       '';
     };
