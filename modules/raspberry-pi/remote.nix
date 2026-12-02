@@ -143,9 +143,9 @@ let
       on() { if "$@" >/dev/null 2>&1; then echo on; else echo off; fi; }
       v4() { ip -4 -o addr show "$1" 2>/dev/null | awk '{ sub("/.*", "", $4); print $4; exit }'; }
       host=$(hostname)
-      ts=$(tailscale ip -4 2>/dev/null | head -1 || true)
-      wifi=$(nmcli -t -f ACTIVE,SSID dev wifi list --rescan no 2>/dev/null | awk -F: '$1 == "yes" { print $2; exit }')
-      lan=$(ip -4 -o route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }')
+      ts=$(timeout 3 tailscale ip -4 2>/dev/null | head -1 || true)
+      wifi=$(timeout 3 nmcli -t -f ACTIVE,SSID dev wifi list --rescan no 2>/dev/null | awk -F: '$1 == "yes" { print $2; exit }' || true)
+      lan=$(ip -4 -o route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }' || true)
       # pi4-netd's view: "share <ch> ...", "fallback - ...", "radio - ...", "off <why> ...".
       netd=$(cat /run/pi4-netd/state 2>/dev/null || echo "off - pi4-netd not running")
       hot=$(cut -d' ' -f3- <<<"$netd")
@@ -154,7 +154,7 @@ let
         fallback*|radio*) hot="ON: $hot" ;;
         *) hot="off: $hot" ;;
       esac
-      bt=$(bluetoothctl show 2>/dev/null | awk '/Powered:/ { p = $2 } /Discoverable:/ { d = $2 } END { print (p == "yes" ? "on" : "off") (d == "yes" ? ", visible: pair now" : "") }')
+      bt=$(timeout 3 bluetoothctl show 2>/dev/null | awk '/Powered:/ { p = $2 } /Discoverable:/ { d = $2 } END { print (p == "yes" ? "on" : "off") (d == "yes" ? ", visible: pair now" : "") }' || true)
       cat <<EOF
     $host: ways in, lowest latency first (password: Tailscale/hotspot/Bluetooth; elsewhere SSH keys only)
 
@@ -170,7 +170,7 @@ let
 
     Connected now:
     EOF
-      pi4-links | sed 's/^/  /'
+      timeout 15 pi4-links | sed 's/^/  /' || true
       if [ "''${1:-}" = qr ]; then pi4-hotspot qr; fi
     '';
   };
@@ -239,6 +239,17 @@ in
     # The hotspot alongside Wi-Fi lives on its own interface, run by hostapd + dnsmasq (pi4-netd):
     # NetworkManager must leave it alone (it would try to join Wi-Fi networks on it).
     networking.networkmanager.unmanaged = [ "interface-name:uap0" ];
+    # NixOS restarts wpa_supplicant whenever a Wi-Fi interface appears or goes (wpa_supplicant.nix,
+    # meant for setups without NetworkManager). For uap0 that drops the Wi-Fi uplink every time the
+    # hotspot starts or stops, and pi4-netd then takes the hotspot down again: a loop.
+    # NetworkManager adds interfaces over D-Bus itself, so uap0 skips that restart: a later "="
+    # replaces its RUN list (only other entry: IPv6 temporary addresses, unused on the hotspot).
+    # DEVTYPE can't be relabelled to dodge the rule for every adapter (udevadm verify refuses), so
+    # plugging a USB Wi-Fi adapter in or out still costs the uplink one quick reconnect.
+    # (tests/pi4-netd.nix checks the uplink stays up while the hotspot comes and goes.)
+    services.udev.extraRules = lib.mkAfter ''
+      ACTION=="add|remove", SUBSYSTEM=="net", KERNEL=="uap0", RUN="${pkgs.coreutils}/bin/true"
+    '';
     # Its devices reach the internet through whatever the Pi uses (Wi-Fi/Ethernet): NAT.
     networking.nat = {
       enable = true;

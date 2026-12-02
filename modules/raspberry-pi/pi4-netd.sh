@@ -39,6 +39,9 @@ refused() { [ -e "$state_dir/refused-$1" ] && [ $(( $(date +%s) - $(cat "$state_
 share_pid() { cat "$state_dir/hostapd.pid" 2>/dev/null; }
 share_chan() { cat "$state_dir/share-chan" 2>/dev/null; }
 share_running() { p=$(share_pid); [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+# Anything left of it (hostapd can die on its own when the uplink switches channel: uap0 and
+# dnsmasq stay behind).
+share_present() { share_running || [ -e "$state_dir/dnsmasq.pid" ] || ip link show "$ap_if" >/dev/null 2>&1; }
 
 share_down() {
   for f in hostapd dnsmasq; do
@@ -57,8 +60,11 @@ share_up() {
   if ! ip link show "$ap_if" >/dev/null 2>&1; then
     iw dev "$wif" interface add "$ap_if" type __ap || return 1
     # Its own MAC (locally administered), or the chip/clients mix it up with the uplink.
+    # Uplink already locally administered (02:..., USB sticks, virtual radios)? Flip its last bit instead.
     mac=$(cat "/sys/class/net/$wif/address")
-    ip link set "$ap_if" address "02:${mac#*:}" 2>/dev/null
+    ap_mac="02:${mac#*:}"
+    if [ "$ap_mac" = "$mac" ]; then ap_mac=$(printf '%s%02x' "${mac%:*}:" $(( 0x${mac##*:} ^ 1 ))); fi
+    ip link set "$ap_if" address "$ap_mac" 2>/dev/null
   fi
   if [ "$ch" -le 14 ]; then mode=g; else mode=a; fi
   cat > "$state_dir/hostapd.conf" <<EOF
@@ -77,8 +83,13 @@ wpa_passphrase=$psk
 EOF
   ip addr replace "$addr" dev "$ap_if"
   hostapd -B -P "$state_dir/hostapd.pid" "$state_dir/hostapd.conf" >"$state_dir/hostapd.log" 2>&1 || {
-    say "channel $ch refused for a hotspot: $(tail -2 "$state_dir/hostapd.log" | tr '\n' ' ')"
-    date +%s > "$state_dir/refused-$ch"; share_down; return 1; }
+    why=$(tail -3 "$state_dir/hostapd.log" | tr '\n' ' ')
+    # Only the channel itself (DFS radar channel, country rules) is remembered for 30 min;
+    # anything else is retried on the next round.
+    if grep -qiE 'not allowed|dfs|no-ir|no IR|disabled channel|could not select hw_mode|channel .* not' "$state_dir/hostapd.log"; then
+      say "channel $ch refused for a hotspot: $why"; date +%s > "$state_dir/refused-$ch"
+    else say "hotspot failed to start on channel $ch (retrying): $why"; fi
+    share_down; return 1; }
   ip link set "$ap_if" up
   dnsmasq --pid-file="$state_dir/dnsmasq.pid" --conf-file=/dev/null --interface="$ap_if" --bind-dynamic \
     --except-interface=lo --dhcp-range="$prefix.10,$prefix.200,255.255.255.0,12h" \
@@ -97,20 +108,20 @@ while true; do
     # Wi-Fi uplink: hotspot alongside it when that costs nothing.
     offline=0; ch=$(chan_of "$freq")
     if [ "$freq" -lt 5000 ] && [ "${ALLOW_24:-0}" != 1 ]; then
-      share_running && { say "Wi-Fi moved to 2.4 GHz: hotspot off (protects Bluetooth)"; share_down; }
+      share_present && { say "Wi-Fi moved to 2.4 GHz: hotspot off (protects Bluetooth)"; share_down; }
       setstate "off 2.4GHz uplink on 2.4 GHz (Bluetooth's band): hotspot off"
     elif refused "$ch"; then
-      share_running && share_down
+      share_present && share_down
       setstate "off $ch the chip refuses a hotspot on channel $ch (DFS/country rules)"
     elif share_running && [ "$(share_chan)" = "$ch" ]; then
       setstate "share $ch alongside the Wi-Fi, sharing its internet"
     else
-      share_running && { say "Wi-Fi changed channel: moving the hotspot to $ch"; share_down; }
+      share_present && { say "Wi-Fi changed channel: moving the hotspot to $ch"; share_down; }
       if share_up "$wif" "$ch"; then setstate "share $ch alongside the Wi-Fi, sharing its internet"
       else setstate "off $ch hotspot refused on channel $ch"; fi
     fi
   else
-    share_running && share_down
+    share_present && share_down
     if fallback_on; then
       # Our own hotspot holds the radio: Ethernet keeps it; otherwise retry Wi-Fi when idle.
       n=$(awk -v p="$prefix." 'NR > 1 && $3 == "0x2" && index($1, p) == 1' /proc/net/arp | wc -l)

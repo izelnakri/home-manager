@@ -33,7 +33,7 @@ pkgs.testers.runNixOSTest {
     router, phone = "ip netns exec router", "ip netns exec phone"
     machine.wait_for_unit("NetworkManager.service")
     machine.succeed("modprobe mac80211_hwsim radios=3")
-    machine.wait_until_succeeds("nmcli -t -f DEVICE,STATE dev | grep -q '^wlan0:disconnected'", timeout=30)
+    machine.wait_until_succeeds("nmcli -t -f DEVICE dev | grep -qx wlan0", timeout=60) # (pi4-netd may already run its fallback hotspot on it)
     for ns, dev in (("router", "wlan1"), ("phone", "wlan2")):
         phy = machine.succeed(f"cat /sys/class/net/{dev}/phy80211/name").strip()
         machine.succeed(f"ip netns add {ns} && iw phy {phy} set netns name {ns} && ip netns exec {ns} ip link set lo up")
@@ -60,7 +60,11 @@ pkgs.testers.runNixOSTest {
         machine.wait_until_succeeds("ip -4 addr show wlan0 | grep -q 'inet 192.168.50.'", timeout=60)
 
     with subtest("hotspot ALONGSIDE the Wi-Fi, same channel, internet shared"):
-        machine.wait_until_succeeds("grep -q '^share 36' /run/pi4-netd/state", timeout=60)
+        try:
+            machine.wait_until_succeeds("grep -q '^share 36' /run/pi4-netd/state", timeout=60)
+        except Exception:
+            print(machine.execute("cat /run/pi4-netd/state; systemctl status pi4-netd --no-pager; journalctl -u pi4-netd --no-pager | tail -40; iw dev; iw dev wlan0 link; iw list | grep -A4 'valid interface combinations'; cat /run/pi4-netd/hostapd.log")[1])
+            raise
         print(state())
         machine.succeed("iw dev uap0 info | grep -q 'type AP'")
         machine.succeed("iw dev uap0 info | grep -q 'channel 36'")

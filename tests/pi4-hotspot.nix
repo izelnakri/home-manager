@@ -52,6 +52,10 @@ pkgs.testers.runNixOSTest {
         phy = machine.succeed("cat /sys/class/net/wlan1/phy80211/name").strip()
         machine.succeed(f"ip netns add phone && iw phy {phy} set netns name phone")
         machine.succeed(f"{phone} ip link set lo up")
+        # The radio leaving restarts wpa_supplicant (NixOS's udev rule, like unplugging a USB
+        # adapter): wait until NetworkManager has wlan0 back.
+        machine.sleep(2)
+        machine.wait_until_succeeds("systemctl is-active -q wpa_supplicant && nmcli -t -f DEVICE,STATE dev | grep -Eq '^wlan0:(disconnected|connected)'", timeout=30)
 
     with subtest("pi4-hotspot on, as the user (no root): an access point at 10.42.4.1"):
         out = machine.succeed("su izelnakri -c 'pi4-hotspot on' 2>&1")
