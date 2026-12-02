@@ -134,6 +134,24 @@ in
         }) cfg.sites;
     };
 
+    # Caddy's upstream unit says Requires=network-online.target: every boot would then wait for
+    # (and without Wi-Fi, time out on) NetworkManager-wait-online. Caddy listens on all addresses
+    # and proxies to local services: it needs no network to start. A drop-in can't remove a
+    # dependency (systemd ignores an empty Requires= for those), so: the same package, with its
+    # unit file minus that line (no rebuild). Caught by checks.*.pi4-host.
+    services.caddy.package = lib.mkDefault (pkgs.symlinkJoin {
+      name = "caddy-${pkgs.caddy.version}";
+      paths = [ pkgs.caddy ];
+      postBuild = ''
+        unit=$out/lib/systemd/system/caddy.service
+        rm "$unit"
+        sed -e '/^Requires=network-online\.target$/d' -e 's/ network-online\.target//' \
+          ${pkgs.caddy}/lib/systemd/system/caddy.service > "$unit"
+      '';
+      meta.mainProgram = "caddy";
+      inherit (pkgs.caddy) version;
+    });
+
     # DNS for *.<domain>, on the tailnet address only (Split DNS sends those lookups here).
     systemd.services.tailnet-sites-dns = {
       description = "DNS for *.${cfg.domain} on ${cfg.interface} (tailnet Split DNS)";

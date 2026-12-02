@@ -47,5 +47,11 @@
   # device-specific kernel and matching DTBs, which are not integrated yet.
   hardware.enableRedistributableFirmware = true;
 
+  # PLACEHOLDERS so the system closure evaluates and builds (README: "Flake target"). The real
+  # root partition and boot chain come with the device integration (fp6-img audit, README
+  # "Required next work"); replace both then. Not a bootable configuration as is.
+  fileSystems."/" = lib.mkDefault { device = "/dev/disk/by-label/NIXOS_ROOT"; fsType = "ext4"; };
+  boot.loader.grub.enable = lib.mkDefault false;
+
   system.stateVersion = "26.05";
 }

@@ -199,6 +199,15 @@
             "${nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64-new-kernel-no-zfs-installer.nix"
           ];
         }).config.system.build.sdImage;
+
+        # The same full image built ON an aarch64 machine (the Pi itself): no x86 needed for a
+        # new SD card. `make pi4-image-btrfs-full` picks it automatically on ARM.
+        izels-pi4-btrfs-full = (self.nixosConfigurations.izels-pi4.extendModules {
+          modules = [
+            ./modules/build-raspberry-pi-image.nix
+            "${nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64-new-kernel-no-zfs-installer.nix"
+          ];
+        }).config.system.build.sdImage;
       };
 
       # `nix run .#run-pi4 [-- --ssh pi4-nas.local | --reboot | --tier uboot | --run CMD ...]`:
@@ -239,6 +248,9 @@
         pi4-hotspot = import ./tests/pi4-hotspot.nix { pkgs = armPkgs; inherit inputs; };
         # *.izels-pi4 names: Split DNS + Caddy, a second VM resolving through the first
         tailnet-sites = import ./tests/tailnet-sites.nix { pkgs = armPkgs; };
+        # The real host config (what `nixos-rebuild switch --flake .#izels-pi4` deploys), in a VM:
+        # run it before switching the Pi.
+        pi4-host = import ./tests/pi4-host.nix { pkgs = armPkgs; inherit inputs pi4Modules pi4FullModule overlay-unstable; };
       };
       checks.x86_64-linux = {
         pi4-bt-keepalive = import ./tests/pi4-bt-keepalive.nix { pkgs = x86Pkgs; };
@@ -323,7 +335,6 @@
           ] ++ pi4Modules ++ [ pi4FullModule ];
           specialArgs = { inherit inputs; };
         };
-      };
 
         # Fairphone 6 / 6+ AArch64 NixOS userspace scaffold.
         # This is NOT yet a flashable device image: device kernel, DTBs, firmware,
@@ -338,7 +349,9 @@
           ];
           specialArgs = { inherit inputs; };
         };
-        homeConfigurations = {
+      };
+
+      homeConfigurations = {
         izelnakri = home-manager.lib.homeManagerConfiguration {
           pkgs = x86Pkgs;
           modules = [

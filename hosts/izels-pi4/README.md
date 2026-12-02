@@ -318,6 +318,36 @@ pi4-hotspot password NEW
 - HTTPS (needed for service workers, camera/mic, PWAs on phones):
   `tailscale serve --bg --https=8443 5173` gives `https://izels-pi4.<tailnet>.ts.net:8443`, with a real certificate. Port 443 is taken by the Sunshine web UI.
 
+## Everything in a browser: `*.izels-pi4` (`modules/raspberry-pi/sites.nix`)
+
+From any device on your tailnet (Fold5, Quest browser, a laptop), nothing to install:
+
+| Address | What | Also |
+|---|---|---|
+| `http://izels-pi4` | start page: everything below | the plain Tailscale IP |
+| `http://dashboard.izels-pi4` | the dashboard, live (the same picture as the MHS screen; portrait on tall screens) | `status.` |
+| `http://desktop.izels-pi4` | the Hyprland desktop (noVNC): unlock with your password, keyboard + mouse | `vnc.` |
+| `http://shell.izels-pi4` | a terminal (ttyd), logging in as on the console | `term.` |
+| `http://stream.izels-pi4` | Sunshine: Moonlight pairing + settings | `sunshine.` |
+
+- **Once, in the Tailscale admin console** (Split DNS): DNS → Nameservers → Add nameserver →
+  Custom → `100.106.179.47` (`tailscale ip -4` on the Pi) → "Restrict to domain" → `izels-pi4`.
+  Without it, only the start page works (`http://izels-pi4`, MagicDNS).
+- **Type `http://` the first time** (`http://shell.izels-pi4`), else some browsers search for it.
+- **Who can reach it:** the tailnet and the Pi's own hotspot; not the LAN (firewall). Plain HTTP
+  on purpose: Tailscale encrypts every connection (WireGuard), no certificates on any device.
+- **How:** `modules/tailnet-sites.nix` (any NixOS machine: `<site>.<hostname>`): Caddy routes the
+  names, a dnsmasq on the Tailscale address answers `*.izels-pi4`. No access logs.
+- **The browser desktop** is a second wayvnc (WebSocket, `127.0.0.1:5901`) next to the one AVNC
+  uses: each only works while someone is connected. Speed: sharp for text and editors; fast
+  motion is limited by the Pi 4 compressing in software (no hardware encoder; the Pi 5 has none
+  either). Fastest: the same Wi-Fi or the Pi's hotspot (`pi4-links`), a Chromium-based browser.
+- **Phones the other way round:** `scrcpy` shows + controls a USB-connected Android phone or
+  Quest in a window (`modules/android.nix`; USB debugging on, accept once on the device).
+- **Tested:** `nix build .#checks.aarch64-linux.tailnet-sites` (a second VM resolves the names
+  through the first) and the real host config, `.#checks.aarch64-linux.pi4-host`: both run on
+  the Pi itself (KVM). Run `pi4-host` before a big `nixos-rebuild switch`.
+
 ## VITURE One XR glasses (`modules/raspberry-pi/xr-glasses.nix`, on by default)
 
 **Wired (in the image):** the glasses are a normal 1920x1080@60 monitor (3840x1080 in their SBS/3D

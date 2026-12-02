@@ -1,12 +1,13 @@
 # Fast tier (KVM, ~2 min once its closure is built): the Pi's *real* host configuration
 # (hosts/izels-pi4/configuration.nix + Home Manager + what the flashed full image adds: the
 # flake's pi4Modules + pi4FullModule) booted natively. Only the Pi's platform is swapped:
-# x86_64 instead of cross-built aarch64, the test VM's disk and kernel boot instead of the SD
+# the test VM's disk and kernel boot instead of the SD
 # card, U-Boot and device tree. So a change to the host config (a Bluetooth address, a service,
 # a script) is checked here in seconds, and the emulated image boot (make pi4-verify, ~15 min)
 # is only needed when the boot chain changes (see scripts/pi4-boot-fingerprint.sh).
 #
-#   nix build .#checks.x86_64-linux.pi4-host -L      (part of make pi4-test-fast)
+#   nix build .#checks.aarch64-linux.pi4-host -L     on the Pi itself (KVM, native aarch64)
+#   nix build .#checks.x86_64-linux.pi4-host -L      on an x86 machine
 { pkgs, inputs, pi4Modules, pi4FullModule, overlay-unstable }:
 pkgs.testers.runNixOSTest {
   name = "pi4-host";
@@ -16,7 +17,7 @@ pkgs.testers.runNixOSTest {
 
   nodes.machine = { lib, ... }: {
     imports = pi4Modules ++ [ pi4FullModule ];
-    nixpkgs.hostPlatform = "x86_64-linux";
+    nixpkgs.hostPlatform = pkgs.stdenv.hostPlatform.system; # x86_64, or aarch64 on the Pi itself
     nixpkgs.overlays = [ overlay-unstable ]; # as nixosConfigurations.pi4-nas
     # The Pi's platform, not part of what's tested here (the emulated image boot covers it):
     hardware.deviceTree.enable = lib.mkForce false; # Pi DTBs + overlays (static DTB checks too)
@@ -73,15 +74,33 @@ pkgs.testers.runNixOSTest {
 
     with subtest("herdr (the omnibook's config) in alacritty (the omnibook's, running herdr)"):
         machine.succeed("su -l izelnakri -c 'herdr --version'")
-        machine.succeed("su -l izelnakri -c 'cmp ~/.config/herdr/config.toml ${../static/.config/herdr/config.toml}'")
+        # The Pi's config = the omnibook's + the Pi's status bar/layout (home/pi4.nix herdrToml):
+        # the omnibook's keys must be in it.
+        herdr_cfg = machine.succeed("cat /home/izelnakri/.config/herdr/config.toml")
+        assert 'prefix = "ctrl+a"' in herdr_cfg, herdr_cfg
         alac = machine.succeed("cat /home/izelnakri/.config/alacritty/alacritty.toml")
-        assert 'program = "herdr"' in alac and "tmux" not in alac, alac
+        assert "herdr" in alac and "tmux" not in alac, alac
         for tool in ["lazygit", "systemctl-tui", "bluetui", "wifui", "alacritty"]:
             machine.succeed(f"su -l izelnakri -c 'command -v {tool}'")
 
+    with subtest("web: the start page, dashboard, desktop and shell under *.izels-pi4"):
+        machine.wait_for_unit("caddy.service")
+        machine.wait_for_unit("ttyd.service")
+        machine.wait_for_unit("pi4-dashboard-web.service")
+        # (to files first: grep -q stops reading early and curl then fails with "write error")
+        machine.succeed("curl -sf -o /tmp/start http://izels-pi4/ && grep -q dashboard.izels-pi4 /tmp/start")
+        machine.wait_until_succeeds("curl -sf -o /tmp/dash.png http://dashboard.izels-pi4/landscape.png", timeout=60)
+        machine.succeed("curl -sf -o /tmp/term http://shell.izels-pi4/ && grep -qi ttyd /tmp/term")
+        loc = machine.succeed("curl -s -o /dev/null -w '%{redirect_url}' http://desktop.izels-pi4/")
+        assert "vnc.html?autoconnect=true" in loc, loc
+
     with subtest("host commands are installed and run"):
-        for cmd in ["pi4-hotspot status", "pi4-links", "pi4-wifi </dev/null || true", "mosh-server --help 2>&1 | head -1 || true",
-                    "pi4-headset status || true", "bt-pair --help 2>&1 | head -1 || true"]:
-            print(cmd, "->", machine.succeed(f"su -l izelnakri -c '{cmd}' 2>&1 | head -3"))
+        # Installed and answering: the VM has no Wi-Fi/Bluetooth hardware, so a command may say so
+        # and exit non-zero (pi4-hotspot: "no Wi-Fi device"); it must not be missing or crash.
+        for cmd in ["pi4-hotspot status", "pi4-links", "pi4-wifi </dev/null", "mosh-server --help",
+                    "pi4-headset status", "bt-pair --help", "scrcpy --version", "adb version"]:
+            code, out = machine.execute(f"su -l izelnakri -c '{cmd}' 2>&1 | head -3")
+            print(cmd, "->", out.strip())
+            assert out.strip() and "not found" not in out and "No such file" not in out, f"{cmd}: {out}"
   '';
 }

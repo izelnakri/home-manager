@@ -114,7 +114,7 @@ pi4-image-btrfs:
 	nix build .#images.pi4-nas-btrfs -o result-pi4-nas-btrfs -L
 
 pi4-image-btrfs-full:
-	nix build .#images.pi4-nas-btrfs-full -o result-pi4-nas-btrfs-full -L
+	nix build .#images.$(PI4_FULL_IMAGE) -o result-pi4-nas-btrfs-full -L
 
 pi4-flash:
 	@test -n "$(PI4_IMG)" || { echo "no $(ROOTFS) image, run: make pi4-image$(if $(filter btrfs btrfs-full,$(ROOTFS)),-$(ROOTFS),)"; exit 1; }
@@ -179,12 +179,19 @@ pi4-vm: pi4-image
 #                       emulated boot (~15 min) only if the boot chain changed since the last one
 #                       that passed (FULL=1: always). Before flashing.
 #   make pi4-deploy && make run-pi4 ARGS="--ssh izels-pi4"   the real Pi, minutes.
-PI4_FAST_CHECKS = pi4-rust pi4-headset pi4-bt-keepalive pi4-services pi4-hotspot pi4-dashboard bt-access
+# On the Pi itself (aarch64, KVM) the native set: the same VM tests + the real host config.
+PI4_ARM := $(filter aarch64 arm64,$(shell uname -m))
+PI4_SYSTEM = $(if $(PI4_ARM),aarch64-linux,x86_64-linux)
+# The full image: cross-built from x86 (pi4-nas), or built natively on an ARM machine (izels-pi4).
+PI4_FULL_IMAGE = $(if $(PI4_ARM),izels-pi4-btrfs-full,pi4-nas-btrfs-full)
+PI4_FAST_CHECKS_x86_64-linux = pi4-rust pi4-headset pi4-bt-keepalive pi4-services pi4-hotspot pi4-dashboard bt-access tailnet-sites
+PI4_FAST_CHECKS_aarch64-linux = pi4-headset pi4-bt-keepalive pi4-netd pi4-hotspot tailnet-sites pi4-host
+PI4_FAST_CHECKS = $(PI4_FAST_CHECKS_$(PI4_SYSTEM))
 pi4-test-fast:
-	nix build $(foreach c,$(PI4_FAST_CHECKS),.#checks.x86_64-linux.$(c)) --no-link -L --keep-going
+	nix build $(foreach c,$(PI4_FAST_CHECKS),.#checks.$(PI4_SYSTEM).$(c)) --no-link -L --keep-going
 
 pi4-verify: pi4-test-fast
-	nix build .#images.pi4-nas-btrfs-full -o result-pi4-nas-btrfs-full -L
+	nix build .#images.$(PI4_FULL_IMAGE) -o result-pi4-nas-btrfs-full -L
 	@# The image's intermediate root filesystem (~3-6 GB) is garbage once the image exists: free it
 	@# (nix-store --delete refuses anything still referenced), or repeated runs fill the disk.
 	@for fs in /nix/store/*-btrfs-fs.img-*; do [ -e "$$fs" ] && [ -z "$$(nix-store -q --roots "$$fs")" ] && \
