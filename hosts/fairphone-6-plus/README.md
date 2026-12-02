@@ -61,6 +61,13 @@ What to expect before planning a "phone + glasses" setup on this device:
   For comparison: an unofficial Stardust port on the Raspberry Pi 5 crashes because Monado needs
   a Vulkan feature that GPU lacks; the Pi 4 is weaker still. Until then: Stardust on an x86 GPU
   machine, the phone/Pi as windows in it (VNC/Moonlight).
+- **Streaming its screen (Sunshine → Moonlight/Quest):** the SoC has a hardware H.264/H.265
+  encoder (Qualcomm "Iris"). Stock Android uses it (scrcpy encodes on the phone). Mainline's
+  `qcom-iris` V4L2 driver is mostly decode, for newer chips (SM8550...); encode on SM7635 is
+  unconfirmed. Before relying on it: `v4l2-ctl --list-devices` for an encoder node, and compare
+  CPU load of a software 1080p30 vs 1080p60 encode (ffmpeg/Sunshine). Software encoding on the
+  A720/A520 cores: 1080p30 likely, 1080p60 tight (battery, heat).
+  ([Linux 6.15 iris](https://www.phoronix.com/news/Linux-6.15-Media-Subsystem))
   ([Milos display RFC](https://lkml.iu.edu/hypermail/linux/kernel/2512.2/07496.html),
   [Monado getting started](https://monado.freedesktop.org/getting-started.html),
   [Stardust on Pi 5 attempt](https://github.com/Resident-Fortress/StarDustXR))
