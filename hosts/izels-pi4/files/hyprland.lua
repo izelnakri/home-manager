@@ -136,11 +136,16 @@ hl.bind("SUPER + mouse:273", hl.dsp.window.resize())
 
 -- Startup
 hl.on("hyprland.start", function()
-	-- pi4: `sd` and start.sh (awww, nm-applet, ironbar) aren't in the image yet; mako is started below
+	-- pi4: `sd` and start.sh (awww, nm-applet) aren't in the image yet; mako and ironbar start below
 	-- hl.exec_cmd("sd activation systemd-reset-services && timedatectl set-ntp true")
 	-- hl.exec_cmd("bash ~/.config/hypr/start.sh")
 
-	hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP")
+	-- The top bar (home/ironbar.nix) runs as a user service, so it needs the session's variables
+	-- first (Hyprland's for the workspaces/title widgets); restart, as start.sh does on the omnibook.
+	hl.exec_cmd(
+		"dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE"
+			.. " && systemctl --user restart ironbar.service"
+	)
 	-- Notifications (home/notifications.nix, as start.sh does on the omnibook)
 	hl.exec_cmd("mako")
 	-- pi4: virtual output when no monitor is connected, then lock (pi4.desktop.alwaysOn: the

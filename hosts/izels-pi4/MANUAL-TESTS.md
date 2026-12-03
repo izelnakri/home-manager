@@ -59,7 +59,19 @@ secrets are only in `secrets/*.age`.
 - [ ] Lock (or wait for the lock), then `pi4-notify test locked`: Hyprland's overlay text shows
   on the lock screen.
 
-### 3. Bluetooth pairing (accept on the Pi)
+### 3. Top bar (new: the omnibook's ironbar)
+- [ ] After unlocking, move the mouse to the **top edge**: the bar slides down (it hides by itself,
+  as on the omnibook). Left: power button, workspaces, window title. Right: disk, memory, CPU,
+  volume, Wi-Fi with traffic, Bluetooth, weather, clock. Values change every few seconds.
+- [ ] Clicks: window title → copied (paste it); memory/CPU → htop; volume → pw-cli; Wi-Fi →
+  wifui; Bluetooth → bluetui (click again closes each); weather → wttr.in in Brave; ⏻ → wlogout
+  (Esc closes it; its Hibernate/Suspend don't apply to the Pi).
+- [ ] Narrow screens: `hyprctl eval 'hl.monitor({ output = "DVI-I-1", mode = "preferred",
+  position = "auto", scale = 2 })'` (960 px wide; `hyprctl monitors` names your output): within
+  ~3 s the `[…]` details go, the title shortens, the clock stays on screen. `scale = 1` restores.
+- [ ] `systemctl --user status ironbar` is active; `systemctl --user kill -s KILL ironbar` → back in 2 s.
+
+### 4. Bluetooth pairing (accept on the Pi)
 - [ ] Phone → Bluetooth → pair **izels-pi4**. The Pi shows "Pair <phone>?" with the **same code
   as the phone**: as a notification (desktop), as a banner (MHS dashboard), as overlay text if locked.
 - [ ] **Click the notification** (unlocked) → paired. Remove it on the phone, pair again, this time
@@ -69,7 +81,7 @@ secrets are only in `secrets/*.age`.
 - [ ] JBL: turn it on → connects by itself, shows in herdr's bottom bar (`BT JBL 80%`).
   `pi4-headset test` → `result: sound=y microphone=y`.
 
-### 4. Network: the ways in
+### 5. Network: the ways in
 - [ ] `pi4-access`: four ways in, lowest latency first; line 1 is the hotspot state. On
   `Moris_2.4GHz` it says "off: … 2.4 GHz …" (expected).
 - [ ] **Hotspot alongside Wi-Fi** (needs the router's 5 GHz on channel 36-48): `pi4-wifi` → join
@@ -81,7 +93,7 @@ secrets are only in `secrets/*.age`.
 - [ ] **SSH policy:** over Tailscale, `ssh izelnakri@izels-pi4` with the password works. Over the
   LAN, `ssh izelnakri@izels-pi4.lan` without a key → "Permission denied (publickey)" (expected).
 
-### 5. Terminal
+### 6. Terminal
 - [ ] `herdr server stop`, then **SUPER+Enter**: a 2×2 grid, top-left zoomed; `C-a z` shows all
   four. **Alt+t** (new tab) → `C-a Alt+4` → the grid again.
 - [ ] Bottom bar: Wi-Fi, BT, disk, CPU, temperature, memory, date; updates within seconds.
@@ -90,7 +102,7 @@ secrets are only in `secrets/*.age`.
 - [ ] herdr keys: `C-a |` split, Alt+h/l move, Alt+1/2 switch tab, `C-a Alt+g` lazygit popup.
 - [ ] CapsLock: tap = Esc, hold = Ctrl. F2/F3 change the volume.
 
-### 6. Browser access (after the Split DNS step)
+### 7. Browser access (after the Split DNS step)
 On the Fold5 or the Quest, typed with `http://` the first time:
 - [ ] `http://izels-pi4`: the start page listing the sites.
 - [ ] `http://dashboard.izels-pi4` (also `http://izels-pi4:8090/`): the dashboard, refreshing.
@@ -100,14 +112,14 @@ On the Fold5 or the Quest, typed with `http://` the first time:
   wayvnc CPU) before tuning anything.
 - [ ] `http://stream.izels-pi4`: Sunshine; pair Moonlight with its PIN, then stream (~720p30).
 
-### 7. Screens
+### 8. Screens
 - [ ] DisplayLink: unplug, plug back: the desktop returns on it within a few seconds.
-- [ ] MHS dashboard: clock ticks; your login and last command appear; during step 3 the pairing
+- [ ] MHS dashboard: clock ticks; your login and last command appear; during step 4 the pairing
   banner with the code.
 - [ ] VITURE (once you have the HDMI→USB-C adapter): plug in → notification "XR glasses on …
   1920x1080@…" → **SUPER+G**: head moves the mouse; **SUPER+SHIFT+G** stops.
 
-### 8. Daily driving
+### 9. Daily driving
 - [ ] `brave` starts; a video plays in the JBL.
 - [ ] `cd ~/.config/home-manager && git pull && git status`; `nvim flake.nix` (plugins install on
   first start).
@@ -122,7 +134,7 @@ On the Fold5 or the Quest, typed with `http://` the first time:
 | Area | Where | Read for |
 |---|---|---|
 | Flake wiring | `flake.nix` (pi4System, pi4Images, pi4Checks), `Makefile` | one machine, two build paths, one test set |
-| Host config | `hosts/izels-pi4/configuration.nix`, `home/pi4.nix`, `home/{colors,notifications,git}.nix` | what the Pi runs; what's shared with the omnibook |
+| Host config | `hosts/izels-pi4/configuration.nix`, `home/pi4.nix`, `home/{colors,notifications,ironbar,git}.nix`, `static/.config/ironbar` | what the Pi runs; what's shared with the omnibook |
 | Boot + image | `modules/raspberry-pi/{firmware,rootfs,make-btrfs-fs}.nix`, `modules/build-raspberry-pi-image.nix` | the boot chain (emulated-boot verified, `scripts/run-pi4.ts`) |
 | Connectivity | `modules/raspberry-pi/{remote.nix,pi4-netd.sh,tailscale-join.nix,sites.nix,vnc.nix}`, `modules/tailnet-sites.nix` | hotspot policy, SSH policy, `*.izels-pi4` |
 | Bluetooth | `modules/raspberry-pi/{bt-access,bt-autopair,audio}.nix`, `pkgs/pi4-rust/crates/bt-access` | pairing policy (`policy.rs`), agent (`bluez.rs`) |

@@ -33,4 +33,4 @@ main() {
     echo "<span color='$load_color'>💻 $cpu_percent% [$load_average GHz]</span>"
 }
 
-main
+main | compact_if_narrow

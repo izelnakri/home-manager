@@ -104,22 +104,7 @@ in rec {
   imports = [
     ../../home/git.nix # git + delta, shared with the Pi
     ../../home/notifications.nix # mako + notify-send, shared with the Pi (imports ../../home/colors.nix: colorScheme)
-    inputs.ironbar.homeManagerModules.default
-    {
-      programs.ironbar = {
-        enable = true;
-        # systemd = true; # probably remove
-        config = "";
-        # style = "";
-        # Set explicitly (non-deprecated `stdenv.hostPlatform.system`) so the module's
-        # default value — `self.packages.${pkgs.hostPlatform.system}.default` in
-        # ironbar/flake.nix:147 — is never evaluated; that default reads the deprecated
-        # `pkgs.hostPlatform` alias and prints an evaluation warning on every rebuild.
-        package = inputs.ironbar.packages.${pkgs.stdenv.hostPlatform.system}.default;
-        # package = inputs.ironbar; # NOTE: does this point to master branch(?)
-        # features = [];
-      }; # NOTE: Try to move this below
-    }
+    ../../home/ironbar.nix # the top bar + wlogout, shared with the Pi
     inputs.ragenix.homeManagerModules.default
     {
       age = {
@@ -273,7 +258,7 @@ in rec {
     # maybe add system-monitor, image-viewer | switcheroo, document-viewer, VLC, document scanner, gaphor, graphs(?)/plots, health, khronos, secrets, warp
     lightdm
 
-    acpi
+    # acpi, htop, vnstat, wl-clipboard: ../../home/ironbar.nix (the bar widgets use them)
     asdf-vm
     atuin
     # avahi (network discovery & connection)
@@ -334,7 +319,6 @@ in rec {
     # groff
     # joplin
     heaptrack
-    htop
     # (wrapNixGL hyprland) # TODO: Maybe turn this for windowManager.hyprland
     hyprpicker
     # hyperfine # Command-line benchmarking tool
@@ -476,7 +460,6 @@ in rec {
     watchman
     wget
     wlr-randr # Monitor cli for wayland
-    wl-clipboard
     wl-screenrec
     # wl-screenrec # high-perf screen recording tool
     whois
@@ -485,7 +468,6 @@ in rec {
     viu # image viewer
     # visidata # => terminal based spreadsheet & DB tool
     vlc
-    vnstat
     volta
     unstable.yazi
 
@@ -829,7 +811,7 @@ in rec {
       };
     };
 
-    wlogout = { enable = true; };
+    # wlogout: ../../home/ironbar.nix
 
     yt-dlp.enable = true;
     zathura.enable = true; # mappings, options
@@ -1327,7 +1309,7 @@ in rec {
           fi
         '';
       };
-      "ironbar".source = ../../static/.config/ironbar;
+      # "ironbar", "wlogout": ../../home/ironbar.nix
       # Out-of-store so `:theme`/edits are live; only the palette-templated theme is generated:
       "tuicr/config.toml".source = config.lib.file.mkOutOfStoreSymlink
         "${config.home.homeDirectory}/.config/home-manager/static/.config/tuicr/config.toml";
@@ -1345,7 +1327,6 @@ in rec {
         config.colorScheme.palette);
       # "wlogout/config".source = ../../static/.config/wlogout/config; # https://github.com/nabakdev/dotfiles/blob/main/.config/wlogout/style.css
       "waybar".source = ../../static/.config/waybar;
-      "wlogout".source = ../../static/.config/wlogout;
       "yazi".source = config.lib.file.mkOutOfStoreSymlink
         "${config.home.homeDirectory}/.config/home-manager/static/.config/yazi";
 

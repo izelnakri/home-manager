@@ -80,6 +80,8 @@ real Pi in seconds (from any machine with this repo).
   Config: `/etc/hypr/hyprland.lua` (ported from `static/.config/hypr/hyprland.lua`;
   `~/.config/hypr/hyprland.lua` overrides it). SUPER+Return/Q = alacritty (herdr), SUPER+R = nmtui,
   SUPER+M = exit. Ctrl+Alt+F2 = text console with a normal `login:`.
+  Top bar: the omnibook's ironbar (`home/ironbar.nix`, `static/.config/ironbar`), hidden until the
+  mouse touches the top edge; on screens under 1400 px wide its widgets drop their `[…]` details.
 - Wi-Fi: **`pi4-wifi`** (any console, also the Bluetooth serial one: numbered list, pick, type
   the password), or `nmtui` on a real terminal, or `nmcli dev wifi connect "<SSID>" --ask`.
   No sudo needed. Joined networks are remembered; the default profile stays.

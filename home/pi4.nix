@@ -116,7 +116,17 @@ in
   imports = [
     ./git.nix # git + delta: the omnibook's, shared
     ./notifications.nix # mako + notify-send: the omnibook's, shared (started in hyprland.lua)
+    ./ironbar.nix # the top bar + wlogout: the omnibook's, shared (started in hyprland.lua)
   ];
+
+  # ironbar from nixpkgs (0.19, prebuilt for aarch64), not the omnibook's pinned flake input (0.16.1:
+  # Rust + GTK4 would compile on the Pi for an hour). Same config files, checked on the Pi with 0.19.
+  programs.ironbar.package = cached.ironbar;
+  # Back by itself if it ever crashes (the omnibook restarts it from start.sh).
+  systemd.user.services.ironbar.Service = {
+    Restart = "on-failure";
+    RestartSec = 2;
+  };
 
   home.username = "izelnakri";
   home.homeDirectory = "/home/izelnakri";
