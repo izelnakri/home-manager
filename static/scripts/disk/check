@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Aggregate storage usage across ALL mounted real (block-device) filesystems —
 # i.e. every connected/mounted disk, not just root. Universal (POSIX `df -P`).
-# Output: "💾 88% [681/771 GB]"   (💾 = floppy-disk storage icon)
+# Output: "💾 88% 🟠 [681/771 GB]"   (💾 = floppy-disk storage icon; 🟠 over 75%, 🔴 over 90%)
 #
 # Each device is counted once: df can list one filesystem under several
 # mountpoints (e.g. btrfs subvolumes /, /nix, /home all on /dev/mapper/nixos).
@@ -16,7 +16,9 @@ df -P -k 2>/dev/null | awk '
 	}
 	END {
 		if (total > 0)
-			printf "💾 %.0f%% [%.0f/%.0f GB]\n", \
-				used * 100 / total, used / 1048576, total / 1048576
+			pct = used * 100 / total
+			mark = pct > 90 ? " 🔴" : pct > 75 ? " 🟠" : "" # ironbar: orange, red
+			printf "💾 %.0f%%%s [%.0f/%.0f GB]\n", \
+				pct, mark, used / 1048576, total / 1048576
 	}
 '

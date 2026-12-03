@@ -17,10 +17,12 @@ return {
       automatic_installation = true,
       -- You can provide additional configuration to the handlers, See mason-nvim-dap README for more info
       handlers = {},
-      ensure_installed = {
-        -- NOTE: Update this to ensure that you have the debuggers for the langs you want, is this needed?
-        "delve",
-      },
+      -- NOTE: Update this to ensure that you have the debuggers for the langs you want, is this needed?
+      -- delve: unless one is installed already (the Pi's comes from Nix: Mason builds it with Go).
+      ensure_installed = vim.fn.executable("dlv") == 1 and {} or { "delve" },
+      -- ensure_installed = {
+      --   "delve",
+      -- },
     })
 
     vim.keymap.set("n", "<F5>", dap.continue, { desc = "Debug: Start/Continue" })

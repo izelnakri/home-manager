@@ -1,19 +1,23 @@
 return {
   {
-    "yetone/avante.nvim",
+    "avante-corp/avante.nvim", -- (was yetone/avante.nvim, moved)
     event = "VeryLazy",
     lazy = false,
     version = false, -- set this if you want to always pull the latest change
     opts = {
       -- add any opts here
     },
-    -- if you want to build from source then do `make BUILD_FROM_SOURCE=true`
-    build = "make",
+    -- Downloads the prebuilt library of this version (`make` now always compiles it with cargo):
+    build = function()
+      require("avante.api").build({ source = false })
+    end,
+    -- build = "make",
     -- build = "powershell -ExecutionPolicy Bypass -File Build.ps1 -BuildFromSource false" -- for windows
     dependencies = {
       "stevearc/dressing.nvim",
       "nvim-lua/plenary.nvim",
       "MunifTanjim/nui.nvim",
+      { "ColinKennedy/mega.cmdparse", dependencies = { "ColinKennedy/mega.logging" } }, -- its commands
       --- The below dependencies are optional,
       "nvim-tree/nvim-web-devicons", -- or echasnovski/mini.icons
       "zbirenbaum/copilot.lua", -- for providers='copilot'

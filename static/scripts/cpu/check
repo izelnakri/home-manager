@@ -1,30 +1,63 @@
-#!/usr/bin/env bash
-# CPU usage% + 1-minute load average for the tmux status bar.
-# Universal: Linux + macOS. Plain ASCII (no fonts/emoji), POSIX-sh compatible.
-# Output: "CPU 6% [1.01 load]"
+#!/usr/bin/env sh
+# CPU for the status bars: herdr's and tmux's (this output), ironbar's (cpu.sh colours it).
+# Universal: Linux + macOS, POSIX sh. Plain ASCII except the marker emoji (herdr can't colour
+# text, emoji keep their colour).
+# Output: "CPU 43% [1.80 GHz]", plus when it applies:
+#   🟠 / 🔴          usage over 75% / 90% (ironbar's orange/red)
+#   CAPPED 1.2/1.8GHz  the kernel lowered the top speed (scaling_max_freq), usually: too hot
+#   LOW-V              Raspberry Pi: the power supply sags (rpi_volt alarm); the firmware then
+#                      slows the CPU without telling the kernel, so the speed can't show it
+# The speed is the cores' current clock, averaged: low when idle is normal (the governor saves
+# power), low under load means one of the above. No cpufreq (macOS, VMs): "[load 1.01]", the
+# 1-minute load average (processes running or waiting, disk waits included: not a speed).
 
-get_cpu_percent() {
+cpu_percent() {
 	if [ "$(uname -s)" = "Darwin" ]; then
-		# macOS: "CPU usage: 4.55% user, 9.09% sys, 86.36% idle"
+		# "CPU usage: 4.55% user, 9.09% sys, 86.36% idle"
 		top -l 1 -n 0 2>/dev/null | awk '/CPU usage/ {
 			for (i = 1; i <= NF; i++) if ($i == "idle") { gsub(/%/, "", $(i-1)); printf "%.0f", 100 - $(i-1) }
 		}'
 	else
-		# Linux: 100 - idle from top's "%Cpu(s)" / "Cpu(s)" line.
-		top -bn1 2>/dev/null | grep -i 'Cpu(s)' | head -1 \
-			| sed -E 's/.*, *([0-9.]+) *%? *id.*/\1/' \
-			| awk '{ printf "%.0f", 100 - $1 }'
+		# Busy share of the CPU time over half a second (/proc/stat: idle + iowait = not busy).
+		sample() { awk '/^cpu / { print $2+$3+$4+$5+$6+$7+$8+$9, $5+$6 }' /proc/stat; }
+		a=$(sample)
+		sleep 0.5
+		b=$(sample)
+		echo "$a $b" | awk '{ t = $3 - $1; printf "%.0f", (t > 0 ? 100 * (t - ($4 - $2)) / t : 0) }'
 	fi
 }
 
-get_load_average() {
-	# 1-minute load. Portable across Linux ("load average: a, b, c")
-	# and macOS ("load averages: a b c").
-	uptime | sed -E 's/.*load average[s]?:[[:space:]]*//' | awk '{ gsub(/,/, ""); printf "%.2f", $1 }'
+cpu_speed() {
+	sum=0 n=0
+	for d in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do
+		[ -r "$d/scaling_cur_freq" ] || continue
+		sum=$((sum + $(cat "$d/scaling_cur_freq"))) # kHz
+		n=$((n + 1))
+	done
+	if [ "$n" -gt 0 ]; then
+		awk -v s="$sum" -v n="$n" 'BEGIN { printf "%.2f GHz", s / n / 1000000 }'
+	else
+		# Linux "load average: a, b, c", macOS "load averages: a b c"
+		uptime | sed -E 's/.*load average[s]?:[[:space:]]*//' | awk '{ gsub(/,/, ""); printf "load %.2f", $1 }'
+	fi
 }
 
-main() {
-	echo "CPU $(get_cpu_percent)% [$(get_load_average) load]"
+cpu_warnings() {
+	for d in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do
+		[ -r "$d/scaling_max_freq" ] && [ -r "$d/cpuinfo_max_freq" ] || continue
+		max=$(cat "$d/scaling_max_freq") top=$(cat "$d/cpuinfo_max_freq")
+		if [ "$max" -lt "$top" ]; then
+			awk -v m="$max" -v t="$top" 'BEGIN { printf " CAPPED %.1f/%.1fGHz", m / 1e6, t / 1e6 }'
+			break
+		fi
+	done
+	for h in /sys/class/hwmon/hwmon*; do
+		[ "$(cat "$h/name" 2>/dev/null)" = rpi_volt ] && [ "$(cat "$h/in0_lcrit_alarm" 2>/dev/null)" = 1 ] &&
+			printf ' LOW-V'
+	done
 }
 
-main
+mark() { if [ "$1" -gt 90 ]; then printf ' 🔴'; elif [ "$1" -gt 75 ]; then printf ' 🟠'; fi; }
+
+p=$(cpu_percent)
+echo "CPU ${p:-?}%$(mark "${p:-0}") [$(cpu_speed)]$(cpu_warnings)"
