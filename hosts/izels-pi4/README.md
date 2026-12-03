@@ -19,16 +19,15 @@ Sunshine, PipeWire, the Rust tools). The first build takes a few hours; after th
 takes minutes. A changed kernel/initrd applies at the next reboot (`nixos-rebuild boot` +
 `sudo reboot` to do both at once). `izels-pi4-cross` is the same configuration cross-built on an x86_64 machine
 (`make pi4-deploy` pushes it over SSH). SD card images build on either machine: `make pi4-image-btrfs-full`
-(native on the Pi, cross on x86_64), then `make pi4-flash`. Was named `pi4-nas`, the Pi's old hostname.
+(native on the Pi, cross on x86_64), then `make pi4-flash`.
 Hot during long builds (80C+ is normal under full load; a heatsink/fan helps): the bar shows it.
 
 ## Images
 
 | Image | Root FS | Status |
 |---|---|---|
-| `make pi4-image` → `result-izels-pi4-ext4` | ext4 | boot chain verified on the real Pi; an old `result-pi4-nas` is an older build without the features below: rebuild (`make pi4-image`) or use btrfs |
+| `make pi4-image` → `result-izels-pi4-ext4` | ext4 | boot chain verified on the real Pi |
 | `make pi4-image-btrfs` → `result-izels-pi4-btrfs` | btrfs, zstd (compressed at build: 5.8 GB) | **recommended.** QEMU: 81/81 (2026-11-29): locked desktop, VNC, Bluetooth access + keyboard auto-pair, DisplayLink, MHS screen dashboard, VITURE driver, BitBox, audio, Wi-Fi, /home snapshots |
-| `nix build .#izels-pi4-image-btrfs-displaylink` | btrfs + DisplayLink | builds (evdi without pyevdi); see the full image for checks |
 | `make pi4-image-btrfs-full` → `result-izels-pi4-full` (`.#izels-pi4-image-full`) | btrfs + DisplayLink + Sunshine/Moonlight | QEMU: 71/71 (2026-11-29): everything in the btrfs image + evdi card, DisplayLinkManager starts/stays up (udev starts it on plug-in), Sunshine waits for Hyprland and listens only on tailscale0. Not run on the Pi yet: Moonlight streaming (no Wayland capture in the VM) ⏳ |
 
 Flash (card must be removable + unmounted; ~3 min):
@@ -558,8 +557,8 @@ Deno) runs its check groups concurrently and fails fast unless `--keep-going`.
 ## Meta Quest 3 (Limbo, emulated)
 
 The same system, emulated in **Limbo** (ARM64 QEMU for Android; no KVM on the Quest, so it's
-slow: first boot ~30+ min, then minutes). Bundle on the laptop: `~/pi4-nas-limbo/`; copy it to
-the headset (`adb push ~/pi4-nas-limbo /sdcard/Download/`, check with `SHA256SUMS`).
+slow: first boot ~30+ min, then minutes). Bundle on the laptop: `~/izels-pi4-limbo/`; copy it to
+the headset (`adb push ~/izels-pi4-limbo /sdcard/Download/`, check with `SHA256SUMS`).
 
 Limbo → new machine: Architecture **ARM64** (aarch64), Machine **virt**, CPU **cortex-a72**,
 CPU cores **4**, RAM **3072 MB**; Kernel = `Image`, Initrd = `initrd`, Kernel params = the

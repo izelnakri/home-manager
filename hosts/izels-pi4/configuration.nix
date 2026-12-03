@@ -67,7 +67,7 @@
   # boot.supportedFilesystems = [ "btrfs" ];
 
   nixpkgs.overlays = lib.optionals (config.nixpkgs.buildPlatform.system != config.nixpkgs.hostPlatform.system) [
-    # Cross builds only (nixosConfigurations.pi4-nas and the images, from x86). Built on the Pi
+    # Cross builds only (izels-pi4-cross and the images, from x86). Built on the Pi
     # itself (nixosConfigurations.izels-pi4), p11-kit comes from the binary cache as is: this
     # override would make the Pi rebuild everything that depends on it from source.
     # Was only in modules/build-raspberry-pi-image.nix; here so nixinate deploys share the
@@ -650,7 +650,7 @@
 #   # boot.loader.efi.canTouchEfiVariables = true;
 #   # boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
 #\n#   networking = {
-#     hostName = "pi4-nas";
+#     hostName = "izels-pi4";
 #     # networkmanager.enable = true;  # Requires networking.supplication default network declaration
 #     firewall.enable = false;
 #     enableIPv6 = false;

@@ -595,7 +595,7 @@ const UBOOT_KERNEL_MS: [string, number, string][] = [[String.raw`Linux version \
 const LINUX_MS = (disk: string): [string, number, string][] => [
   [String.raw`BTRFS info \(device ${disk}\): first mount`, 600, "stage 1 found NIXOS_SD, mounted btrfs root"],
   [String.raw`systemd\[1\]: (Switching root|Detected architecture arm64)|Welcome to NixOS`, 300, "stage 2 systemd started"],
-  [String.raw`(izels-pi4|pi4-nas) login:`, 900, "getty on the serial console"], // (pi4-nas: images before 2026-11-29)
+  [String.raw`izels-pi4 login:`, 900, "getty on the serial console"],
 ];
 
 async function login(vm: Vm): Promise<boolean> {
@@ -603,7 +603,7 @@ async function login(vm: Vm): Promise<boolean> {
   await con.send("izelnakri\n");
   let ok = !!(await con.expect("Password:", 60));
   await con.send("testing\n");
-  ok &&= !!(await con.expect(/[$%#>] ?$|\n.*[$%#] |@(izels-pi4|pi4-nas)/, 120)); // (home/pi4.nix prompt: "12:00:00 user@host ~ ")
+  ok &&= !!(await con.expect(/[$%#>] ?$|\n.*[$%#] |@izels-pi4/, 120)); // (home/pi4.nix prompt: "12:00:00 user@host ~ ")
   await con.send("PROMPT='VMTEST> '; PS1='VMTEST> '; stty -echo cols 400; " +
                  "export SYSTEMD_PAGER= SYSTEMD_COLORS=0 PAGER=cat TERM=dumb\n");
   ok &&= !!(await con.expect("VMTEST> ", 60));
@@ -1268,7 +1268,7 @@ async function main() {
   }
   let img = a.image;
   if (!img) {
-    const dir = "result-izels-pi4-ext4/sd-image"; // make pi4-image (was result-pi4-nas)
+    const dir = "result-izels-pi4-ext4/sd-image"; // make pi4-image
     const f = (await fsp.readdir(dir).catch(() => [] as string[])).filter((x) => x.endsWith(".img")).sort()[0];
     img = f ? path.join(dir, f) : "";
   }

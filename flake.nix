@@ -112,9 +112,6 @@
           izels-pi4-image-ext4 = image [ { pi4.rootFs = nixpkgs.lib.mkForce "ext4"; } ]; # the host config says btrfs (the card in use)
           # zstd btrfs root (modules/raspberry-pi/rootfs.nix).
           izels-pi4-image-btrfs = image [ { pi4.rootFs = "btrfs"; } ];
-          # + DisplayLink (evdi; cross: a one-time kernel + cross-rustc rebuild, see
-          # modules/raspberry-pi/displaylink.nix).
-          izels-pi4-image-btrfs-displaylink = image [ { pi4.rootFs = "btrfs"; pi4.displaylink.enable = true; } ];
           # Everything, what the Pi runs: btrfs + DisplayLink + Sunshine/Moonlight
           # (modules/raspberry-pi/streaming.nix). The image you flash.
           izels-pi4-image-full = image [ pi4FullModule ];
@@ -203,7 +200,7 @@
       # });
 
       # SD card images, per build machine (pi4Images above): cross-built here on x86_64, native
-      # on aarch64 (the Pi). (Were images.pi4-nas* and images.izels-pi4-btrfs-full.)
+      # on aarch64 (the Pi).
       packages.aarch64-linux = pi4Images "aarch64-linux";
       packages.x86_64-linux = pi4Images "x86_64-linux" // {
         # `nix run .#run-pi4 [-- --ssh izels-pi4 | --reboot | --tier uboot | --run CMD ...]`:
@@ -298,8 +295,7 @@
 
         # The same Pi, cross-built from an x86_64 laptop and pushed over SSH: `make pi4-deploy`
         # (nixinate.izels-pi4-cross). Same modules as izels-pi4, so a deploy from the laptop
-        # can't drop what the Pi runs (it was "pi4-nas", the Pi's old hostname, and lacked
-        # pi4FullModule: a deploy would have removed DisplayLink and Sunshine).
+        # can't drop what the Pi runs (DisplayLink, Sunshine: pi4FullModule).
         izels-pi4-cross = pi4System {
           buildSystem = "x86_64-linux";
           modules = [
@@ -307,7 +303,7 @@
             {
               _module.args.nixinate = {
                 # Tailscale MagicDNS name (after `tailscale up --hostname=izels-pi4` on the Pi).
-                # Was "pi4-nas.local" (mDNS: blocked on campus Wi-Fi) / "pi4-nas.lan" (router DNS, works on the LAN).
+                # (Not the .local mDNS name: blocked on campus Wi-Fi; "izels-pi4.lan" works on the LAN.)
                 host = "izels-pi4";
                 sshUser = "izelnakri";
                 buildOn = "local"; # cross-build on the laptop, reusing the image's store paths; was "remote" (Pi compiles everything)

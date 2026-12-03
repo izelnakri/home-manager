@@ -312,7 +312,7 @@ impl Snapshot {
                     last_active: now - 40,
                     locked: false,
                     uid: 1000,
-                    last_command: Some("nixos-rebuild switch --flake .#pi4-nas --target-host izels-pi4".into()),
+                    last_command: Some("nixos-rebuild switch --flake .#izels-pi4-cross --target-host izels-pi4".into()),
                 },
                 User {
                     name: "guest".into(),
