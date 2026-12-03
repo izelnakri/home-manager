@@ -1,8 +1,8 @@
 # Fast tier (KVM, ~1 min): pi4-hotspot and the remote-links indicator, end to end, on two
 # virtual Wi-Fi radios (mac80211_hwsim). Radio 0 is the Pi's wlan0 (NetworkManager); radio 1
 # moves into its own network namespace and plays the phone: it joins "izels-pi4" with the
-# password, gets an address by DHCP, reaches SSH and a dev server on the hotspot address, and
-# shows up in pi4-links as "hotspot" with its app and round trip.
+# password, gets an address by DHCP, reaches SSH by name but not a dev server (the password is
+# public), and shows up in pi4-links as "hotspot" with its app and round trip.
 #
 #   nix build .#checks.x86_64-linux.pi4-hotspot -L      (part of make pi4-test-fast)
 { pkgs, inputs }:
@@ -57,12 +57,14 @@ pkgs.testers.runNixOSTest {
         machine.sleep(2)
         machine.wait_until_succeeds("systemctl is-active -q wpa_supplicant && nmcli -t -f DEVICE,STATE dev | grep -Eq '^wlan0:(disconnected|connected)'", timeout=30)
 
-    with subtest("pi4-hotspot on, as the user (no root): an access point at 10.42.4.1"):
+    with subtest("pi4-hotspot on, as the user (no root): an access point at 10.42.4.1, its fixed password"):
+        # A Pi from before saved a random password: the configured one replaces it.
+        machine.succeed("su izelnakri -c 'pi4-hotspot psk' && nmcli connection modify pi4-hotspot wifi-sec.psk oldrandompass")
         out = machine.succeed("su izelnakri -c 'pi4-hotspot on' 2>&1")
         print(out)
         assert "hotspot on" in out and "10.42.4.1" in out, out
         psk = machine.succeed("nmcli -s -g 802-11-wireless-security.psk connection show pi4-hotspot").strip()
-        assert len(psk) == 13, psk
+        assert psk == "testing123", psk
         machine.succeed("ip -4 addr show wlan0 | grep -q 10.42.4.1/24")
 
     with subtest("the phone joins with the password and gets an address by DHCP"):
@@ -77,11 +79,14 @@ pkgs.testers.runNixOSTest {
         print(machine.succeed(f"{phone} ip -4 addr show wlan1"))
         machine.succeed(f"{phone} ip -4 addr show wlan1 | grep -q 'inet 10.42.4.'")
 
-    with subtest("from the hotspot: SSH and any dev server port are reachable"):
+    with subtest("from the hotspot: SSH at the name izels-pi4; other ports closed (public password)"):
+        out = machine.succeed(f"{phone} busybox nslookup -type=a izels-pi4 10.42.4.1")
+        addrs = [l.split()[-1] for l in out.split("izels-pi4", 1)[1].splitlines() if l.startswith("Address")]
+        assert addrs == ["10.42.4.1"], out  # only it (not the Pi's /etc/hosts: 127.0.0.2)
+        machine.succeed(f"{phone} nc -z -w 5 10.42.4.1 22")
         machine.succeed("systemd-run --unit devserver python3 -m http.server 5173 --bind 0.0.0.0")
         machine.wait_for_open_port(5173)
-        machine.succeed(f"{phone} nc -z -w 5 10.42.4.1 22")
-        machine.succeed(f"{phone} nc -z -w 5 10.42.4.1 5173")
+        machine.fail(f"{phone} nc -z -w 5 10.42.4.1 5173")
 
     with subtest("pi4-links: the phone, on the hotspot, with its app and round trip"):
         machine.succeed(f"{phone} sh -c 'sleep 60 | nc 10.42.4.1 22 >/dev/null' >/dev/null 2>&1 &")

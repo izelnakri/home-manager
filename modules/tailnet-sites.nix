@@ -39,6 +39,14 @@ let
         example = { "/websockify" = "127.0.0.1:5901"; };
         description = "Paths proxied to a WebSocket upstream (next to root/upstream).";
       };
+      tailnetOnly = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Answer only tailnet devices (Tailscale encrypts their traffic) and this machine: plain
+          HTTP on other networks (a hotspot) could be read, a login typed into it too.
+        '';
+      };
     };
   };
 
@@ -46,7 +54,18 @@ let
   fqdn = n: "${n}.${cfg.domain}";
   allNames = [ cfg.domain ] ++ map fqdn (lib.concatMap names (lib.attrNames cfg.sites));
 
-  siteBlock = site: s: lib.concatStringsSep "\n" (lib.filter (l: l != "") [
+  # Tailscale's addresses (CGNAT range, its IPv6 prefix) and this machine.
+  tailnetAndLocal = "100.64.0.0/10 fd7a:115c:a1e0::/48 127.0.0.0/8 ::1";
+  siteBlock = site: s: if s.tailnetOnly then ''
+    @outside not remote_ip ${tailnetAndLocal}
+    handle @outside {
+      respond "${fqdn site}: over Tailscale only" 403
+    }
+    handle {
+      ${siteContent s}
+    }
+  '' else siteContent s;
+  siteContent = s: lib.concatStringsSep "\n" (lib.filter (l: l != "") [
     (lib.optionalString (s.index != null) "redir / ${s.index}")
     (lib.concatStrings (lib.mapAttrsToList (path: to: ''
       handle ${path} {

@@ -5,16 +5,21 @@
 #   http://desktop.izels-pi4      the Hyprland desktop in the browser (noVNC) (also: vnc)
 #   http://shell.izels-pi4        a terminal, with the normal login (ttyd)   (also: term)
 #   http://stream.izels-pi4       Sunshine: Moonlight pairing + settings      (also: sunshine)
+# Over Tailscale only, which encrypts them (plain HTTP elsewhere could be read): the firewall
+# opens port 80 on tailscale0 alone, and the logins (shell, desktop, stream) refuse anything else
+# themselves too (tailnetOnly), should a rule ever open it.
 { config, lib, pkgs, ... }:
-let
-  hotspot = config.pi4.hotspot.address or null; # remote.nix: "10.42.4.1/24"
-in
+# let
+#   hotspot = config.pi4.hotspot.address or null; # remote.nix: "10.42.4.1/24"
+# in
 {
   imports = [ ../tailnet-sites.nix ];
 
   tailnetSites = {
     enable = true;
-    hotspotAddress = if hotspot == null then null else lib.head (lib.splitString "/" hotspot);
+    # Not on the hotspot any more: its password is public, so it gets SSH + mosh (remote.nix,
+    # which answers the name izels-pi4 there too).
+    # hotspotAddress = if hotspot == null then null else lib.head (lib.splitString "/" hotspot);
     sites = {
       dashboard = {
         description = "Status dashboard: the same as the MHS screen, live";
@@ -24,12 +29,14 @@ in
       shell = {
         description = "A terminal in the browser: log in as on the console";
         aliases = [ "term" ];
+        tailnetOnly = true;
         upstream = "http://127.0.0.1:${toString config.services.ttyd.port}";
       };
     } // lib.optionalAttrs (config.pi4.vnc.enable && config.pi4.vnc.websocketPort != null) {
       desktop = {
-        description = "The desktop in the browser (noVNC): unlock with your password";
+        description = "The desktop in the browser (noVNC): log in with your user + password";
         aliases = [ "vnc" ];
+        tailnetOnly = true;
         root = "${pkgs.novnc}/share/webapps/novnc";
         # Connect at once, scale to the window, reconnect after a Hyprland restart.
         index = "/vnc.html?autoconnect=true&reconnect=true&resize=scale&path=websockify";
@@ -39,6 +46,7 @@ in
       stream = {
         description = "Sunshine: pair Moonlight, streaming settings";
         aliases = [ "sunshine" ];
+        tailnetOnly = true;
         upstream = "https://127.0.0.1:47990";
         insecureTls = true; # Sunshine's own self-signed certificate, on localhost
       };

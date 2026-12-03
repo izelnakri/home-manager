@@ -5,7 +5,8 @@
 #   radio 2  a phone (own netns)
 # Checks: 5 GHz uplink -> hotspot alongside it on the same channel, the phone joins, gets DHCP
 # and reaches the internet through the Pi (NAT: the router has no route back to the hotspot);
-# router moves to 2.4 GHz -> hotspot gone (Bluetooth's band); router gone -> fallback hotspot.
+# router moves to 2.4 GHz -> the hotspot follows it to that channel; router gone -> fallback
+# hotspot after the default 30 s.
 #
 #   nix build .#checks.<system>.pi4-netd -L     (aarch64: runs on the Pi itself, KVM)
 { pkgs, inputs }:
@@ -20,10 +21,10 @@ pkgs.testers.runNixOSTest {
     networking.networkmanager.settings."device-wifi-managed" = { match-device = "type:wifi"; managed = 1; };
     networking.networkmanager.unmanaged = [ "interface-name:wlan1" "interface-name:wlan2" ];
     networking.wireless.enable = lib.mkOverride 5 true; # NetworkManager's wpa_supplicant (as on the Pi)
-    # A country that allows a 5 GHz access point on channel 36 (the Pi uses ES too).
+    # A country that allows a 5 GHz access point on channel 36 (the Pi takes its time zone's; Turkey's rules here).
     hardware.wirelessRegulatoryDatabase = true;
-    boot.extraModprobeConfig = "options cfg80211 ieee80211_regdom=ES";
-    pi4.hotspot.fallbackAfter = 20; # the default is 60 s
+    boot.extraModprobeConfig = "options cfg80211 ieee80211_regdom=TR";
+    # pi4.hotspot.fallbackAfter = 20; # (the default, 30 s, is tested now)
     services.openssh.enable = true;
     environment.systemPackages = with pkgs; [ iw wpa_supplicant hostapd dnsmasq busybox netcat-openbsd ];
     virtualisation.qemu.networkingOptions = lib.mkForce [ ];
@@ -43,7 +44,10 @@ pkgs.testers.runNixOSTest {
         machine.succeed(
             "printf 'interface=wlan1\\ndriver=nl80211\\nssid=home\\n"
             f"hw_mode={hw_mode}\\nchannel={channel}\\nieee80211n=1\\nwpa=2\\nwpa_key_mgmt=WPA-PSK\\n"
-            "rsn_pairwise=CCMP\\nwpa_passphrase=homepassword\\n' > /tmp/router.conf")
+            "rsn_pairwise=CCMP\\nwpa_passphrase=homepassword\\n"
+            # 5 GHz as most routers (and yours) run it: 802.11ac, 80 MHz (channels 36-48).
+            + ("ht_capab=[HT40+]\\nieee80211ac=1\\nvht_oper_chwidth=1\\nvht_oper_centr_freq_seg0_idx=42\\n" if hw_mode == "a" else "")
+            + "' > /tmp/router.conf")
         machine.succeed(f"{router} hostapd -B /tmp/router.conf")
         machine.succeed(f"{router} ip addr replace 192.168.50.1/24 dev wlan1")
         machine.succeed(f"{router} ip link add internet type dummy 2>/dev/null || true; {router} ip addr replace 203.0.113.1/32 dev internet; {router} ip link set internet up")
@@ -67,7 +71,9 @@ pkgs.testers.runNixOSTest {
             raise
         print(state())
         machine.succeed("iw dev uap0 info | grep -q 'type AP'")
-        machine.succeed("iw dev uap0 info | grep -q 'channel 36'")
+        machine.wait_until_succeeds("iw dev uap0 info | grep -q 'channel 36'", timeout=30)
+        # The best the uplink allows: its 80 MHz.
+        assert "802.11ac 80 MHz" in state(), state() + machine.execute("cat /run/pi4-netd/hostapd.log")[1]
         machine.succeed("nmcli -t -f DEVICE,STATE dev | grep -q '^wlan0:connected'") # uplink untouched
         psk = machine.succeed("pi4-hotspot psk").strip()
         machine.succeed(f"printf 'network={{\\n ssid=\"izels-pi4\"\\n psk=\"{psk}\"\\n}}\\n' > /tmp/phone.conf")
@@ -77,13 +83,16 @@ pkgs.testers.runNixOSTest {
         machine.succeed(f"{phone} busybox udhcpc -i wlan2 -q -n -t 10 -s /tmp/udhcpc.sh")
         machine.succeed(f"{phone} ip -4 addr show wlan2 | grep -q 'inet 10.42.4.'")
         machine.succeed(f"{phone} nc -z -w 5 10.42.4.1 22")                      # the Pi itself
+        out = machine.succeed(f"{phone} busybox nslookup -type=a izels-pi4 10.42.4.1")  # by name
+        addrs = [l.split()[-1] for l in out.split("izels-pi4", 1)[1].splitlines() if l.startswith("Address")]
+        assert addrs == ["10.42.4.1"], out
         machine.wait_until_succeeds(f"{phone} ping -c 1 -W 3 203.0.113.1", timeout=30) # the internet, via NAT
 
-    with subtest("router moves to 2.4 GHz -> no hotspot alongside (Bluetooth's band)"):
+    with subtest("router moves to 2.4 GHz -> the hotspot follows it to channel 6"):
         router_up("g", 6)
         machine.wait_until_succeeds("ip -4 addr show wlan0 | grep -q 'inet 192.168.50.' && iw dev wlan0 link | grep -q 'freq: 24'", timeout=120)
-        machine.wait_until_succeeds("grep -q '^off 2.4GHz' /run/pi4-netd/state", timeout=60)
-        machine.fail("ip link show uap0")
+        machine.wait_until_succeeds("grep -q '^share 6 ' /run/pi4-netd/state", timeout=60)
+        machine.succeed("iw dev uap0 info | grep -q 'channel 6 '")
         machine.succeed("nmcli -t -f DEVICE,STATE dev | grep -q '^wlan0:connected'")
 
     with subtest("no network at all -> the fallback hotspot (never unreachable)"):

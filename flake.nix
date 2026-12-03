@@ -77,6 +77,7 @@
         pi4.displaylink.enable = true;
         pi4.streaming.sunshine.enable = true;
         pi4.streaming.moonlight.enable = true;
+        pi4.gnome.enable = true; # (built natively only: modules/raspberry-pi/gnome.nix)
       };
       # One machine (izels-pi4), built on whichever computer you have: natively on an aarch64
       # machine (the Pi itself; packages come prebuilt from cache.nixos.org) or cross-compiled
@@ -152,7 +153,7 @@
       # `nix build .#checks.<system>.<name> -L`:
       #   pi4-rust          cargo test (unit + mock-SDK end-to-end), clippy-clean
       #   bt-access         NixOS VM: two emulated controllers; "phone" pairs, gets trusted, logs in
-      #                     over the Bluetooth serial console
+      #                     over the Bluetooth serial console; the Pi uses a phone's internet (pi4-tether)
       #   pi4-dashboard     NixOS VM: the SPI-screen dashboard on the VM's framebuffer: a login and
       #                     its last command show up (OCR), command files stay private, sandboxed
       #   pi4-services      NixOS VM (~2 min): the Pi's services + Home Manager; no failed units,
@@ -167,7 +168,7 @@
       #                     deploys) in a VM, only the Pi platform swapped: run it before switching
       pi4Checks = pkgs: {
         pi4-rust = pkgs.callPackage ./pkgs/pi4-rust { };
-        bt-access = import ./pkgs/pi4-rust/bt-access-test.nix { inherit pkgs; };
+        bt-access = import ./pkgs/pi4-rust/bt-access-test.nix { inherit pkgs inputs; };
         pi4-dashboard = import ./pkgs/pi4-rust/pi4-dashboard-test.nix { inherit pkgs; };
         pi4-services = import ./tests/pi4-services.nix { inherit pkgs inputs; };
         pi4-hotspot = import ./tests/pi4-hotspot.nix { inherit pkgs inputs; };

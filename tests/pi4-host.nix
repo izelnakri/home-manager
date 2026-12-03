@@ -94,13 +94,87 @@ pkgs.testers.runNixOSTest {
         loc = machine.succeed("curl -s -o /dev/null -w '%{redirect_url}' http://desktop.izels-pi4/")
         assert "vnc.html?autoconnect=true" in loc, loc
 
+    with subtest("a phone on the Pi's Bluetooth network gets an address and the internet through it"):
+        # BlueZ adds each phone's bnep link to the pan0 bridge; a veth into pan0 is that link, with
+        # "the phone" in its own network namespace. "The internet" is another namespace behind an
+        # uplink with no route back to the phone's subnet: replies only come through the Pi's NAT.
+        machine.wait_for_unit("bt-pan.service")
+        machine.succeed(
+            "ip netns add internet && ip link add up0 type veth peer name inet0 netns internet",
+            "nmcli device set up0 managed no",  # the uplink is ours, not NetworkManager's
+            "ip addr add 192.0.2.2/24 dev up0 && ip link set up0 up && ip route add default via 192.0.2.1",
+            "ip -n internet addr add 192.0.2.1/24 dev inet0 && ip -n internet link set inet0 up",
+            "ip netns add phone && ip link add bnep9 type veth peer name ph0 netns phone",
+            "ip link set bnep9 master pan0 && ip link set bnep9 up && ip -n phone link set ph0 up",
+        )
+        machine.succeed("ip netns exec internet ${pkgs.socat}/bin/socat TCP-LISTEN:8080,fork,reuseaddr SYSTEM:'echo hello-from-the-internet' >/dev/null 2>&1 &")
+        lease = machine.succeed(
+            "ip netns exec phone ${pkgs.busybox}/bin/udhcpc -i ph0 -n -q -t 10 -s ${pkgs.busybox}/default.script 2>&1")
+        print(lease)
+        machine.succeed("ip -n phone -4 addr show ph0 | grep -q 'inet 10.44.0.'")
+        assert "10.44.0.1" in machine.succeed("ip -n phone route show default"), "gateway: the Pi"
+        # `ssh izels-pi4` from the phone: the Pi (its DNS server, from the lease) answers its name.
+        out = machine.succeed("ip netns exec phone ${pkgs.busybox}/bin/nslookup -type=a izels-pi4 10.44.0.1")
+        addrs = [l.split()[-1] for l in out.split("izels-pi4", 1)[1].splitlines() if l.startswith("Address")]
+        assert addrs == ["10.44.0.1"], out  # only it (not the Pi's /etc/hosts: 127.0.0.2)
+        machine.succeed("ip netns exec phone ping -c 2 -W 3 192.0.2.1")
+        out = machine.succeed("ip netns exec phone ${pkgs.socat}/bin/socat -u -T 10 TCP:192.0.2.1:8080 STDOUT")
+        assert "hello-from-the-internet" in out, out
+        machine.succeed("ip route del default via 192.0.2.1")  # the next subtest has its own uplink
+
+    with subtest("a phone's USB tethering: the Pi goes online by itself"):
+        # A phone with USB tethering on is a USB network adapter (RNDIS or CDC NCM) with a DHCP
+        # server behind it. Here: its drivers exist, and a new Ethernet link with the phone's DHCP
+        # behind it (a veth; QEMU's emulated USB adapter never got DHCP through) goes online.
+        machine.succeed("modinfo rndis_host cdc_ncm cdc_ether >/dev/null")
+        machine.succeed(
+            "ip netns add usbphone && ip link add usb0 type veth peer name phone0 netns usbphone",
+            "ip -n usbphone addr add 192.168.42.129/24 dev phone0 && ip -n usbphone link set phone0 up",
+            "ip netns exec usbphone ${pkgs.dnsmasq}/bin/dnsmasq --conf-file=/dev/null --interface=phone0"
+            " --bind-interfaces --port=0 --dhcp-range=192.168.42.10,192.168.42.50,1h"
+            " --dhcp-option=option:router,192.168.42.129 --pid-file=/run/usbphone-dnsmasq.pid",
+            # NetworkManager leaves veths alone by default (containers); a phone's adapter is a
+            # real Ethernet device, which it manages.
+            "ip link set usb0 up && nmcli device set usb0 managed yes",
+        )
+        machine.wait_until_succeeds("ip -4 route show default | grep -q 'via 192.168.42.129 dev usb0'", timeout=90)
+
     with subtest("host commands are installed and run"):
         # Installed and answering: the VM has no Wi-Fi/Bluetooth hardware, so a command may say so
         # and exit non-zero (pi4-hotspot: "no Wi-Fi device"); it must not be missing or crash.
         for cmd in ["pi4-hotspot status", "pi4-links", "pi4-wifi </dev/null", "mosh-server --help",
-                    "pi4-headset status", "bt-pair --help", "scrcpy --version", "adb version"]:
+                    "pi4-headset status", "bt-pair --help", "pi4-tether status", "scrcpy --version",
+                    "adb version"]:
             code, out = machine.execute(f"su -l izelnakri -c '{cmd}' 2>&1 | head -3")
             print(cmd, "->", out.strip())
             assert out.strip() and "not found" not in out and "No such file" not in out, f"{cmd}: {out}"
+
+    with subtest("the browser desktop asks for a login over an encrypted connection"):
+        machine.wait_until_succeeds("ss -ltn | grep -q 127.0.0.1:5901", timeout=120)
+        # Listening comes a moment before it answers (it waits for the desktop): ask until it does.
+        for _ in range(20):
+            out = machine.succeed("(printf 'RFB 003.008\\n'; sleep 2) | timeout 6 ${pkgs.websocat}/bin/websocat -b --protocol binary ws://127.0.0.1:5901/ | od -An -tu1")
+            nums = [int(n) for n in out.split()]
+            if len(nums) > 13:
+                break
+            machine.sleep(3)
+        else:
+            raise Exception(f"wayvnc-web never offered its security types: {nums}")
+        offered = nums[13:13 + nums[12]]  # after "RFB 003.008\n": a count, then the security types
+        assert 5 in offered and 1 not in offered and 2 not in offered, f"RSA-AES only, not None/VNC: {offered}"
+
+    with subtest("the Wi-Fi country follows the time zone (tzupdate's, or one set by hand)"):
+        for zone, country in [("Europe/Istanbul", "TR"), ("Europe/Madrid", "ES")]:
+            machine.succeed(f"timedatectl set-timezone {zone}")
+            machine.wait_until_succeeds(f"${pkgs.iw}/bin/iw reg get | grep -q 'country {country}:'", timeout=30)
+
+    # Its login screen itself is a manual check (MANUAL-TESTS "Boot menu and GNOME"): here
+    # Hyprland already holds the screen, so switching to GNOME would never show GDM.
+    with subtest("GNOME, the second boot entry, boots into GDM"):
+        units = machine.succeed("readlink -f /run/current-system/specialisation/gnome").strip() + "/etc/systemd/system"
+        target = machine.succeed(f"readlink {units}/default.target").strip()
+        assert target == "graphical.target", target
+        # (graphical.target itself wants display-manager.service: systemd's own unit)
+        machine.succeed(f"grep -q gdm {units}/display-manager.service")
   '';
 }

@@ -79,7 +79,8 @@ let
 
   # herdr on the Pi = the omnibook's config.toml (static/.config/herdr) + the tmux status bar,
   # rebuilt with herdr's own status entries (bottom tab bar, right side, every N seconds), and a
-  # key for the dev layout. Plain text: herdr colours the bar from the terminal's palette.
+  # key for the dev layout. herdr shows the entries in one colour (it drops colour codes from
+  # their output): base0D, the tmux bar's; levels come as emoji (🟠/🔴, as ironbar's colours).
   herdrToml =
     let
       omnibook = builtins.fromTOML (builtins.readFile ../static/.config/herdr/config.toml);
@@ -91,13 +92,14 @@ let
       };
     in
     (pkgs.formats.toml { }).generate "herdr-config.toml" (lib.recursiveUpdate omnibook {
+      theme.custom.overlay1 = "#${palette.base0D}"; # the status entries' colour
       ui.tab_bar_position = "bottom";
       ui.tab_bar_right = [
         (check "wifi" 10) # WIFI <ssid> <signal%> TS | HOTSPOT n
         (check "bluetooth" 15) # BT JBL 80% Keyboard
         (check "disk" 60) # the omnibook's tmux bar from here on: disk, cpu, mem
-        (check "cpu" 5)
-        (check "temp" 10) # 52C (HOT from 80C, LOW-V: power supply)
+        (check "cpu" 5) # CPU 43% [1.80 GHz], CAPPED (hot) / LOW-V (power supply); the top bar's too
+        (check "temp" 10) # 52C (🟠 from 70C, 🔴 HOT from 80C)
         (check "memory" 10)
         { type = "zoom"; }
         { type = "datetime"; format = "%a %d, %m.%y %H:%M"; } # tmux bar's date
@@ -154,13 +156,17 @@ in
     (callPackage ../pkgs/wifui.nix { })
     cached.neovim-unwrapped # nvim (the wrapper's Ruby/Python providers are only for remote plugins)
     # What the nvim config's plugins use: telescope (rg, fd), fzf-native/avante (make + cc),
-    # mason (curl, unzip; its downloaded binaries run through nix-ld, host config).
+    # mason (curl, unzip; its downloaded binaries run through nix-ld, host config),
+    # nvim-treesitter (tree-sitter + cc: it compiles its parsers), nvim-dap (delve: Mason would
+    # build it with Go). Checked by installing everything into an empty home (README "Neovim").
     ripgrep
     fd
     cached.gcc
     gnumake
     unzip
     curl
+    cached.tree-sitter
+    cached.delve
     sqlite # git's *.sqlite diff driver (home/git.nix)
     pass
     gnupg # gpg (pass uses its own copy; this is for the command line)

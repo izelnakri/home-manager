@@ -17,9 +17,11 @@ pkgs.testers.runNixOSTest {
       hotspotAddress = "10.42.4.1";
       sites = {
         dashboard = { description = "status"; aliases = [ "status" ]; upstream = "http://127.0.0.1:8090"; };
-        shell = { description = "terminal"; upstream = "http://127.0.0.1:7681"; };
+        # As on the Pi: logins only over Tailscale. The client here isn't (192.168.1.x).
+        shell = { description = "terminal"; upstream = "http://127.0.0.1:7681"; tailnetOnly = true; };
         desktop = {
           description = "noVNC";
+          tailnetOnly = true;
           root = "${pkgs.novnc}/share/webapps/novnc";
           index = "/vnc.html?autoconnect=true&path=websockify";
           websockets."/websockify" = "127.0.0.1:5901";
@@ -27,6 +29,7 @@ pkgs.testers.runNixOSTest {
       };
     };
     services.ttyd = { enable = true; interface = "lo"; port = 7681; writeable = true; };
+    environment.systemPackages = [ pkgs.curl ];
     # Stand-in for the dashboard: a page with a marker.
     systemd.services.dashboard = {
       wantedBy = [ "multi-user.target" ];
@@ -62,13 +65,19 @@ pkgs.testers.runNixOSTest {
         # (to a file first: grep -q stops reading early and curl then fails with "write error")
         client.succeed("curl -sf -o /tmp/d http://dashboard.izels-pi4/ && grep -q dashboard-marker /tmp/d")
         client.succeed("curl -sf -o /tmp/s http://status.izels-pi4/ && grep -q dashboard-marker /tmp/s")
-        client.succeed("curl -sf -o /tmp/t http://shell.izels-pi4/ && grep -qi ttyd /tmp/t")
-        loc = client.succeed("curl -s -o /dev/null -w '%{redirect_url}' http://desktop.izels-pi4/")
+
+    with subtest("logins (tailnetOnly) refuse other networks on every path; the machine itself gets in"):
+        for url in ["http://shell.izels-pi4/", "http://desktop.izels-pi4/", "http://desktop.izels-pi4/vnc.html",
+                    "http://desktop.izels-pi4/websockify"]:
+            code = client.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' {url}")
+            assert code == "403", f"{url}: {code}"
+        server.succeed("curl -sf -o /tmp/t http://shell.izels-pi4/ && grep -qi ttyd /tmp/t")
+        loc = server.succeed("curl -s -o /dev/null -w '%{redirect_url}' http://desktop.izels-pi4/")
         assert "vnc.html?autoconnect=true" in loc, loc
-        client.succeed("curl -sf -o /tmp/v http://desktop.izels-pi4/vnc.html && grep -qi novnc /tmp/v")
+        server.succeed("curl -sf -o /tmp/v http://desktop.izels-pi4/vnc.html && grep -qi novnc /tmp/v")
         # /websockify goes to the VNC WebSocket (not the static files): nothing listens there in
         # the VM, so the proxy answers 502 instead of the file server's 404.
-        code = client.succeed("curl -s -o /dev/null -w '%{http_code}' http://desktop.izels-pi4/websockify")
+        code = server.succeed("curl -s -o /dev/null -w '%{http_code}' http://desktop.izels-pi4/websockify")
         assert code == "502", code
 
     with subtest("start page lists every site; also reached by plain IP"):

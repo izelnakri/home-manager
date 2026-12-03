@@ -12,6 +12,8 @@
     ../../modules/raspberry-pi/bt-keepalive.nix # Bluetooth always on: powers it on, restarts a hung chip
     ../../modules/raspberry-pi/vnc.nix # pi4.vnc: the Hyprland desktop over VNC (localhost, via SSH)
     ../../modules/raspberry-pi/desktop-session.nix # pi4.desktop.alwaysOn: boot into a locked Hyprland
+    ../../modules/raspberry-pi/gnome.nix # pi4.gnome.enable: GNOME as a second boot menu entry
+    ../../modules/raspberry-pi/gnome.nix # pi4.gnome.enable: GNOME as a second boot menu entry
     ../../modules/raspberry-pi/mhs-screen.nix # pi4.screen: MHS SPI screen + pi4-dashboard dashboard
     ../../modules/raspberry-pi/tailscale-join.nix # Tailscale, joining by itself with a key from pi4-flash
     ../../modules/raspberry-pi/remote.nix # pi4-hotspot, pi4-links, mosh, tailnet dev servers
@@ -275,6 +277,11 @@
     kernelPackages = lib.mkForce pkgs.linuxPackages_latest; # mkForce: sd-image *-new-kernel also sets it
 
     loader = {
+      # The boot menu: U-Boot lists the newest generation ("NixOS - Default") and the older ones,
+      # each also as "-gnome" (modules/raspberry-pi/gnome.nix), on HDMI and the serial console;
+      # pick one with the number keys + Enter on a USB keyboard, or it boots the newest after 5 s.
+      # (Not on DisplayLink screens: they only work once Linux runs. README "Boot menu".)
+      timeout = 5;
       grub.enable = false;
       generic-extlinux-compatible = {
         enable = true;
@@ -292,24 +299,40 @@
     # needs a real terminal): lists networks numbered, pick one, type its password. Known
     # networks (the default profile too) stay and keep connecting on their own.
     (writeShellScriptBin "pi4-wifi" ''
+      export PATH=${lib.makeBinPath [ networkmanager iw iproute2 gawk coreutils ]}:$PATH
+      # The current link (what streaming gets) and the Pi's name on that network.
+      now() {
+        d=$(nmcli -t -f DEVICE,TYPE dev | awk -F: '$2 == "wifi" { print $1; exit }')
+        l=$(iw dev "$d" link 2>/dev/null | awk '/SSID:/ { sub(/^[ \t]*SSID: /, ""); n = $0 } /freq:/ { f = int($2) }
+          /signal:/ { s = $2 } /tx bitrate:/ { r = int($3) }
+          END { if (f) printf "\"%s\", %s GHz ch %d, %d Mbit/s, signal %s dBm", n, (f >= 5000 ? "5" : "2.4"), (f >= 5000 ? (f - 5000) / 5 : (f - 2407) / 5), r, s }')
+        a=$(ip -4 -o addr show "$d" 2>/dev/null | awk '{ sub("/.*", "", $4); print $4; exit }')
+        if [ -z "$l" ]; then echo "now: no Wi-Fi"; return; fi
+        echo "now: $l"
+        echo "the Pi there: $(hostname).local (= $a; SSH keys), or Tailscale's $(hostname) (direct on it)"
+      }
       nmcli dev wifi rescan 2>/dev/null; sleep 3
-      mapfile -t nets < <(nmcli -t -f SIGNAL,SECURITY,SSID dev wifi list | awk -F: '$3 != "" && !seen[$3]++' | sort -t: -k1 -nr)
+      mapfile -t nets < <(nmcli -t -f IN-USE,SIGNAL,FREQ,SECURITY,SSID dev wifi list | awk -F: '$5 != "" && !seen[$5]++' | sort -t: -k2 -nr)
       [ ''${#nets[@]} -gt 0 ] || { echo "no networks found"; exit 1; }
       i=1
       for n in "''${nets[@]}"; do
-        IFS=: read -r sig sec ssid <<<"$n"
-        printf '%2d) %-32s %3s%%  %s\n' "$i" "$ssid" "$sig" "''${sec:-open}"
+        IFS=: read -r use sig freq sec ssid <<<"$n"
+        band=2.4; [ "''${freq%% *}" -ge 5000 ] && band=5
+        mark=""; [ "$use" = "*" ] && mark="   <- now"
+        printf '%2d) %-32s %3s%%  %-3s GHz  %s%s\n' "$i" "$ssid" "$sig" "$band" "''${sec:-open}" "$mark"
         i=$((i + 1))
       done
+      now
       read -rp "Network number (Enter: cancel): " n
       [ -n "$n" ] || exit 0
-      ssid=$(cut -d: -f3- <<<"''${nets[$((n - 1))]}")
-      nmcli --ask dev wifi connect "$ssid" && echo "connected; remembered for next time"
+      ssid=$(cut -d: -f5- <<<"''${nets[$((n - 1))]}")
+      nmcli --ask dev wifi connect "$ssid" && echo "connected; remembered for next time" && sleep 2 && now
     '')
     alacritty # terminal (as on the omnibook; runs herdr: home/pi4.nix). Was foot (lighter).
     # foot # terminal (Wayland-native, light: good fit for the Pi 4 GPU)
     tmux
     bluez # bluetoothctl
+    iw # `iw reg get`: the Wi-Fi country (wifi-country)
     libarchive
     gnumake
     vim
@@ -320,7 +343,55 @@
     zsh
   ];
 
-  time.timeZone = "Europe/Madrid";
+  # The time zone of wherever the Pi is (it travels): tzupdate asks a geolocation service for the
+  # internet address's zone, each time a network comes up and hourly. Through a VPN or a
+  # Tailscale exit node it sees that place instead; `sudo timedatectl set-timezone Europe/Istanbul`
+  # overrides it until the next network change. (The time itself: timesyncd, NTP.)
+  # time.timeZone = "Europe/Madrid";
+  services.tzupdate.enable = true;
+  # Not at boot (NixOS's default waits for network-online.target, i.e. boot would wait for a
+  # network: tests/pi4-host.nix); a new network starts it instead, and the hourly timer.
+  systemd.services.tzupdate = {
+    wantedBy = lib.mkForce [ ];
+    wants = lib.mkForce [ ];
+    after = lib.mkForce [ ];
+    serviceConfig.SuccessExitStatus = 1; # offline: not a failed unit, the next network retries
+  };
+  networking.networkmanager.dispatcherScripts = [ {
+    type = "basic";
+    source = pkgs.writeShellScript "tzupdate-on-network" ''
+      if [ "$2" = up ]; then ${pkgs.systemd}/bin/systemctl start --no-block tzupdate.service; fi
+    '';
+  } ];
+  # The Wi-Fi rules (channels, power; a 5 GHz hotspot needs them) of the country of that time
+  # zone (the system's zone.tab: Europe/Istanbul is TR): at boot, and whenever the zone changes.
+  systemd.services.wifi-country = {
+    description = "Wi-Fi country of the time zone";
+    wantedBy = [ "multi-user.target" ];
+    before = [ "NetworkManager.service" ]; # the hotspot starts under the right rules
+    path = with pkgs; [ iw kmod gawk coreutils ];
+    serviceConfig.Type = "oneshot";
+    script = ''
+      # (A fresh system has no zone yet: no /etc/localtime.)
+      zone=$(readlink /etc/localtime || true); zone=''${zone#*zoneinfo/}
+      cc=""
+      [ -z "$zone" ] || cc=$(awk -v z="$zone" '!/^#/ && $3 == z { print $1; exit }' /etc/zoneinfo/zone.tab)
+      if [ -z "$cc" ]; then echo "no country for time zone \"$zone\" (none yet, or UTC): keeping the Wi-Fi rules"; exit 0; fi
+      modprobe cfg80211
+      # Only a real change: this runs on every change in /etc (below), and setting the country
+      # makes the Wi-Fi recheck its channels.
+      now=$(iw reg get | awk '/^global/ { g = 1; next } g && /^country/ { print substr($2, 1, 2); exit }')
+      if [ "$now" = "$cc" ]; then exit 0; fi
+      iw reg set "$cc" && echo "Wi-Fi country: $cc"
+    '';
+  };
+  # /etc, not /etc/localtime: that is a symlink, and the watch follows it to the zone file, which
+  # a new zone never touches (timedatectl replaces the link; only the first zone was seen).
+  systemd.paths.wifi-country = {
+    wantedBy = [ "multi-user.target" ];
+    pathConfig.PathChanged = "/etc";
+    # pathConfig.PathChanged = "/etc/localtime";
+  };
   i18n.defaultLocale = "en_US.UTF-8";
 
   users.users.izelnakri = {
@@ -408,7 +479,8 @@
     managed = 1;
   };
   hardware.wirelessRegulatoryDatabase = true;
-  boot.extraModprobeConfig = "options cfg80211 ieee80211_regdom=ES";
+  # The country: wifi-country (with the time zone, above), not one fixed here.
+  # boot.extraModprobeConfig = "options cfg80211 ieee80211_regdom=ES";
 
   # Bluetooth (BCM4345C0 on the PL011 UART; the mainline DTB already describes it and the
   # firmware ships in raspberrypi-wireless-firmware). Use `bluetoothctl`.
@@ -527,6 +599,8 @@
   services.avahi = {
     enable = true;
     nssmdns4 = true;
+    # Announce izels-pi4.local: `ssh izels-pi4.local` on the same Wi-Fi or Ethernet, no Tailscale.
+    publish = { enable = true; addresses = true; };
   };
 
   services.openssh = {
@@ -558,6 +632,15 @@
         serif = [ "Noto Serif" ];
         sansSerif = [ "Noto Sans" ];
       };
+      # Emoji in the terminal (alacritty's Noto Sans Mono) in colour: without this, font-awesome
+      # (ironbar's icons) answers for emoji codepoints first, in black and white: the status
+      # bars' 💾 and 🟠/🔴 markers. Letters, digits and the icons stay where they were.
+      localConf = ''
+        <alias binding="same">
+          <family>Noto Sans Mono</family>
+          <accept><family>Noto Color Emoji</family></accept>
+        </alias>
+      '';
     };
   };
 }

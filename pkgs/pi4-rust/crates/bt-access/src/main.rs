@@ -2,8 +2,9 @@
 //!
 //! The Pi is always visible. A phone pairs by showing a 6-digit code that the Pi shows too
 //! (MHS screen, desktop notification): accept it on the Pi with SUPER+Y or `bt-accept`
-//! (SIGUSR2). For a first pairing with nobody to accept, the first minutes after boot (`--window`,
-//! or after `bt-visible` = SIGUSR1) accept without a code. A paired phone is trusted and can then,
+//! (SIGUSR2). For a first pairing with nobody to accept, `bt-visible` (SIGUSR1, a logged-in user)
+//! accepts without a code for a while (`--window`); `--boot-window` after boot too (off by
+//! default: anyone nearby could pair then). A paired phone is trusted and can then,
 //! at any time:
 //!   * open a serial console and log in, no network needed (Serial Port Profile;
 //!     e.g. "Serial Bluetooth Terminal" on Android);
@@ -24,6 +25,7 @@ use tokio::signal::unix::{signal, SignalKind};
 struct Args {
     name: String,
     window: Duration,
+    boot_window: Duration,
     serial_channel: u16,
     login: String,
     nap_bridge: Option<String>,
@@ -35,6 +37,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> anyhow::Result<Args> {
     let mut a = Args {
         name: "izels-pi4".into(),
         window: Duration::from_secs(120),
+        boot_window: Duration::ZERO,
         serial_channel: 22,
         login: "login".into(),
         nap_bridge: None,
@@ -46,13 +49,14 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> anyhow::Result<Args> {
         match flag.as_str() {
             "--name" => a.name = value()?,
             "--window" => a.window = Duration::from_secs(value()?.parse().context("--window SECONDS")?),
+            "--boot-window" => a.boot_window = Duration::from_secs(value()?.parse().context("--boot-window SECONDS")?),
             "--serial-channel" => a.serial_channel = value()?.parse().context("--serial-channel 1..30")?,
             "--login" => a.login = value()?,
             "--nap-bridge" => a.nap_bridge = Some(value()?),
             "--state-dir" => a.state_dir = value()?.into(),
             "--prompt-cmd" => a.prompt_cmd = Some(value()?),
             "-h" | "--help" => {
-                println!("bt-access [--name N] [--window SECS] [--serial-channel C] [--login PATH] [--nap-bridge BR] [--state-dir DIR] [--prompt-cmd PATH]");
+                println!("bt-access [--name N] [--window SECS] [--boot-window SECS] [--serial-channel C] [--login PATH] [--nap-bridge BR] [--state-dir DIR] [--prompt-cmd PATH]");
                 std::process::exit(0);
             }
             other => bail!("unknown argument {other:?} (see --help)"),
@@ -70,16 +74,19 @@ async fn main() -> anyhow::Result<()> {
     let conn = zbus::Connection::system().await.context("system D-Bus")?;
 
     let adapter = bluez::wait_for_adapter(&conn).await?;
-    let window = bluez::WindowCell::open(args.window);
+    let window = bluez::WindowCell::open(args.boot_window);
     let prompts = bluez::Prompts::new(args.state_dir.clone(), args.prompt_cmd.clone());
-    prompts.mark_window(true);
+    prompts.mark_window(window.is_open());
     bluez::register_agent(&conn, window.clone(), prompts.clone()).await?;
     bluez::open_adapter(&conn, &adapter, &args.name).await?;
     eprintln!(
-        "{} visible as {:?}; pairing: accept on the Pi (SUPER+Y / bt-accept), or without a code for {}s",
+        "{} visible as {:?}; pairing: accept on the Pi (SUPER+Y / bt-accept){}",
         adapter.as_str(),
         args.name,
-        args.window.as_secs()
+        match args.boot_window.as_secs() {
+            0 => String::new(),
+            s => format!(", or without a code for {s}s"),
+        }
     );
 
     bluez::register_serial_console(&conn, args.login.clone(), args.serial_channel).await?;
@@ -95,7 +102,7 @@ async fn main() -> anyhow::Result<()> {
     let dbus = zbus::fdo::DBusProxy::new(&conn).await?;
     let bluez: zbus::names::BusName = "org.bluez".try_into()?;
     let mut tick = tokio::time::interval(Duration::from_secs(2));
-    let mut was_open = true;
+    let mut was_open = window.is_open();
     loop {
         tokio::select! {
             _ = tick.tick() => {
@@ -118,7 +125,7 @@ async fn main() -> anyhow::Result<()> {
                 window.reopen(args.window);
                 prompts.mark_window(true);
                 match bluez::open_adapter(&conn, &adapter, &args.name).await {
-                    Ok(()) => eprintln!("pairing without a code again for {}s", args.window.as_secs()),
+                    Ok(()) => eprintln!("bt-visible: pairing without a code for {}s", args.window.as_secs()),
                     Err(e) => eprintln!("reopen: {e:#}"),
                 }
             }
@@ -147,17 +154,19 @@ mod tests {
         let a = args("").unwrap();
         assert_eq!((a.name.as_str(), a.window.as_secs(), a.serial_channel, a.nap_bridge), ("izels-pi4", 120, 22, None));
         assert_eq!(a.state_dir, PathBuf::from("/run/bt-access"));
+        assert_eq!(a.boot_window, Duration::ZERO, "nobody pairs without a code after boot");
     }
 
     #[test]
     fn all_flags() {
-        let a = args("--name pi --window 60 --serial-channel 3 --login /bin/login --nap-bridge pan0 --state-dir /tmp/s --prompt-cmd /bin/true")
+        let a = args("--name pi --window 60 --boot-window 30 --serial-channel 3 --login /bin/login --nap-bridge pan0 --state-dir /tmp/s --prompt-cmd /bin/true")
             .unwrap();
         assert_eq!(
             a,
             Args {
                 name: "pi".into(),
                 window: Duration::from_secs(60),
+                boot_window: Duration::from_secs(30),
                 serial_channel: 3,
                 login: "/bin/login".into(),
                 nap_bridge: Some("pan0".into()),

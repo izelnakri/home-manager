@@ -28,9 +28,10 @@ images are `izels-pi4-image-{ext4,btrfs,full}` (`make pi4-image*`, native or cro
 secrets are only in `secrets/*.age`.
 
 **Limits worth knowing**
-- **Hotspot:** runs alongside Wi-Fi only on a **5 GHz non-DFS channel (36-48 or 149-165)**; your
-  router's `Moris_5GHz` is on 52 (DFS, the chip refuses). On 2.4 GHz it stays off (it would share
-  Bluetooth's band: headphones stutter); `pi4.hotspot.alongside24GHz = true` turns it on anyway.
+- **Hotspot:** runs alongside Wi-Fi on 2.4 GHz and on **5 GHz non-DFS channels (36-48 or
+  149-165)**; your router's `Moris_5GHz` is on 44 now. On a DFS channel (52-144) the chip refuses.
+  Alongside 2.4 GHz, Bluetooth headphones may stutter while a device on the hotspot is busy
+  (`pi4.hotspot.alongside24GHz = false` turns it off there).
 - **USB Wi-Fi adapters:** plugging one in or out makes the built-in Wi-Fi reconnect once (~5 s;
   NixOS restarts wpa_supplicant, only the hotspot interface is exempt).
 - **Video:** the Pi 4 has no hardware video encoder: VNC/browser desktop is sharp for text,
@@ -42,7 +43,7 @@ secrets are only in `secrets/*.age`.
 - **From the Pi:** `make pi4-verify` and `make run-pi4` need x86_64 (the QEMU runner); `gh` isn't
   on PATH, so `git push` needs the SSH key's passphrase in a terminal.
 
-## The checks (about 30 min, in this order)
+## The checks (about 45 min, in this order)
 
 ### 1. Switch, then reboot
 - [ ] `sudo nixos-rebuild switch --flake ~/.config/home-manager#izels-pi4` ends without errors.
@@ -50,6 +51,9 @@ secrets are only in `secrets/*.age`.
   the MHS screen, `ssh izels-pi4` works, the JBL reconnects by itself.
 - [ ] Memory safety (new): `swapon` lists `/dev/zram0` (~3.8 GB); `oomctl` lists the monitored
   slices. Running out of memory now stops the heaviest program instead of freezing the Pi.
+- [ ] Time zone (new): `sudo systemctl start tzupdate`, then `date` shows your local time
+  (`+03` in Turkey); the top bar's clock agrees. Abroad it changes by itself after joining
+  Wi-Fi; `iw reg get` shows the matching Wi-Fi country (TR).
 
 ### 2. Notifications (new)
 - [ ] Unlock, then in a terminal: `notify-send "hello" "from the Pi"`. A dark box with a green
@@ -64,7 +68,8 @@ secrets are only in `secrets/*.age`.
   as on the omnibook). Left: power button, workspaces, window title. Right: disk, memory, CPU,
   volume, Wi-Fi with traffic, Bluetooth, weather, clock. Values change every few seconds. CPU shows
   the cores' clock speed (`💻 12% [0.60 GHz]` idle, up to 1.80 under load; `nix build` something to
-  see it rise). If it ever adds "(capped …)" (too hot) or "(low voltage)" (power supply), believe it.
+  see it rise). If it ever adds an orange `CAPPED 1.2/1.8GHz` (too hot) or a red `LOW-V` (power
+  supply), believe it.
 - [ ] Clicks: window title → copied (paste it); memory/CPU → htop; volume → pw-cli; Wi-Fi →
   wifui; Bluetooth → bluetui (click again closes each); weather → wttr.in in Brave; ⏻ → wlogout
   (Esc closes it; its Hibernate/Suspend don't apply to the Pi).
@@ -79,26 +84,44 @@ secrets are only in `secrets/*.age`.
 - [ ] **Click the notification** (unlocked) → paired. Remove it on the phone, pair again, this time
   press **SUPER+Y** → paired. Once more, run `bt-accept` in a terminal → paired.
 - [ ] Do nothing for 25 s → the request disappears, the phone says it failed.
+- [ ] Reboot, pair a phone and don't accept on the Pi → it fails (no pairing without a code
+  after boot any more). `bt-visible`, pair again → paired without a code; then the serial console
+  logs you in and stays connected (the automated test can't check this order: its emulated radios
+  drop the link after a refused pairing).
 - [ ] `bt-pair --help` prints the usage (it used to try pairing a device called "--help").
 - [ ] JBL: turn it on → connects by itself, shows in herdr's bottom bar (`BT JBL 80%`).
   `pi4-headset test` → `result: sound=y microphone=y`.
 
 ### 5. Network: the ways in
 - [ ] `pi4-access`: four ways in, lowest latency first; line 1 is the hotspot state. On
-  `Moris_2.4GHz` it says "off: … 2.4 GHz …" (expected).
+  `Moris_2.4GHz` the hotspot runs alongside it too, on its channel (2.4 GHz).
 - [ ] **Hotspot alongside Wi-Fi** (needs the router's 5 GHz on channel 36-48): `pi4-wifi` → join
   `Moris_5GHz`. Within ~10 s `izels-pi4` appears on the phone; `pi4-access qr` shows its QR.
-  Join it: `ssh izelnakri@10.42.4.1` works and websites load (the Pi shares its internet).
-- [ ] **Fallback after 60 s:** router off (or out of range) → after ~60 s `izels-pi4` appears;
-  join, `ssh izelnakri@10.42.4.1`. Router back on: the Pi rejoins it within ~10 min of the
+  Join it with `testing123`: `ssh izels-pi4` works (also from a device without your key, with
+  your login password) and websites load (the Pi shares its internet). `curl -m 5
+  http://izels-pi4:8090` from it fails: only SSH and mosh are open on the hotspot.
+- [ ] **Fallback after 30 s:** router off (or out of range) → after ~30-40 s `izels-pi4` appears;
+  join, `ssh izels-pi4`. Router back on: the Pi rejoins it within ~10 min of the
   hotspot being idle (or `pi4-hotspot off` at once).
 - [ ] **SSH policy:** over Tailscale, `ssh izelnakri@izels-pi4` with the password works. Over the
-  LAN, `ssh izelnakri@izels-pi4.lan` without a key → "Permission denied (publickey)" (expected).
+  LAN, `ssh izelnakri@izels-pi4.local` without a key → "Permission denied (publickey)" (expected).
+
+- [ ] **Tethering, the Fold5 on the Pi's internet:** Fold5 → Bluetooth → izels-pi4 → ⚙ →
+  "Internet access" on; Wi-Fi and mobile data off on the phone → websites load.
+- [ ] **Tethering, the Pi on the Fold5's internet:** Fold5 → Mobile Hotspot and Tethering →
+  Bluetooth tethering on. `pi4-tether` → "On Izel's Z Fold5's internet"; with the Pi's Wi-Fi off
+  (`nmcli radio wifi off`), `curl -sI https://nixos.org | head -1` answers; `nmcli radio wifi on`
+  → within ~20 s `pi4-tether status` says `off` (Wi-Fi preferred again). Without running
+  anything: Wi-Fi off and wait ~10 s, `pi4-tether status` says `on`.
+- [ ] **USB tethering:** cable, Fold5 → USB tethering on → `nmcli dev` shows an ethernet device
+  connected (`usb0`/`enx…`); websites load.
 
 ### 6. Terminal
 - [ ] `herdr server stop`, then **SUPER+Enter**: a 2×2 grid, top-left zoomed; `C-a z` shows all
   four. **Alt+t** (new tab) → `C-a Alt+4` → the grid again.
-- [ ] Bottom bar: Wi-Fi, BT, disk, CPU, temperature, memory, date; updates within seconds.
+- [ ] Bottom bar: Wi-Fi, BT, disk, CPU, temperature, memory, date, in blue; updates within
+  seconds. CPU reads like the top bar's (`CPU 12% [0.60 GHz]`); under a build it gets 🟠 from
+  75% and 🔴 from 90%, as the top bar turns orange/red. Emoji are in colour, not black/white.
 - [ ] zsh: type part of an earlier command → **Ctrl+F** takes the grey suggestion; **Ctrl+K**
   steps through matching history.
 - [ ] herdr keys: `C-a |` split, Alt+h/l move, Alt+1/2 switch tab, `C-a Alt+g` lazygit popup.
@@ -109,7 +132,8 @@ On the Fold5 or the Quest, typed with `http://` the first time:
 - [ ] `http://izels-pi4`: the start page listing the sites.
 - [ ] `http://dashboard.izels-pi4` (also `http://izels-pi4:8090/`): the dashboard, refreshing.
 - [ ] `http://shell.izels-pi4`: a login, then your zsh.
-- [ ] `http://desktop.izels-pi4`: the lock screen; password → the desktop. Drag a terminal around
+- [ ] `http://desktop.izels-pi4`: noVNC asks for a username + password (`izelnakri` and yours),
+  then the lock screen; password → the desktop. Drag a terminal around
   and scroll for 20 s; if it feels slow, ask Claude to measure (route via `pi4-links`, RTT,
   wayvnc CPU) before tuning anything.
 - [ ] `http://stream.izels-pi4`: Sunshine; pair Moonlight with its PIN, then stream (~720p30).
@@ -121,10 +145,19 @@ On the Fold5 or the Quest, typed with `http://` the first time:
 - [ ] VITURE (once you have the HDMI→USB-C adapter): plug in → notification "XR glasses on …
   1920x1080@…" → **SUPER+G**: head moves the mouse; **SUPER+SHIFT+G** stops.
 
-### 9. Daily driving
+### 9. Boot menu and GNOME (new; HDMI screen + USB keyboard)
+- [ ] `sudo reboot`: on HDMI, a list for 5 s: `1: NixOS - Default`, then older generations and
+  their `-gnome` entries. Do nothing → Hyprland's lock screen as before.
+- [ ] Reboot, type the number of the newest `-gnome` entry + Enter → GDM's login → GNOME (top
+  bar, Activities, Settings, Files, Console). Note whether the DisplayLink screen joins too (untested).
+- [ ] Reboot, pick an older `Configuration` → it boots that generation (`nixos-version`); reboot
+  again without touching anything → back on the newest.
+
+### 10. Daily driving
 - [ ] `brave` starts; a video plays in the JBL.
 - [ ] `cd ~/.config/home-manager && git pull && git status`; `nvim flake.nix` (plugins install on
-  first start).
+  first start, ~5 min, with no errors or questions; `:Lazy` then shows all of them installed).
+  Codeium asks nothing now: `:Codeium Auth` once, when you want it.
 - [ ] `cd ~/.config/home-manager && claude --resume` brings back the sessions.
 - [ ] Edit something small, `sudo nixos-rebuild switch --flake .#izels-pi4`: minutes, not hours.
 
@@ -140,7 +173,7 @@ On the Fold5 or the Quest, typed with `http://` the first time:
 | Boot + image | `modules/raspberry-pi/{firmware,rootfs,make-btrfs-fs}.nix`, `modules/build-raspberry-pi-image.nix` | the boot chain (emulated-boot verified, `scripts/run-pi4.ts`) |
 | Connectivity | `modules/raspberry-pi/{remote.nix,pi4-netd.sh,tailscale-join.nix,sites.nix,vnc.nix}`, `modules/tailnet-sites.nix` | hotspot policy, SSH policy, `*.izels-pi4` |
 | Bluetooth | `modules/raspberry-pi/{bt-access,bt-autopair,audio}.nix`, `pkgs/pi4-rust/crates/bt-access` | pairing policy (`policy.rs`), agent (`bluez.rs`) |
-| Desktop | `modules/raspberry-pi/{desktop-session,displaylink,xr-glasses,pi4-notify,streaming}.nix`, `hosts/izels-pi4/files/hyprland.lua` | locked-at-boot session, screens, notifications |
+| Desktop | `modules/raspberry-pi/{desktop-session,gnome,displaylink,xr-glasses,pi4-notify,streaming}.nix`, `hosts/izels-pi4/files/hyprland.lua` | locked-at-boot session, GNOME entry, screens, notifications |
 | Dashboard | `pkgs/pi4-rust/crates/pi4-dashboard`, `modules/raspberry-pi/{mhs-screen,dashboard-web}.nix` | `collect.rs` (data) → `model.rs` → `view.rs` (layout) |
 | VITURE | `pkgs/pi4-rust/crates/viture-*`, `pkgs/monado-viture`, `pkgs/xr-linux-driver.nix` | head tracking, Monado driver (laptop) |
 | Tests | `tests/*.nix`, `pkgs/pi4-rust/*-test.nix`, `scripts/run-pi4.ts` | what's covered automatically (above) |

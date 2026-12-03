@@ -20,6 +20,15 @@ let
   wayvnc = pkgs.wayvnc.override {
     neatvnc = pkgs.neatvnc.override { ffmpeg = pkgs.ffmpeg-headless; };
   };
+  webKey = rec {
+    dir = "${config.users.users.${cfg.user}.home}/.local/state/wayvnc";
+    file = "${dir}/web-rsa.pem";
+  };
+  webConfig = pkgs.writeText "wayvnc-web.config" ''
+    enable_auth=true
+    enable_pam=true
+    rsa_private_key_file=${webKey.file}
+  '';
 in
 {
   options.pi4.vnc = {
@@ -46,6 +55,7 @@ in
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ wayvnc ];
+    security.pam.services.wayvnc = { }; # the browser desktop's login (wayvnc-web)
 
     systemd.user.services.wayvnc = {
       description = "VNC server for the Hyprland desktop (127.0.0.1, reach it via SSH)";
@@ -61,14 +71,21 @@ in
       };
     };
     # The same desktop for browsers (WebSocket). Its own control socket: two wayvncs run side by
-    # side; each only captures the screen while a client is connected.
+    # side; each only captures the screen while a client is connected. A login of its own (your
+    # Linux user + password, PAM), the connection encrypted (RSA-AES, noVNC supports it): a
+    # browser reaches it without SSH. (Port 5900 needs none: only SSH tunnels reach it.)
     systemd.user.services.wayvnc-web = lib.mkIf (cfg.websocketPort != null) {
       description = "VNC over WebSocket for the Hyprland desktop (127.0.0.1, for noVNC)";
       wantedBy = [ "default.target" ];
       unitConfig.ConditionUser = cfg.user;
       startLimitIntervalSec = 0;
       serviceConfig = {
-        ExecStart = "${wayvnc}/bin/wayvnc --render-cursor --websocket --socket=%t/wayvncctl-web 127.0.0.1 ${toString cfg.websocketPort}";
+        # Its key, made once: what wayvnc's README suggests.
+        ExecStartPre = pkgs.writeShellScript "wayvnc-web-key" ''
+          mkdir -p "${webKey.dir}"
+          [ -s "${webKey.file}" ] || ${pkgs.openssh}/bin/ssh-keygen -q -m pem -t rsa -N "" -f "${webKey.file}"
+        '';
+        ExecStart = "${wayvnc}/bin/wayvnc --config=${webConfig} --render-cursor --websocket --socket=%t/wayvncctl-web 127.0.0.1 ${toString cfg.websocketPort}";
         Restart = "always";
         RestartSec = 5;
       };

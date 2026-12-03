@@ -165,6 +165,10 @@ async function staticChecks(img: string, fat: string): Promise<{ ext: Extlinux; 
          "U-Boot bootcmd actually boots", JSON.stringify(bootcmd));
 
   const ext = parseExtlinux(extBuf.toString());
+  // TIMEOUT in tenths of a second; with a MENU line U-Boot shows the list and waits that long.
+  const timeout = Number(/^TIMEOUT\s+(\d+)/m.exec(extBuf.toString())?.[1] ?? 0);
+  report(timeout > 0 && /^MENU /m.test(extBuf.toString()),
+         "boot menu: U-Boot lists the generations, then boots the newest", `after ${timeout / 10} s`);
   const dtb = ext.fdtdir ? `${ext.fdtdir}/broadcom/bcm2711-rpi-4-b.dtb` : ext.fdt;
   const [hasLinux, hasInitrd, hasDtb] = await Promise.all(
     [ext.linux, ext.initrd, dtb].map((p) => (p ? fatExists(fat, p) : Promise.resolve(false))));
@@ -586,6 +590,7 @@ async function milestones(vm: Vm, t0: number, ms: [string, number, string][]): P
 const UBOOT_MS: [string, number, string][] = [
   [String.raw`U-Boot 20\d\d\.\d\d`, 60, "U-Boot started from u-boot.bin"],
   [String.raw`Booting bootflow '[^']*part_1' with extlinux`, 120, "U-Boot picked partition 1 + extlinux.conf"],
+  [String.raw`NixOS - Default`, 60, "U-Boot showed the boot menu (it boots the newest after the timeout)"],
   [String.raw`Starting kernel \.\.\.`, 240, "U-Boot loaded kernel + initrd + mainline DTB, jumped to it"],
 ];
 // Only with --full (VM DTB): with the real DTB the kernel aborts on unemulated hardware

@@ -5,18 +5,20 @@
 # The Pi is always visible as "izels-pi4". Pair from the phone's Bluetooth settings: the Pi shows
 # "Pair <phone>? <code>" (MHS screen + desktop notification) with the same code as the phone;
 # accept by clicking the notification, SUPER+Y (also on the lock screen) or `bt-accept`. For 2 minutes
-# after boot (or `bt-visible`) it pairs without asking (a first phone with no screen/keyboard
-# around). The phone becomes trusted and can then, any time (crates/bt-access, Rust):
+# after `bt-visible` it pairs without asking (a first phone with no screen/keyboard around).
+# The phone becomes trusted and can then, any time (crates/bt-access, Rust):
 #   * Serial console: an app like "Serial Bluetooth Terminal" (Android) → Devices → izels-pi4 →
 #     connect → `login:` prompt. Works with no network at all.
 #   * SSH over Bluetooth networking (PAN): phone's Bluetooth settings → izels-pi4 → enable
-#     "Internet access"/"Network access", then `ssh izelnakri@10.44.0.1` (Termux, ConnectBot).
+#     "Internet access"/"Network access", then `ssh izelnakri@izels-pi4` (Termux, ConnectBot).
 #     The phone gets 10.44.0.x by DHCP; if the Pi is online it also shares its connection (NAT).
 #   * Phone as keyboard/mouse: any Bluetooth HID keyboard app (pairs as an input device).
 #
-# Security: outside the 2-minute window nobody pairs without someone at the Pi (or logged in)
-# accepting; during it anyone in radio range could pair and reach a login prompt (password still
-# required). Trusted devices keep access; `bluetoothctl remove <MAC>` revokes one.
+# Security: nobody pairs without someone at the Pi (or logged in) accepting. `bt-visible` (run by
+# a logged-in user) opens a 2-minute window without a code, for a first phone or a new keyboard;
+# during it anyone in radio range could pair and reach a login prompt (password still required).
+# None after boot (bootWindow), so a reboot opens nothing. Trusted devices keep access;
+# `bluetoothctl remove <MAC>` revokes one.
 { config, lib, pkgs, ... }:
 let
   cfg = config.pi4.bluetooth.access;
@@ -24,7 +26,7 @@ let
   pi4-notify = pkgs.callPackage ./pi4-notify.nix { };
   # No sudo: a polkit rule (below) lets wheel users signal bt-access, and nothing else.
   bt-visible = pkgs.writeShellScriptBin "bt-visible" ''
-    # Pairing WITHOUT a code again for ${toString cfg.window}s (a first phone, no screen/keyboard).
+    # Pairing WITHOUT a code for ${toString cfg.window}s (a first phone or keyboard, no screen).
     exec ${config.systemd.package}/bin/systemctl kill --signal=USR1 bt-access.service
   '';
   bt-accept = pkgs.writeShellScriptBin "bt-accept" ''
@@ -56,9 +58,17 @@ in
       type = lib.types.ints.between 0 3600;
       default = 120;
       description = ''
-        Seconds after boot (or bt-visible) during which new devices pair WITHOUT a code (a first
-        phone when there's no screen/keyboard to accept on). Any other time a device pairs when
-        accepted on the Pi: SUPER+Y or bt-accept (the Pi shows the request and its code).
+        Seconds after `bt-visible` during which new devices pair WITHOUT a code (a first phone or
+        keyboard when there's nothing to accept with). Any other time a device pairs when accepted
+        on the Pi: SUPER+Y or bt-accept (the Pi shows the request and its code).
+      '';
+    };
+    bootWindow = lib.mkOption {
+      type = lib.types.ints.between 0 3600;
+      default = 0;
+      description = ''
+        The same window right after boot (and after bt-access restarts): for a Pi nobody can log
+        in to yet. Off: anyone in radio range could pair during it.
       '';
     };
     serialChannel = lib.mkOption {
@@ -110,6 +120,7 @@ in
             "${tools}/bin/bt-access"
             "--name" cfg.name
             "--window" (toString cfg.window)
+            "--boot-window" (toString cfg.bootWindow)
             "--serial-channel" (toString cfg.serialChannel)
             "--login" "${pkgs.shadow}/bin/login"
             "--state-dir" "/run/bt-access"
@@ -143,10 +154,15 @@ in
           ExecStart = lib.escapeShellArgs [
             "${pkgs.dnsmasq}/bin/dnsmasq" "--keep-in-foreground" "--conf-file=/dev/null"
             "--interface=pan0" "--bind-dynamic" "--except-interface=lo"
-            "--port=0" # DHCP only, no DNS server
+            # "ssh <hostname>" from the phone, no address to remember; other names go on as before.
+            # "--port=0" # DHCP only, no DNS server
+            # --no-hosts: not the Pi's /etc/hosts, where its own name is 127.0.0.2 (useless to a phone).
+            "--no-hosts" "--no-resolv" "--server=9.9.9.9" "--server=1.1.1.1"
+            "--address=/${config.networking.hostName}/${cfg.network.address}"
             "--dhcp-range=${lib.removeSuffix ".1" cfg.network.address}.10,${lib.removeSuffix ".1" cfg.network.address}.50,255.255.255.0,12h"
             "--dhcp-option=option:router,${cfg.network.address}"
-            "--dhcp-option=option:dns-server,9.9.9.9,1.1.1.1"
+            "--dhcp-option=option:dns-server,${cfg.network.address}"
+            # "--dhcp-option=option:dns-server,9.9.9.9,1.1.1.1"
             "--dhcp-leasefile=/run/bt-pan/leases"
           ];
           RuntimeDirectory = "bt-pan";
@@ -156,7 +172,8 @@ in
       };
 
       networking.networkmanager.unmanaged = [ "interface-name:pan0" "interface-name:bnep*" ];
-      networking.firewall.interfaces.pan0.allowedUDPPorts = [ 67 ]; # DHCP (SSH is open already)
+      networking.firewall.interfaces.pan0.allowedUDPPorts = [ 53 67 ]; # DNS, DHCP (SSH is open already)
+      networking.firewall.interfaces.pan0.allowedTCPPorts = [ 53 ];
       # Share the Pi's connection with the phone (otherwise Android may treat the link as useless).
       networking.nat = {
         enable = true;

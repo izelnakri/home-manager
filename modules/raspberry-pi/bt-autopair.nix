@@ -1,6 +1,6 @@
 # Bluetooth keyboards and mice pair by themselves:
 #
-# - During the pairing window (5 min after boot, or after `bt-visible`; the same window phones
+# - During the pairing window (2 min after `bt-visible`, none after boot; the same window phones
 #   pair in, see bt-access.nix): ANY keyboard or mouse in pairing mode is paired, trusted and
 #   connected. Multi-device keyboards ("Bluetooth 5.1 Keyboard" & co.) use a different address
 #   per channel (Fn+1/2/3), so whichever channel you put in pairing mode works. Phones,
