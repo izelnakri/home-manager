@@ -7,4 +7,4 @@ section memory
 m() { awk -v k="$1:" '$1 == k { printf "%.1f GiB", $2 / 1048576 }' /proc/meminfo; }
 kv total "$(m MemTotal)"; kv available "$(m MemAvailable)"; kv swap "$(m SwapTotal) (free $(m SwapFree))"
 [ -r /proc/pressure/memory ] && kv "pressure (some avg10)" "$(awk '/some/ { print $2 }' /proc/pressure/memory)"
-ls /sys/block 2>/dev/null | grep -q zram && kv zram "$(cat /sys/block/zram*/disksize 2>/dev/null | awk '{ s += $1 } END { printf "%.1f GiB", s / 2^30 }')"
+if compgen -G "/sys/block/zram*" >/dev/null; then kv zram "$(cat /sys/block/zram*/disksize 2>/dev/null | awk '{ s += $1 } END { printf "%.1f GiB", s / 2^30 }')"; fi

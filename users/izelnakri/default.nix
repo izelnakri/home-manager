@@ -103,6 +103,7 @@ let
 in rec {
   imports = [
     ../../home/git.nix # git + delta, shared with the Pi
+    ../../home/notifications.nix # mako + notify-send, shared with the Pi (imports ../../home/colors.nix: colorScheme)
     inputs.ironbar.homeManagerModules.default
     {
       programs.ironbar = {
@@ -131,13 +132,9 @@ in rec {
     inputs.stylix.homeModules.stylix
     inputs.nix-flatpak.homeManagerModules.nix-flatpak
     # hyprland.homeManagerModules.default
-    inputs.nix-colors.homeManagerModules.default
     inputs.xremap-flake.homeManagerModules.default
     # ../../modules/alacritty.nix
   ];
-
-  colorScheme = inputs.nix-colors.lib.schemeFromYAML "parrots-of-paradise"
-    (builtins.readFile ../../static/parrots-of-paradise.yaml);
 
   # TODO: add stylix | https://stylix.danth.me/configuration.html
   # stylix.base16Scheme = "../../static/parrots-of-paradise.yaml"
@@ -363,7 +360,6 @@ in rec {
     # ktop
     # lens
     libevdev
-    libnotify
     (wrapNixGL libreoffice-fresh)
     # unstable.lmstudio
     localsend
@@ -400,7 +396,6 @@ in rec {
     noto-fonts
     noto-fonts-color-emoji
     inputs.omnidiff.packages.${system}.default # content-aware diffs: `git review` below
-    mako
     unstable.manix
     # mpd
     monolith # Save entire web page as one html
@@ -1341,9 +1336,6 @@ in rec {
         config.colorScheme.palette);
       "lazygit".source = config.lib.file.mkOutOfStoreSymlink
         "${config.home.homeDirectory}/.config/home-manager/static/.config/lazygit";
-      "mako/config".text = (replaceColorReferences
-        (builtins.readFile ../../static/.config/mako/config)
-        config.colorScheme.palette);
       "nvim".source = config.lib.file.mkOutOfStoreSymlink
         "${config.home.homeDirectory}/.config/home-manager/static/.config/nvim";
       "swappy/config".source = ../../static/.config/swappy/config;

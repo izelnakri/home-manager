@@ -38,7 +38,7 @@
     intel-npu-driver.url = "github:intel/linux-npu-driver/v1.24.0"; # NOTE: v1.28 doesnt work
   };
 
-  # TODO: make mako & alacritty configured with base16 https://www.youtube.com/watch?v=jO2o0IN0LPE
+  # TODO: make alacritty configured with base16 (mako is: home/notifications.nix) https://www.youtube.com/watch?v=jO2o0IN0LPE
   outputs = inputs@{
     self, nixinate, nixpkgs, nixpkgs-unstable, nixos-hardware, nix-flatpak, home-manager, ragenix,
     hyprland, stylix, ...
@@ -147,6 +147,36 @@
         config.allowUnfreePredicate = p: nixpkgs.lib.getName p == "xr-linux-driver";
       };
       armPkgs = nixpkgs.legacyPackages.aarch64-linux;
+      # The Pi's tests, the same set on either machine: natively on the Pi (aarch64, it has KVM)
+      # or on an x86_64 laptop. `make pi4-test-fast` runs them; one with
+      # `nix build .#checks.<system>.<name> -L`:
+      #   pi4-rust          cargo test (unit + mock-SDK end-to-end), clippy-clean
+      #   bt-access         NixOS VM: two emulated controllers; "phone" pairs, gets trusted, logs in
+      #                     over the Bluetooth serial console
+      #   pi4-dashboard     NixOS VM: the SPI-screen dashboard on the VM's framebuffer: a login and
+      #                     its last command show up (OCR), command files stay private, sandboxed
+      #   pi4-services      NixOS VM (~2 min): the Pi's services + Home Manager; no failed units,
+      #                     autologin, sd diag, Tailscale join idle, Bluetooth up
+      #   pi4-hotspot       NixOS VM: two virtual radios; a "phone" joins pi4-hotspot, gets DHCP,
+      #                     reaches SSH + a dev server, shows in pi4-links as "hotspot"
+      #   pi4-netd          NixOS VM: three radios; hotspot alongside 5 GHz Wi-Fi (shared internet),
+      #                     off on 2.4 GHz, the fallback hotspot with no network
+      #   tailnet-sites     *.izels-pi4 names: Split DNS + Caddy, a second VM resolving through the first
+      #   pi4-bt-keepalive, pi4-headset   sandboxed script tests (no VM)
+      #   pi4-host          the real host config (what `nixos-rebuild switch --flake .#izels-pi4`
+      #                     deploys) in a VM, only the Pi platform swapped: run it before switching
+      pi4Checks = pkgs: {
+        pi4-rust = pkgs.callPackage ./pkgs/pi4-rust { };
+        bt-access = import ./pkgs/pi4-rust/bt-access-test.nix { inherit pkgs; };
+        pi4-dashboard = import ./pkgs/pi4-rust/pi4-dashboard-test.nix { inherit pkgs; };
+        pi4-services = import ./tests/pi4-services.nix { inherit pkgs inputs; };
+        pi4-hotspot = import ./tests/pi4-hotspot.nix { inherit pkgs inputs; };
+        pi4-netd = import ./tests/pi4-netd.nix { inherit pkgs inputs; };
+        tailnet-sites = import ./tests/tailnet-sites.nix { inherit pkgs; };
+        pi4-bt-keepalive = import ./tests/pi4-bt-keepalive.nix { inherit pkgs; };
+        pi4-headset = import ./tests/pi4-headset.nix { inherit pkgs; };
+        pi4-host = import ./tests/pi4-host.nix { inherit pkgs inputs pi4Modules pi4FullModule overlay-unstable; };
+      };
     in {
       apps = nixinate.nixinate.${system} self;
 
@@ -222,42 +252,9 @@
         xr-linux-driver = x86XrPkgs.callPackage ./pkgs/xr-linux-driver.nix { };
       };
 
-      # `nix flake check` / `nix build .#checks.x86_64-linux.<name> -L`:
-      #   pi4-rust       cargo test (unit + mock-SDK end-to-end), clippy-clean
-      #   monado-viture  NixOS VM: virtual VITURE One on USB -> Monado's VITURE builder opens it
-      #   bt-access      NixOS VM: two emulated controllers; "phone" pairs, gets trusted, logs in
-      #                  over the Bluetooth serial console
-      #   pi4-services   NixOS VM (~2 min): the Pi's services + Home Manager natively; no failed
-      #                  units, autologin, sd diag, Tailscale join idle, Bluetooth up (fast tier)
-      #   pi4-hotspot    NixOS VM: two virtual radios; a "phone" joins pi4-hotspot, gets DHCP,
-      #                  reaches SSH + a dev server, shows in pi4-links as "hotspot"
-      #   pi4-dashboard       NixOS VM: the SPI-screen dashboard on the VM's framebuffer: a login and
-      #                  its last command show up (OCR), command files stay private, sandboxed
-      # Sandboxed script tests (no VM): they run natively on the Pi too, from its own checkout:
-      #   nix build .#checks.aarch64-linux.pi4-bt-keepalive -L
-      checks.aarch64-linux = let armPkgs = nixpkgs.legacyPackages.aarch64-linux; in {
-        pi4-bt-keepalive = import ./tests/pi4-bt-keepalive.nix { pkgs = armPkgs; };
-        pi4-headset = import ./tests/pi4-headset.nix { pkgs = armPkgs; };
-        # NixOS VM tests run natively on the Pi too (it has KVM):
-        pi4-netd = import ./tests/pi4-netd.nix { pkgs = armPkgs; inherit inputs; };
-        pi4-hotspot = import ./tests/pi4-hotspot.nix { pkgs = armPkgs; inherit inputs; };
-        # *.izels-pi4 names: Split DNS + Caddy, a second VM resolving through the first
-        tailnet-sites = import ./tests/tailnet-sites.nix { pkgs = armPkgs; };
-        # The real host config (what `nixos-rebuild switch --flake .#izels-pi4` deploys), in a VM:
-        # run it before switching the Pi.
-        pi4-host = import ./tests/pi4-host.nix { pkgs = armPkgs; inherit inputs pi4Modules pi4FullModule overlay-unstable; };
-      };
-      checks.x86_64-linux = {
-        pi4-bt-keepalive = import ./tests/pi4-bt-keepalive.nix { pkgs = x86Pkgs; };
-        tailnet-sites = import ./tests/tailnet-sites.nix { pkgs = x86Pkgs; };
-        pi4-rust = self.packages.x86_64-linux.pi4-rust;
-        bt-access = import ./pkgs/pi4-rust/bt-access-test.nix { pkgs = x86Pkgs; };
-        pi4-dashboard = import ./pkgs/pi4-rust/pi4-dashboard-test.nix { pkgs = x86Pkgs; };
-        pi4-services = import ./tests/pi4-services.nix { pkgs = x86Pkgs; inherit inputs; };
-        pi4-hotspot = import ./tests/pi4-hotspot.nix { pkgs = x86Pkgs; inherit inputs; };
-        pi4-netd = import ./tests/pi4-netd.nix { pkgs = x86Pkgs; inherit inputs; };
-        pi4-headset = import ./tests/pi4-headset.nix { pkgs = x86Pkgs; };
-        pi4-host = import ./tests/pi4-host.nix { pkgs = x86Pkgs; inherit inputs pi4Modules pi4FullModule overlay-unstable; };
+      checks.aarch64-linux = pi4Checks armPkgs;
+      checks.x86_64-linux = pi4Checks x86Pkgs // {
+        # NixOS VM: virtual VITURE One on USB -> Monado's VITURE builder opens it
         monado-viture = import ./pkgs/monado-viture/test.nix {
           pkgs = x86Pkgs;
           monado-viture = self.packages.x86_64-linux.monado-viture;

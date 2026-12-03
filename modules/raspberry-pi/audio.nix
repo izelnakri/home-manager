@@ -18,7 +18,7 @@ let
     btctl=${pkgs.bluez}/bin/bluetoothctl
     usage() { echo "usage: bt-pair <MAC|name> | bt-pair --find <name>   (device in pairing mode)" >&2; exit 2; }
     find_only=0
-    [ "''${1:-}" = "--find" ] && { find_only=1; shift; }
+    case "''${1:-}" in -h|--help) usage ;; --find) find_only=1; shift ;; -*) echo "bt-pair: unknown option $1" >&2; usage ;; esac
     target="''${1:-}"; [ -n "$target" ] || usage
     $btctl power on >/dev/null
     if [[ "$target" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]]; then

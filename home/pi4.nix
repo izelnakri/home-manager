@@ -4,17 +4,17 @@
 # them improves both machines.
 #
 # Wired in flake.nix (pi4Modules: izels-pi4, izels-pi4-cross and the images build it).
-# Everything here is cross-compiled for the Pi, so: lean variants where a package drags in a
-# lot (brave without its Qt shim, nvim without Ruby/Python providers).
+# Built on the Pi itself (izels-pi4) or cross-compiled from x86_64 (izels-pi4-cross, images), so:
+# lean variants where a package drags in a lot (brave without its Qt shim, nvim without
+# Ruby/Python providers).
 { config, lib, pkgs, inputs, ... }:
 let
-  palette = (inputs.nix-colors.lib.schemeFromYAML "parrots-of-paradise"
-    (builtins.readFile ../static/parrots-of-paradise.yaml)).palette;
+  palette = config.colorScheme.palette; # ./colors.nix (via ./notifications.nix)
   withColors = file: import ../modules/functions/replace-color-references.nix (builtins.readFile file) palette;
-  # For the Pi (cross-built): nvim and gcc come prebuilt from the binary cache's native aarch64
+  # Cross-built (from x86_64): nvim and gcc come prebuilt from the binary cache's native aarch64
   # set of the same nixpkgs (a download, no compiling; nvim doesn't even cross-compile: its
-  # build loads a just-built aarch64 library into the build machine's Lua). Elsewhere (the
-  # x86_64 test VM): the usual pkgs.
+  # build loads a just-built aarch64 library into the build machine's Lua). Built natively
+  # (on the Pi, or the x86_64 test VM): the usual pkgs, already that set.
   cross = pkgs.stdenv.buildPlatform != pkgs.stdenv.hostPlatform;
   cached = if cross then inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system} else pkgs;
 
@@ -113,7 +113,10 @@ let
     });
 in
 {
-  imports = [ ./git.nix ]; # git + delta: the omnibook's, shared
+  imports = [
+    ./git.nix # git + delta: the omnibook's, shared
+    ./notifications.nix # mako + notify-send: the omnibook's, shared (started in hyprland.lua)
+  ];
 
   home.username = "izelnakri";
   home.homeDirectory = "/home/izelnakri";

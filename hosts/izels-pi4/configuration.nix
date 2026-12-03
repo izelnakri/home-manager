@@ -32,6 +32,21 @@
     trusted-users = [ "root" "@wheel" ];
   };
 
+  # Running out of memory must cost one program, never the whole Pi: 8 GB and no swap froze it
+  # solid (several test VMs + builds at once; no OOM kill came, the kernel thrashed instead).
+  # zram: compressed swap in RAM (zstd, ~3x), room for spikes without touching the SD card.
+  # systemd-oomd: under sustained memory pressure it stops the heaviest unit (a build, a VM, a
+  # browser) while the desktop and SSH still respond. `oomctl` shows what it watches.
+  zramSwap = {
+    enable = true;
+    memoryPercent = 50;
+  };
+  systemd.oomd = {
+    enableRootSlice = true;
+    enableSystemSlice = true;
+    enableUserSlices = true;
+  };
+
   nixpkgs.config = {
     allowUnsupportedSystem = true;
     allowUnfree = true;

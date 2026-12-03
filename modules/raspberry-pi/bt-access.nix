@@ -4,7 +4,7 @@
 #
 # The Pi is always visible as "izels-pi4". Pair from the phone's Bluetooth settings: the Pi shows
 # "Pair <phone>? <code>" (MHS screen + desktop notification) with the same code as the phone;
-# accept with SUPER+Y (also on the lock screen) or `bt-accept` from any session. For 2 minutes
+# accept by clicking the notification, SUPER+Y (also on the lock screen) or `bt-accept`. For 2 minutes
 # after boot (or `bt-visible`) it pairs without asking (a first phone with no screen/keyboard
 # around). The phone becomes trusted and can then, any time (crates/bt-access, Rust):
 #   * Serial console: an app like "Serial Bluetooth Terminal" (Android) → Devices → izels-pi4 →
@@ -21,6 +21,7 @@
 let
   cfg = config.pi4.bluetooth.access;
   tools = pkgs.callPackage ../../pkgs/pi4-rust { };
+  pi4-notify = pkgs.callPackage ./pi4-notify.nix { };
   # No sudo: a polkit rule (below) lets wheel users signal bt-access, and nothing else.
   bt-visible = pkgs.writeShellScriptBin "bt-visible" ''
     # Pairing WITHOUT a code again for ${toString cfg.window}s (a first phone, no screen/keyboard).
@@ -33,18 +34,14 @@ let
     ${config.systemd.package}/bin/systemctl kill --signal=USR2 bt-access.service &&
       echo "accepted: $name''${code:+ (code $code)}"
   '';
-  # Called by bt-access with "<name> <code>": the request on every desktop session (the MHS
-  # dashboard reads /run/bt-access/pending itself).
+  # Called by bt-access with "<name> <code>": the request as a notification on every desktop
+  # session (pi4-notify; the MHS dashboard reads /run/bt-access/pending itself). Clicking it
+  # accepts, like SUPER+Y; it disappears when the request times out (25 s).
   bt-pair-prompt = pkgs.writeShellScript "bt-pair-prompt" ''
-    # hyprctl: the system's own (no desktop: no sessions to notify, nothing to do).
-    export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.util-linux ]}:/run/current-system/sw/bin:$PATH
-    msg="Bluetooth: pair \"$1\"?''${2:+  Code $2 (same as on the device)}   SUPER+Y accepts (or: bt-accept)"
-    for d in /run/user/*/hypr/*/; do
-      [ -d "$d" ] || continue
-      uid=$(stat -c %u "$d"); user=$(id -nu "$uid") || continue
-      runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$uid" HYPRLAND_INSTANCE_SIGNATURE="$(basename "$d")" \
-        hyprctl notify 1 25000 0 "$msg" >/dev/null 2>&1 || true
-    done
+    action=$(${pi4-notify}/bin/pi4-notify --app-name=Bluetooth --urgency=critical --expire-time=25000 \
+      --action=default=Accept "Pair \"$1\"?" \
+      "''${2:+Code $2 (same as on the device). }Click to accept, or SUPER+Y / bt-accept")
+    case "$action" in *default*) ${bt-accept}/bin/bt-accept ;; esac
   '';
 in
 {
@@ -89,7 +86,7 @@ in
       # Re-pairing a phone that forgot the Pi goes through the agent (i.e. the window), too.
       hardware.bluetooth.settings.General.JustWorksRepairing = "confirm";
       boot.kernelModules = [ "uhid" ]; # phone-as-keyboard: BlueZ HID devices via /dev/uhid
-      environment.systemPackages = [ bt-visible bt-accept ];
+      environment.systemPackages = [ bt-visible bt-accept pi4-notify ]; # pi4-notify: also for your own scripts
       # bt-visible / bt-accept without sudo (also from a key binding): wheel users may send
       # signals to bt-access.service, and only that.
       security.polkit.extraConfig = ''

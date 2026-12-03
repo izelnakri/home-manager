@@ -76,10 +76,13 @@ hl.bind("SUPER + SHIFT + Q", hl.dsp.exec_cmd("alacritty"))
 hl.bind("SUPER + RETURN", hl.dsp.exec_cmd("alacritty"))
 hl.bind("CTRL + ALT + T", hl.dsp.exec_cmd("alacritty")) -- the common one, for keyboards with an odd SUPER key
 hl.bind("SUPER + R", hl.dsp.exec_cmd("alacritty -e nmtui"))
--- pi4: VITURE glasses head tracking (XRLinuxDriver): head moves the mouse / off
 -- pi4: accept the Bluetooth pairing request the Pi shows ("Pair <phone>? <code>"); also on the
 -- lock screen (locked), so pairing a phone never needs the password first
 hl.bind("SUPER + Y", hl.dsp.exec_cmd("bt-accept"), { locked = true })
+-- Notifications (mako): hide the newest / bring back the last hidden one
+hl.bind("SUPER + N", hl.dsp.exec_cmd("makoctl dismiss"))
+hl.bind("SUPER + SHIFT + N", hl.dsp.exec_cmd("makoctl restore"))
+-- pi4: VITURE glasses head tracking (XRLinuxDriver): head moves the mouse / off
 hl.bind("SUPER + G", hl.dsp.exec_cmd("xr-glasses mouse"))
 hl.bind("SUPER + SHIFT + G", hl.dsp.exec_cmd("xr-glasses off"))
 -- hl.bind("SUPER + Q", hl.dsp.exec_cmd("alacritty"))
@@ -133,11 +136,13 @@ hl.bind("SUPER + mouse:273", hl.dsp.window.resize())
 
 -- Startup
 hl.on("hyprland.start", function()
-	-- pi4: `sd` and start.sh (awww, nm-applet, ironbar, mako) aren't in the image yet
+	-- pi4: `sd` and start.sh (awww, nm-applet, ironbar) aren't in the image yet; mako is started below
 	-- hl.exec_cmd("sd activation systemd-reset-services && timedatectl set-ntp true")
 	-- hl.exec_cmd("bash ~/.config/hypr/start.sh")
 
 	hl.exec_cmd("dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP")
+	-- Notifications (home/notifications.nix, as start.sh does on the omnibook)
+	hl.exec_cmd("mako")
 	-- pi4: virtual output when no monitor is connected, then lock (pi4.desktop.alwaysOn: the
 	-- session starts at boot by autologin, so it must start locked)
 	hl.exec_cmd("command -v pi4-session-start >/dev/null && pi4-session-start")

@@ -6,6 +6,9 @@ sshd, sudo, NetworkManager without sudo, root expanded to the full card.
 
 Login: `izelnakri` / `testing` (temporary — change with `passwd`). Root has the same password.
 
+**Reviewing or re-checking by hand:** [MANUAL-TESTS.md](MANUAL-TESTS.md): what to know first,
+then every check a machine can't do (radios, screens, pairing), in order.
+
 ## Maintaining the Pi from the Pi (no other computer needed)
 
 The repo lives on the Pi (`~/.config/home-manager`, push/pull to GitHub with the Pi's own key).
@@ -52,7 +55,7 @@ Flash `sudo make pi4-flash DEV=/dev/sdc ROOTFS=btrfs` (or `ROOTFS=btrfs-full` fo
 Sunshine). Insert, power on, wait ~2 min. Then, in this order (each step only needs the previous):
 
 1. **Bluetooth:** phone → Bluetooth → pair **izels-pi4**. The Pi shows "Pair <phone>? <code>"
-   (MHS screen + desktop): press **SUPER+Y**. Within 2 min of boot it pairs without asking (no
+   (MHS screen + desktop notification): click it or press **SUPER+Y**. Within 2 min of boot it pairs without asking (no
    screen/keyboard yet). Serial Bluetooth Terminal → izels-pi4 → `login:`. You have a shell.
    Missed the 2 min and nothing to press SUPER+Y on? Power-cycle (or `bt-visible` in any shell).
 2. **Wi-Fi** (in that shell, if it isn't a known network): `nmcli dev wifi connect "<SSID>" --ask`.
@@ -75,7 +78,7 @@ real Pi in seconds (from any machine with this repo).
 - First boot: ~1–2 min (root resize + Nix store registration), then the HDMI screen shows the
   **Hyprland lock screen** (tty1 logs in by itself, Hyprland starts locked): type the password.
   Config: `/etc/hypr/hyprland.lua` (ported from `static/.config/hypr/hyprland.lua`;
-  `~/.config/hypr/hyprland.lua` overrides it). SUPER+Return/Q = foot, SUPER+R = nmtui,
+  `~/.config/hypr/hyprland.lua` overrides it). SUPER+Return/Q = alacritty (herdr), SUPER+R = nmtui,
   SUPER+M = exit. Ctrl+Alt+F2 = text console with a normal `login:`.
 - Wi-Fi: **`pi4-wifi`** (any console, also the Bluetooth serial one: numbered list, pick, type
   the password), or `nmtui` on a real terminal, or `nmcli dev wifi connect "<SSID>" --ask`.
@@ -447,7 +450,7 @@ touch + keyboard included; over Wi-Fi/Tailscale (Bluetooth is too slow for video
 
 Nothing to configure on the Pi. The Pi is always visible as **izels-pi4**: pair from the phone's
 Bluetooth settings, any time. The Pi shows **"Pair <phone>? <code>"** (MHS screen banner +
-desktop notification, 25 s) with the code your phone shows: if they match, press **SUPER+Y**
+desktop notification, 25 s) with the code your phone shows: if they match, click the notification or press **SUPER+Y**
 (works on the lock screen) or run `bt-accept` from any session (SSH/Tailscale from another
 device too). Nobody nearby can pair without that. Within **2 minutes of boot** (or after
 `bt-visible`) it pairs without asking, for a first phone when there's no screen or keyboard
@@ -538,6 +541,11 @@ FOSS control server later: Headscale (same client, `--login-server`).
 | 1. fast | `make pi4-test-fast` | ~2 min cold, seconds cached | Rust unit tests; native KVM NixOS VMs: **the real host config** (`tests/pi4-host.nix`: `hosts/izels-pi4` + Home Manager + the full image's options, only the Pi platform swapped for x86: boots with no failed unit, autologin, Bluetooth with the host's device list, host commands run), the services in isolation (`tests/pi4-services.nix`), the hotspot + remote-links indicator (`tests/pi4-hotspot.nix`), the dashboard (OCR), Bluetooth pairing + serial login. |
 | 2. image | `make pi4-verify` | tier 1 + image build + seconds, or + ~15 min | Builds the image you flash, runs its static checks (partitions, firmware, U-Boot, DTB overlays, the bt-autopair logic against a fake `bluetoothctl`: seconds), then boots it in emulated aarch64 QEMU **only if its boot chain changed** since the last emulated boot that passed (`.pi4-verified-boot`). `make pi4-verify FULL=1` always boots. |
 | 3. real Pi | `make pi4-deploy` then `make run-pi4 ARGS="--ssh izels-pi4"` | minutes + seconds | Real hardware: HDMI, Wi-Fi, 8 GB, peripherals. Needs Tailscale (or `--ssh izels-pi4.lan`). |
+
+While working on one thing: `make pi4-test T="pi4-netd pi4-hotspot"` runs only those (passing tests
+are cached by Nix, so unchanged ones never rerun), and `make pi4-test-vm T=pi4-netd` keeps the test's
+VM up for poking at it interactively. `make pi4-test-fast` before a switch. On the Pi the VMs run one
+at a time (`--max-jobs 1`: they take 1-4 GB each).
 
 **The boot chain** (what the fingerprint hashes, `bootFingerprint` in `scripts/run-pi4.ts`):
 - every file on the FAT partition: Pi firmware, `config.txt`, U-Boot, kernel, initrd, DTBs + overlays;

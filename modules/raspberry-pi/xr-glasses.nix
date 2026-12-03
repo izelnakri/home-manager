@@ -19,6 +19,7 @@
 let
   cfg = config.pi4.xrGlasses;
   xr-driver = pkgs.callPackage ../../pkgs/xr-linux-driver.nix { };
+  pi4-notify = pkgs.callPackage ./pi4-notify.nix { };
 
   xr-glasses = pkgs.writeShellScriptBin "xr-glasses" ''
     # xr-glasses mouse|joystick|off|status|recenter|log   (VITURE One head tracking)
@@ -41,7 +42,7 @@ let
   # Started with the session (hosts/izels-pi4/files/hyprland.lua).
   pi4-display-watch = pkgs.writeShellApplication {
     name = "pi4-display-watch";
-    runtimeInputs = with pkgs; [ socat jq coreutils gnugrep ];
+    runtimeInputs = (with pkgs; [ socat jq coreutils gnugrep ]) ++ [ pi4-notify ];
     text = ''
       sock="''${XDG_RUNTIME_DIR:?}/hypr/''${HYPRLAND_INSTANCE_SIGNATURE:?}/.socket2.sock"
       glasses() {
@@ -52,7 +53,7 @@ let
           sort -t@ -k2 -n -r | awk -F@ '$2 <= 121 { print; exit }')
         mode=''${mode:-1920x1080@60}
         hyprctl eval "hl.monitor({ output = '$name', mode = '$mode', position = 'auto-right', scale = 1 })" >/dev/null
-        hyprctl notify 1 10000 0 "XR glasses on $name ($mode). SUPER+G: head moves the mouse, xr-glasses off: stop" >/dev/null
+        pi4-notify --app-name="XR glasses" "XR glasses on $name ($mode)" "SUPER+G: head moves the mouse; SUPER+SHIFT+G or xr-glasses off: stop"
         echo "glasses on $name: $mode"
       }
       # Already connected when the session starts:

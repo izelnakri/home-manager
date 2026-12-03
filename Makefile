@@ -175,21 +175,38 @@ pi4-vm: pi4-image
 	nix run .#run-pi4 -- --interactive $(ARGS)
 
 # Feedback loop, fastest first (see hosts/izels-pi4/README.md "Testing"):
-#   make pi4-test-fast  ~1-2 min, native KVM: unit tests + NixOS VMs (in parallel) of the real
-#                       host config (pi4-host), the services, hotspot, dashboard, Bluetooth access.
+#   make pi4-test-fast  ~1-2 min cold, native KVM: unit tests + NixOS VMs (in parallel): the
+#                       services, hotspot + pi4-netd, dashboard, Bluetooth access, *.izels-pi4
+#                       names; on the Pi also the real host config (pi4-host). Same tests on both.
 #   make pi4-verify     fast tier, the image you'll flash + its static checks (seconds), and its
 #                       emulated boot (~15 min) only if the boot chain changed since the last one
 #                       that passed (FULL=1: always). Before flashing.
 #   make pi4-deploy && make run-pi4 ARGS="--ssh izels-pi4"   the real Pi, minutes.
-# On the Pi itself (aarch64, KVM) the native set: the same VM tests + the real host config.
+# (checks.<system> in flake.nix: pi4Checks.)
 PI4_ARM := $(filter aarch64 arm64,$(shell uname -m))
 PI4_SYSTEM = $(if $(PI4_ARM),aarch64-linux,x86_64-linux)
-PI4_FAST_CHECKS_x86_64-linux = pi4-rust pi4-headset pi4-bt-keepalive pi4-services pi4-hotspot pi4-dashboard bt-access tailnet-sites
-PI4_FAST_CHECKS_aarch64-linux = pi4-headset pi4-bt-keepalive pi4-netd pi4-hotspot tailnet-sites pi4-host
+PI4_FAST_CHECKS_x86_64-linux = pi4-rust bt-access pi4-dashboard pi4-services pi4-hotspot pi4-netd tailnet-sites pi4-bt-keepalive pi4-headset
+# + the real host config on the Pi (natively a few minutes; on the laptop: make pi4-verify boots it)
+PI4_FAST_CHECKS_aarch64-linux = $(PI4_FAST_CHECKS_x86_64-linux) pi4-host
 PI4_FAST_CHECKS = $(PI4_FAST_CHECKS_$(PI4_SYSTEM))
+# One test VM at a time on the Pi: they take 1-4 GB each, and all at once filled its 8 GB.
+PI4_TEST_JOBS = $(if $(PI4_ARM),--max-jobs 1)
 pi4-test-fast:
-	nix build $(foreach c,$(PI4_FAST_CHECKS),.#checks.$(PI4_SYSTEM).$(c)) --no-link -L --keep-going
+	nix build $(foreach c,$(PI4_FAST_CHECKS),.#checks.$(PI4_SYSTEM).$(c)) --no-link -L --keep-going $(PI4_TEST_JOBS)
 
+
+# While working on one thing: only its tests (seconds-minutes); `make pi4-test-fast` before a switch.
+#   make pi4-test T="pi4-netd pi4-hotspot"     names: nix eval .#checks.$(PI4_SYSTEM) --apply builtins.attrNames
+#   make pi4-test-vm T=pi4-netd                the test's VM(s) interactively: boots once, stays up;
+#                                              in the Python prompt: start_all(), machine.succeed("..."),
+#                                              test_script() runs the whole test. Ctrl-D quits.
+pi4-test:
+	@test -n "$(T)" || { echo 'usage: make pi4-test T="<check> [<check>...]"'; exit 2; }
+	nix build $(foreach c,$(T),.#checks.$(PI4_SYSTEM).$(c)) --no-link -L --keep-going $(PI4_TEST_JOBS)
+
+pi4-test-vm:
+	@test -n "$(T)" || { echo 'usage: make pi4-test-vm T=<check>'; exit 2; }
+	nix run .#checks.$(PI4_SYSTEM).$(T).driverInteractive
 pi4-verify: pi4-test-fast
 	nix build .#izels-pi4-image-full -o result-izels-pi4-full -L
 	@# The image's intermediate root filesystem (~3-6 GB) is garbage once the image exists: free it
@@ -200,4 +217,4 @@ pi4-verify: pi4-test-fast
 	systemd-inhibit --what=sleep:idle --why="make pi4-verify" \
 	  nix run .#run-pi4 -- --keep-going $(if $(FULL),,--boot-if-changed) $(ARGS) "$$(ls result-izels-pi4-full/sd-image/*.img)"
 
-.PHONY: pi4-image pi4-image-btrfs pi4-image-btrfs-full pi4-flash pi4-tailscale-key pi4-inspect pi4-deploy pi4-check run-pi4 pi4-vm pi4-test-fast pi4-verify
+.PHONY: pi4-image pi4-image-btrfs pi4-image-btrfs-full pi4-flash pi4-tailscale-key pi4-inspect pi4-deploy pi4-check run-pi4 pi4-vm pi4-test-fast pi4-test pi4-test-vm pi4-verify

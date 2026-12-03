@@ -4,7 +4,7 @@
 #  sd diag bench
 . "$(dirname "$0")/.lib.sh"
 section "bench (single core sha256, memory copy, disk)"
-t() { local s=$(date +%s.%N); "$@" >/dev/null 2>&1; awk -v s="$s" -v e="$(date +%s.%N)" 'BEGIN { printf "%.2f", e - s }'; }
+t() { local s; s=$(date +%s.%N); "$@" >/dev/null 2>&1; awk -v s="$s" -v e="$(date +%s.%N)" 'BEGIN { printf "%.2f", e - s }'; }
 mb=256
 s=$(t sh -c "head -c ${mb}M /dev/zero | sha256sum"); kv "cpu sha256" "$(awk -v m=$mb -v s="$s" 'BEGIN { printf "%.0f MB/s (%ss)", m / s, s }')"
 s=$(t dd if=/dev/zero of=/dev/null bs=1M count=$((mb * 8))); kv "memory copy" "$(awk -v m=$((mb * 8)) -v s="$s" 'BEGIN { printf "%.0f MB/s", m / s }')"

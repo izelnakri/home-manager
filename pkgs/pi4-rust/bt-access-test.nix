@@ -122,6 +122,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("bt-visible reopens the window"):
         machine.succeed("systemctl kill --signal=USR1 bt-access.service")
-        machine.wait_until_succeeds("journalctl -u bt-access | grep -q 'visible + pairable again'", timeout=30)
+        machine.wait_until_succeeds("journalctl -u bt-access | grep -q 'pairing without a code again'", timeout=30)
+        machine.succeed("test -e /run/bt-access/window")  # what bt-autopair and the dashboard read
   '';
 }
