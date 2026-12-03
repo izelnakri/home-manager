@@ -62,7 +62,9 @@ secrets are only in `secrets/*.age`.
 ### 3. Top bar (new: the omnibook's ironbar)
 - [ ] After unlocking, move the mouse to the **top edge**: the bar slides down (it hides by itself,
   as on the omnibook). Left: power button, workspaces, window title. Right: disk, memory, CPU,
-  volume, Wi-Fi with traffic, Bluetooth, weather, clock. Values change every few seconds.
+  volume, Wi-Fi with traffic, Bluetooth, weather, clock. Values change every few seconds. CPU shows
+  the cores' clock speed (`💻 12% [0.60 GHz]` idle, up to 1.80 under load; `nix build` something to
+  see it rise). If it ever adds "(capped …)" (too hot) or "(low voltage)" (power supply), believe it.
 - [ ] Clicks: window title → copied (paste it); memory/CPU → htop; volume → pw-cli; Wi-Fi →
   wifui; Bluetooth → bluetui (click again closes each); weather → wttr.in in Brave; ⏻ → wlogout
   (Esc closes it; its Hibernate/Suspend don't apply to the Pi).

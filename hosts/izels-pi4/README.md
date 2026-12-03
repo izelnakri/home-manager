@@ -549,6 +549,21 @@ are cached by Nix, so unchanged ones never rerun), and `make pi4-test-vm T=pi4-n
 VM up for poking at it interactively. `make pi4-test-fast` before a switch. On the Pi the VMs run one
 at a time (`--max-jobs 1`: they take 1-4 GB each).
 
+**TODO (later): CI + a binary cache, so the Pi downloads instead of compiling.** Today everything
+that isn't on cache.nixos.org (the kernel, the Rust tools, patched packages, test VMs) compiles on
+the Pi: the first `nixos-rebuild switch` after a change can take an hour. Plan:
+- `.github/workflows/pi4.yml`, on every push (free for a public repo): an ARM runner
+  (`ubuntu-24.04-arm`) builds `nixosConfigurations.izels-pi4...toplevel` natively; an x86 runner
+  (has KVM: enable `/dev/kvm` with a udev rule) runs `checks.x86_64-linux` (all but `pi4-host`,
+  which needs aarch64 KVM: keep running it on the Pi). Both push what they build to the cache.
+- The cache: Cachix (free for public caches): create a cache (e.g. `izels-pi4`) at cachix.org, add
+  its auth token as the GitHub secret `CACHIX_AUTH_TOKEN`, and on the Pi add it to
+  `nix.settings.substituters` + `trusted-public-keys` (`hosts/izels-pi4/configuration.nix`).
+  Self-hosted alternative later: attic or `nix-serve` on an always-on machine over Tailscale.
+- Needs once: `gh auth refresh -s workflow` (the current token can't push workflow files).
+- Then: the PR shows whether a commit passes before you switch, and a switch on the Pi is a
+  download of minutes. Ask Claude: "do the CI + binary cache TODO in the izels-pi4 README".
+
 **The boot chain** (what the fingerprint hashes, `bootFingerprint` in `scripts/run-pi4.ts`):
 - every file on the FAT partition: Pi firmware, `config.txt`, U-Boot, kernel, initrd, DTBs + overlays;
 - `extlinux.conf`, so kernel parameters count; only the system path is masked;
