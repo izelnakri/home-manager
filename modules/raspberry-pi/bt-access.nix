@@ -10,7 +10,7 @@
 #   * Serial console: an app like "Serial Bluetooth Terminal" (Android) → Devices → izels-pi4 →
 #     connect → `login:` prompt. Works with no network at all.
 #   * SSH over Bluetooth networking (PAN): phone's Bluetooth settings → izels-pi4 → enable
-#     "Internet access"/"Network access", then `ssh izelnakri@izels-pi4` (Termux, ConnectBot).
+#     "Internet access"/"Network access", then `mosh izelnakri@izels-pi4` (Termux, ConnectBot).
 #     The phone gets 10.44.0.x by DHCP; if the Pi is online it also shares its connection (NAT).
 #   * Phone as keyboard/mouse: any Bluetooth HID keyboard app (pairs as an input device).
 #
@@ -154,7 +154,7 @@ in
           ExecStart = lib.escapeShellArgs [
             "${pkgs.dnsmasq}/bin/dnsmasq" "--keep-in-foreground" "--conf-file=/dev/null"
             "--interface=pan0" "--bind-dynamic" "--except-interface=lo"
-            # "ssh <hostname>" from the phone, no address to remember; other names go on as before.
+            # "mosh <hostname>" from the phone, no address to remember; other names go on as before.
             # "--port=0" # DHCP only, no DNS server
             # --no-hosts: not the Pi's /etc/hosts, where its own name is 127.0.0.2 (useless to a phone).
             "--no-hosts" "--no-resolv" "--server=9.9.9.9" "--server=1.1.1.1"

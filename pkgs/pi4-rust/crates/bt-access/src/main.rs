@@ -8,7 +8,7 @@
 //! at any time:
 //!   * open a serial console and log in, no network needed (Serial Port Profile;
 //!     e.g. "Serial Bluetooth Terminal" on Android);
-//!   * join Bluetooth networking (PAN) and `ssh izelnakri@10.44.0.1` (e.g. from Termux);
+//!   * join Bluetooth networking (PAN) and `mosh izelnakri@10.44.0.1` (e.g. from Termux);
 //!   * act as a Bluetooth keyboard/mouse (HID; any "Bluetooth keyboard" app).
 
 mod bluez;

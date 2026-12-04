@@ -132,7 +132,7 @@ EOF
   case "$tier" in *vht_oper_chwidth=1*) how="802.11ac 80 MHz" ;; *HT40*) how="802.11n 40 MHz" ;; *) how="802.11n 20 MHz" ;; esac
   echo "$how" > "$state_dir/share-mode"
   ip link set "$ap_if" up
-  # DHCP + DNS for devices on it; --address: they reach the Pi as `ssh <hostname>` (--no-hosts:
+  # DHCP + DNS for devices on it; --address: they reach the Pi as `mosh <hostname>` (--no-hosts:
   # /etc/hosts has it as 127.0.0.2).
   dnsmasq --pid-file="$state_dir/dnsmasq.pid" --conf-file=/dev/null --interface="$ap_if" --bind-dynamic \
     --except-interface=lo --dhcp-range="$prefix.10,$prefix.200,255.255.255.0,12h" \

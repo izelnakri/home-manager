@@ -2,7 +2,7 @@
 # VM test, tests/pi4-services.nix, imports exactly this). See the README, "Stable SSH address".
 { config, pkgs, ... }:
 {
-  # Stable address on your tailnet, from any network (no LAN/mDNS needed): `ssh izelnakri@izels-pi4`
+  # Stable address on your tailnet, from any network (no LAN/mDNS needed): `mosh izelnakri@izels-pi4`
   # from every tailnet device. Joins by itself on first boot when `make pi4-flash` put a key on
   # the card (secrets/tailscale-authkey.age, decrypted onto the FAT partition at flash time:
   # never in git unencrypted, never in the Nix store or the image; images build the same with

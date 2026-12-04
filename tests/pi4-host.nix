@@ -113,7 +113,7 @@ pkgs.testers.runNixOSTest {
         print(lease)
         machine.succeed("ip -n phone -4 addr show ph0 | grep -q 'inet 10.44.0.'")
         assert "10.44.0.1" in machine.succeed("ip -n phone route show default"), "gateway: the Pi"
-        # `ssh izels-pi4` from the phone: the Pi (its DNS server, from the lease) answers its name.
+        # `mosh izels-pi4` from the phone: the Pi (its DNS server, from the lease) answers its name.
         out = machine.succeed("ip netns exec phone ${pkgs.busybox}/bin/nslookup -type=a izels-pi4 10.44.0.1")
         addrs = [l.split()[-1] for l in out.split("izels-pi4", 1)[1].splitlines() if l.startswith("Address")]
         assert addrs == ["10.44.0.1"], out  # only it (not the Pi's /etc/hosts: 127.0.0.2)
