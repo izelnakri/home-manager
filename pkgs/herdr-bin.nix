@@ -1,12 +1,12 @@
-# herdr 0.9.3, the same version as the omnibook (pkgs/herdr.nix builds it from source: Rust +
+# herdr 0.9.5, the omnibook's version (nixpkgs 26.11 builds it from source: Rust +
 # Zig 0.16, heavy to cross-compile for the Pi). Upstream's release binaries are static: the
 # Pi gets the official aarch64 one as is (no libraries, no compiling). x86_64 for the test VM.
 { lib, stdenvNoCC, fetchurl }:
 let
-  version = "0.9.3";
+  version = "0.9.5";
   bins = {
-    aarch64-linux = { name = "herdr-linux-aarch64"; hash = "sha256-TeeqPiVniBLpKWDeZPfCqqG8ofD4CjxeVZg34jHh9cA="; };
-    x86_64-linux = { name = "herdr-linux-x86_64"; hash = "sha256-GKjcZfHC+khYhDRDVt6hz9kRxvBs9G+njhk/QIf026c="; };
+    aarch64-linux = { name = "herdr-linux-aarch64"; hash = "sha256-F9dTby2lCFlSNoDvJ53/ysjkojX05G/o2mwuxEFBiXw="; };
+    x86_64-linux = { name = "herdr-linux-x86_64"; hash = "sha256-FNnovItKngEY13wyJm921GHwm0A0LrI3UpYL2J9Zkp0="; };
   };
   bin = bins.${stdenvNoCC.hostPlatform.system};
 in

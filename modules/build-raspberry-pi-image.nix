@@ -57,7 +57,7 @@
   services.getty.helpLine = lib.mkForce "";
 
   nix.settings = {
-    experimental-features = lib.mkDefault "nix-command flakes"; # (repl-flake: built in since Nix 2.19)
+    experimental-features = lib.mkDefault [ "nix-command" "flakes" ]; # (26.11: a list; repl-flake: built in since Nix 2.19)
   };
 
   # Removed with the switch to ext4 (they only papered over the btrfs ownership bug):

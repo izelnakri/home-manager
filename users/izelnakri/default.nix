@@ -98,8 +98,9 @@ let
   wrapNixGL = import ../../modules/functions/wrap-nix-gl.nix { inherit pkgs lib; };
   replaceColorReferences =
     import ../../modules/functions/replace-color-references.nix;
-  # tuicr 0.28 (unstable has 0.26), shared by home.packages, `cr` and the Claude Code skill below:
-  tuicr = pkgs.callPackage ../../pkgs/tuicr.nix { };
+  # tuicr (26.11: 0.30), shared by home.packages, `cr` and the Claude Code skill below.
+  # (Before 26.11, 0.28 packaged here: tuicr = pkgs.callPackage ../../pkgs/tuicr.nix { };)
+  inherit (pkgs) tuicr;
 in rec {
   imports = [
     ../../home/git.nix # git + delta, shared with the Pi
@@ -184,10 +185,11 @@ in rec {
     bluetui # `bt`: BlueZ manager (scan/pair/trust/connect, battery %), replaces bluetoothctl
     unstable.systemctl-tui # `sct`: systemd units + live journal. unstable = 0.8.x (26.05 ships 0.5.2)
     (callPackage ../../pkgs/wifui.nix { }) # `wifi`: NetworkManager Wi-Fi TUI, not in nixpkgs yet
-    # herdr: tmux successor built for coding agents (Rust). 0.9.3 overrides unstable's 0.9.0, see pkgs/herdr.nix.
+    # herdr: tmux successor built for coding agents (Rust). 26.11: 0.9.5.
     # Config: static/.config/herdr/config.toml | Runs inside Ghostty (images); alacritty keeps running tmux.
-    (callPackage ../../pkgs/herdr.nix { })
-    # Code review for agent-written changes: GitHub-style diff + PR comments in the terminal, see pkgs/tuicr.nix.
+    herdr
+    # (callPackage ../../pkgs/herdr.nix { }) # (before 26.11: 0.9.3 packaged here)
+    # Code review for agent-written changes: GitHub-style diff + PR comments in the terminal, 26.11's.
     # `tuicr pr <n>` / `:submit` posts real GitHub reviews (via gh). Config: static/.config/tuicr/
     tuicr
     (callPackage ../../pkgs/cr { inherit tuicr; }) # `cr`: tuicr review, then `y` sends it to the repo's Claude Code pane
@@ -430,7 +432,8 @@ in rec {
     syncthing
     unstable.tailscale
     # taskchampion-sync-server
-    taskopen # NOTE: how does this play with mail attachments/events(?)
+    # taskopen # NOTE: how does this play with mail attachments/events(?)
+    # (taskopen: broken in nixpkgs 26.11 and unstable: needs PCRE2, Nim only has PCRE 1)
     taskwarrior3 # https://github.com/flickerfly/taskwarrior-notifications # https://github.com/DCsunset/taskwarrior-webui
     taskwarrior-tui
     nerd-fonts.terminess-ttf # replaces terminus-nerdfont

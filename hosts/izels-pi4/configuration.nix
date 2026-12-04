@@ -39,7 +39,7 @@
   ];
 
   nix.settings = {
-    experimental-features = lib.mkDefault "nix-command flakes"; # (repl-flake: built in since Nix 2.19, now an unknown feature)
+    experimental-features = lib.mkDefault [ "nix-command" "flakes" ]; # (26.11: a list; repl-flake: built in since Nix 2.19, now an unknown feature)
     # One build at a time on all 4 cores: 4 compilers, what the memory cap below fits (GCC 16 on
     # Hyprland: 0.3-1.5 GB each). "auto" x 0 (all cores) allowed 16 and froze the Pi; 2 x 2 left
     # half the CPU idle on the big builds (Hyprland, the kernel, Sunshine) that take the time.
@@ -146,13 +146,14 @@
         });
         # Cross: its CMake asks pkg-config for wayland-scanner's pkgdatadir (wayland.xml), which
         # only the build-platform copy provides ("Couldn't load proto"). Make it visible.
-        # Also: 26.05's hyprlock 0.9.5 predates the hyprutils that Hyprland 0.57's overlay brings
-        # (CSharedPointer no longer converts to bool); unstable's 0.9.7 source builds against it.
-        # And Hyprland's overlay builds hyprlang/hyprgraphics with GCC 16 (newer libstdc++
-        # symbols): build hyprlock with the same compiler.
-        hyprlock = (prev.hyprlock.override { gcc15Stdenv = final.hyprland.stdenv; }).overrideAttrs (old: {
-          inherit (final.unstable.hyprlock) version src;
-          buildInputs = (old.buildInputs or []) ++ [ final.wayland-scanner final.expat ];
+        # (26.05 also needed unstable's hyprlock 0.9.7 for Hyprland 0.57's hyprutils, and GCC 16 like
+        # its overlay's hyprlang/hyprgraphics; 26.11's hyprlock is both:)
+        # hyprlock = (prev.hyprlock.override { gcc15Stdenv = final.hyprland.stdenv; }).overrideAttrs (old: {
+        #   inherit (final.unstable.hyprlock) version src;
+        hyprlock = prev.hyprlock.overrideAttrs (old: {
+          # hyprutils: stock nixpkgs gets it through hyprlang/hyprgraphics; Hyprland's overlay versions
+          # don't pass it on ("No package 'hyprutils' found").
+          buildInputs = (old.buildInputs or []) ++ [ final.wayland-scanner final.expat final.hyprutils ];
         });
         hyprland = prev.hyprland.overrideAttrs (old: {
           buildInputs =
@@ -492,7 +493,7 @@
   #   "loglevel=7"
   # ];
 
-  boot.initrd.verbose = true;
+  # boot.initrd.verbose = true; # 26.11: scripted stage 1 is gone (this initrd was systemd's already)
 
   # Wi-Fi via NetworkManager (`nmtui` / `nmcli`). Do NOT force networking.wireless off: the
   # NetworkManager module enables it itself in D-Bus-controlled mode, and that's where its
@@ -650,7 +651,8 @@
     enable = true;
     nssmdns4 = true;
     # Announce izels-pi4.local: `mosh izels-pi4.local` on the same Wi-Fi or Ethernet, no Tailscale.
-    publish = { enable = true; addresses = true; };
+    # publish = { enable = true; addresses = true; }; # (before 26.11)
+    settings.publish = { disable-publishing = false; publish-addresses = true; };
   };
 
   services.openssh = {

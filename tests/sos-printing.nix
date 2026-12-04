@@ -9,7 +9,9 @@ pkgs.testers.runNixOSTest {
   name = "sos-printing";
 
   nodes.printer = {
-    services.avahi = { enable = true; publish = { enable = true; userServices = true; }; openFirewall = true; };
+    # Announces the printer + its address, like a real one (before 26.11: publish = { enable = true;
+    # userServices = true; }, which implied addresses).
+    services.avahi = { enable = true; settings.publish = { disable-publishing = false; disable-user-service-publishing = false; publish-addresses = true; }; openFirewall = true; };
     networking.firewall.allowedTCPPorts = [ 631 ];
     systemd.services.ippeveprinter = {
       wantedBy = [ "multi-user.target" ];
@@ -38,6 +40,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("a PDF prints to it, nothing set up"):
         machine.succeed("gs -q -o /tmp/page.pdf -sDEVICE=pdfwrite -c '/Helvetica findfont 24 scalefont setfont 72 720 moveto (sos printing) show showpage'")
+        machine.wait_until_succeeds("lpstat -v Office_Printer", timeout=120)  # the queue cups-browsed adds (what apps list)
         machine.succeed("lp -d Office_Printer /tmp/page.pdf")
         printer.wait_until_succeeds("ls /var/spool/ipp | grep -q .", timeout=90)
         machine.wait_until_succeeds("! lpstat -o | grep -q Office_Printer", timeout=90)  # the job finished

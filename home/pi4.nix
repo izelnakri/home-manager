@@ -36,7 +36,7 @@ let
       keyboard.bindings = lib.filter (b: !(runsTmux b || altDigit b)) omnibook.keyboard.bindings;
     });
 
-  herdr = pkgs.callPackage ../pkgs/herdr-bin.nix { }; # 0.9.3 (the omnibook's version), official static binary
+  herdr = pkgs.callPackage ../pkgs/herdr-bin.nix { }; # 0.9.5 (the omnibook's version), official static binary
 
   # The omnibook tmux session's layout ("main": tmux.conf's new-session block), in herdr: the
   # current tab becomes a 2x2 grid, top row and left column larger, the top-left pane zoomed
@@ -147,7 +147,7 @@ in
   xdg.configFile."alacritty/alacritty.toml".source = alacrittyToml;
 
   home.packages = with pkgs; [
-    herdr # 0.9.3 (the omnibook's version), official static binary
+    herdr # 0.9.5 (the omnibook's version), official static binary
     herdr-dev-layout # the tmux 2x2 layout in the current tab (also prefix+alt+4)
     # herdr's popups (prefix+alt+g/s/b/w): prebuilt from the binary cache, wifui from pkgs/
     cached.lazygit

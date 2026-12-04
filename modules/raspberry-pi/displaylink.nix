@@ -16,21 +16,24 @@ in
   config = lib.mkIf cfg.enable {
     # mkAfter: must come after the flake-wide overlay-unstable, which maps displaylink to
     # nixpkgs-unstable (cross-building that would need a second, unstable toolchain). The stable
-    # 26.05 definition supports aarch64-linux and shares this config's cross toolchain; it gets
-    # the 6.3 driver zip the omnibook uses (already in the store; requireFile can't download it).
+    # definition supports aarch64-linux and shares this config's cross toolchain; since 26.11 it
+    # is the 6.3 driver the omnibook uses (its zip already in the store; requireFile can't
+    # download it).
     nixpkgs.overlays = lib.mkAfter [
       (final: prev: {
-        # evdi: placeholder like all-packages.nix; the NixOS module overrides it with the Pi kernel's.
-        displaylink = (prev.callPackage "${inputs.nixpkgs}/pkgs/os-specific/linux/displaylink" {
-          inherit (final.linuxPackages) evdi;
-        }).overrideAttrs (_: {
-          version = "6.3.0-48";
-          src = prev.requireFile {
-            name = "displaylink-630.zip";
-            hash = "sha256-cmmFbHUnBgxRMhXOG1o2/vB02Oicq4m8qxPfNCrM4Jg=";
-            url = "https://www.synaptics.com/products/displaylink-usb-graphics-software-ubuntu";
-          };
-        });
+        # evdi: the NixOS module puts in the Pi kernel's.
+        displaylink = prev.callPackage "${inputs.nixpkgs}/pkgs/by-name/di/displaylink/package.nix" { };
+        # Before 26.11 (pkgs/os-specific/linux/displaylink, 6.2), with 6.3 put in:
+        # displaylink = (prev.callPackage "${inputs.nixpkgs}/pkgs/os-specific/linux/displaylink" {
+        #   inherit (final.linuxPackages) evdi;
+        # }).overrideAttrs (_: {
+        #   version = "6.3.0-48";
+        #   src = prev.requireFile {
+        #     name = "displaylink-630.zip";
+        #     hash = "sha256-cmmFbHUnBgxRMhXOG1o2/vB02Oicq4m8qxPfNCrM4Jg=";
+        #     url = "https://www.synaptics.com/products/displaylink-usb-graphics-software-ubuntu";
+        #   };
+        # });
 
         # evdi's postBuild also builds pyevdi (Python bindings nothing installs) by running
         # `python3 -m pybind11 --includes` at build time, which doesn't exist when cross-compiling

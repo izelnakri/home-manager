@@ -4,7 +4,7 @@
   inputs = {
     disko.url = "github:nix-community/disko";
     home-manager = {
-      url = "github:nix-community/home-manager/release-26.05";
+      url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -23,7 +23,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixos-hardware.url = "github:nixos/nixos-hardware";
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     # Content-aware diff viewer; `git review` (users/izelnakri) opens branch diffs in it.
     omnidiff.url = "github:ivankovic/omnidiff";
     # Disabled: a `path:` input copies the whole ~/Github/nixpkgs working tree into the
@@ -33,7 +33,7 @@
     # nixpkgs-fork.url = "path:/home/izelnakri/Github/nixpkgs";
     nixpkgs-unstable.url = "github:nixos/nixpkgs/nixpkgs-unstable";
     ragenix.url = "github:yaxitech/ragenix";
-    stylix.url = "github:danth/stylix/release-26.05";
+    stylix.url = "github:danth/stylix/release-26.11";
     xremap-flake.url = "github:xremap/nix-flake/1924f2dc1a7c219b5323050a7fb27920e3a225d4";
     intel-npu-driver.url = "github:intel/linux-npu-driver/v1.24.0"; # NOTE: v1.28 doesnt work
   };
@@ -348,7 +348,8 @@
 
       homeConfigurations = {
         izelnakri = home-manager.lib.homeManagerConfiguration {
-          pkgs = x86Pkgs;
+          # pkgs = x86Pkgs; # (no unfree: ngrok, ... refused to evaluate)
+          pkgs = import nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; };
           modules = [
             {
               # nixGL.overlay dropped: redundant on NixOS (hardware.graphics provides GL
