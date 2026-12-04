@@ -34,6 +34,23 @@ let
   '';
 in
 {
+  options.pi4.bootDisk = lib.mkOption {
+    type = lib.types.enum [ "sd" "usb" ];
+    default = "sd";
+    description = ''
+      The disk this system boots from: the SD card, or the USB drive (the backup copy that boots
+      when the card is out). Own labels and UUID each, so with both plugged in nothing mounts the
+      other's partitions.
+    '';
+  };
+  options.pi4.diskLabels = lib.mkOption {
+    readOnly = true;
+    default = if cfg.bootDisk == "usb"
+      then { root = "NIXOS_USB"; firmware = "FIRMWAREUSB"; uuid = "44444444-4444-4444-8888-888888888889"; }
+      else { root = "NIXOS_SD"; firmware = "FIRMWARE"; uuid = "44444444-4444-4444-8888-888888888888"; };
+    description = "Filesystem labels (and root UUID) of the boot disk, from pi4.bootDisk.";
+  };
+
   options.pi4.rootFs = lib.mkOption {
     type = lib.types.enum [ "ext4" "btrfs" ];
     default = "ext4";
@@ -43,7 +60,7 @@ in
   config = lib.mkMerge [
     {
       fileSystems."/" = {
-        device = "/dev/disk/by-label/NIXOS_SD";
+        device = "/dev/disk/by-label/${cfg.diskLabels.root}";
         fsType = lib.mkForce cfg.rootFs; # mkForce: sd-image.nix also sets it (ext4)
         options = if btrfs then [ "compress=zstd" "noatime" ] else [ "noatime" ];
       };
@@ -118,6 +135,14 @@ in
       };
     })
 
+    # Only when building an SD image (sd-image module imported): its labels.
+    (lib.optionalAttrs (options ? sdImage) {
+      sdImage = {
+        rootVolumeLabel = cfg.diskLabels.root;
+        firmwarePartitionName = cfg.diskLabels.firmware;
+        rootPartitionUUID = cfg.diskLabels.uuid;
+      };
+    })
     # Only when building an SD image (sd-image module imported).
     (lib.optionalAttrs (options ? sdImage) (lib.mkIf btrfs {
       sdImage = {

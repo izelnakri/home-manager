@@ -10,7 +10,7 @@
 # the web UI: ~240 derivations, mostly from source).
 #
 # Use: on the Pi, Hyprland starts Sunshine. In Moonlight (laptop/phone/Quest) add host `izels-pi4`
-# (Tailscale MagicDNS) and pair: open https://izels-pi4:47990 (login izelnakri / testing, change it
+# (Tailscale MagicDNS) and pair: open https://izels-pi4:47990 (login izelnakri / pi4.password, change it
 # there) and enter the PIN Moonlight shows. All Sunshine ports are open on tailscale0 only.
 { config, lib, pkgs, inputs, ... }:
 let
@@ -30,7 +30,7 @@ in
       description = ''
         Also accept Moonlight on the local network (it then finds the Pi by itself, no
         Tailscale). Off by default: on shared networks (campus Wi-Fi) anyone there could reach
-        the streaming web UI; change its password (izelnakri / testing) before turning this on.
+        the streaming web UI; change its password (izelnakri / pi4.password) before turning this on.
       '';
     };
     user = lib.mkOption {
@@ -113,7 +113,7 @@ in
       };
 
       # `pi4-moonlight-pair 1234`: pair a Moonlight client with the PIN it shows, from SSH or the
-      # Bluetooth serial console; no web UI login. Asks for the streaming password (testing).
+      # Bluetooth serial console; no web UI login. Asks for the streaming password (pi4.password).
       environment.systemPackages = [
         (pkgs.writeShellScriptBin "pi4-moonlight-pair" ''
           pin=''${1:?usage: pi4-moonlight-pair PIN [device-name]  (the PIN Moonlight shows)}
@@ -150,10 +150,13 @@ in
         # ($$: the shell expands it, not systemd.)
         ("${pkgs.bash}/bin/sh -c 'test -n \"$$WAYLAND_DISPLAY\" && test -S \"$$XDG_RUNTIME_DIR/$$WAYLAND_DISPLAY\" "
           + "|| { echo waiting for Hyprland; exit 1; }'")
-        # Web UI credentials on first start (pairing a Moonlight client needs the web UI).
-        ("-${pkgs.bash}/bin/sh -c 'mkdir -p ${state}; test -s ${state}/sunshine_state.json || "
-          + "${lib.getExe config.services.sunshine.package} credentials_file=${state}/sunshine_state.json "
-          + "--creds ${cfg.user} testing'")
+        # Web UI credentials on first start (pairing a Moonlight client needs the web UI): your
+        # user and pi4.password (passwords.nix; first start only: changing it later is in the web UI).
+        ("-" + pkgs.writeShellScript "sunshine-first-credentials" ''
+          mkdir -p ${state}
+          test -s ${state}/sunshine_state.json || ${lib.getExe config.services.sunshine.package} \
+            credentials_file=${state}/sunshine_state.json --creds ${cfg.user} ${lib.escapeShellArg config.pi4.password}
+        '')
       ];
     })
 

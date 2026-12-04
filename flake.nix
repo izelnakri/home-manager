@@ -78,6 +78,7 @@
         pi4.streaming.sunshine.enable = true;
         pi4.streaming.moonlight.enable = true;
         pi4.gnome.enable = true; # (built natively only: modules/raspberry-pi/gnome.nix)
+        pi4.stardust.enable = true; # (built natively only too)
       };
       # One machine (izels-pi4), built on whichever computer you have: natively on an aarch64
       # machine (the Pi itself; packages come prebuilt from cache.nixos.org) or cross-compiled
@@ -116,6 +117,9 @@
           # Everything, what the Pi runs: btrfs + DisplayLink + Sunshine/Moonlight
           # (modules/raspberry-pi/streaming.nix). The image you flash.
           izels-pi4-image-full = image [ pi4FullModule ];
+          # The same on a USB drive: the backup that boots when the SD card is out (own disk labels,
+          # scripts/pi4-usb-backup.sh).
+          izels-pi4-image-usb = image [ pi4FullModule { pi4.bootDisk = "usb"; } ];
         };
 
       overlay-unstable = final: prev: {
@@ -162,6 +166,7 @@
       #                     reaches SSH + a dev server, shows in pi4-links as "hotspot"
       #   pi4-netd          NixOS VM: three radios; hotspot alongside 5 GHz Wi-Fi (shared internet),
       #                     off on 2.4 GHz, the fallback hotspot with no network
+      #   pi4-boot-menu     NixOS VM: the boot menu on the screen (OCR); GNOME for one boot, a rollback
       #   tailnet-sites     *.izels-pi4 names: Split DNS + Caddy, a second VM resolving through the first
       #   pi4-bt-keepalive, pi4-headset   sandboxed script tests (no VM)
       #   pi4-host          the real host config (what `nixos-rebuild switch --flake .#izels-pi4`
@@ -173,6 +178,7 @@
         pi4-services = import ./tests/pi4-services.nix { inherit pkgs inputs; };
         pi4-hotspot = import ./tests/pi4-hotspot.nix { inherit pkgs inputs; };
         pi4-netd = import ./tests/pi4-netd.nix { inherit pkgs inputs; };
+        pi4-boot-menu = import ./tests/pi4-boot-menu.nix { inherit pkgs inputs; };
         tailnet-sites = import ./tests/tailnet-sites.nix { inherit pkgs; };
         pi4-bt-keepalive = import ./tests/pi4-bt-keepalive.nix { inherit pkgs; };
         pi4-headset = import ./tests/pi4-headset.nix { inherit pkgs; };
@@ -290,6 +296,8 @@
         #   sudo nixos-rebuild switch --flake ~/.config/home-manager#izels-pi4
         # aarch64 packages come prebuilt from cache.nixos.org; only local customisations compile.
         izels-pi4 = pi4System { buildSystem = "aarch64-linux"; modules = [ pi4FullModule ]; };
+        # The Pi booted from its USB copy (pi4.bootDisk = "usb"): `nixos-rebuild switch --flake .#izels-pi4-usb`.
+        izels-pi4-usb = pi4System { buildSystem = "aarch64-linux"; modules = [ pi4FullModule { pi4.bootDisk = "usb"; } ]; };
 
         # The same Pi, cross-built from an x86_64 laptop and pushed over SSH: `make pi4-deploy`
         # (nixinate.izels-pi4-cross). Same modules as izels-pi4, so a deploy from the laptop

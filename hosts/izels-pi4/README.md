@@ -4,7 +4,9 @@ NixOS 26.05, mainline kernel 7.3.5 + mainline DTB, U-Boot → extlinux, built on
 Verified on the real Pi: boot, HDMI console + Hyprland, Wi-Fi + internet, Bluetooth (BCM4345C0),
 sshd, sudo, NetworkManager without sudo, root expanded to the full card.
 
-Login: `izelnakri` / `testing` (temporary — change with `passwd`). Root has the same password.
+Login: `izelnakri` / `testing`, root the same: **one password**, `pi4.password` in
+`modules/raspberry-pi/passwords.nix` (also sudo, the lock screen, VNC, Sunshine). Change it there
+and switch (`passwd` no longer sticks: users are declarative). The hotspot's: `izelnakri`.
 
 **Reviewing or re-checking by hand:** [MANUAL-TESTS.md](MANUAL-TESTS.md): what to know first,
 then every check a machine can't do (radios, screens, pairing), in order.
@@ -30,17 +32,23 @@ checked when a network connects and hourly; `sudo systemctl start tzupdate` chec
 VPN or Tailscale exit node it sees that place: `sudo timedatectl set-timezone Europe/Istanbul`.
 The Wi-Fi country (allowed channels and power) follows the time zone: `iw reg get`.
 
-**Boot menu (older generations, GNOME):** on an HDMI screen with a USB keyboard, U-Boot lists
-the generations for 5 s: "NixOS - Default" (the newest, chosen when you do nothing), then
-"NixOS - Configuration 41 (date)" and each one's GNOME version "41-gnome"; type the number +
-Enter. DisplayLink screens can't show it (they only work once Linux runs); without HDMI, from a
-running Pi (SSH too): `sudo nixos-rebuild switch --rollback` (back one generation), or
-`sudo nix-env -p /nix/var/nix/profiles/system --switch-generation 41` +
-`sudo /nix/var/nix/profiles/system/bin/switch-to-configuration boot`, then reboot.
+**Boot menu: which generation, Hyprland or GNOME** (`modules/raspberry-pi/boot-menu.nix`): every
+boot shows it on the screen, on **DisplayLink** too (else HDMI), right before the desktop:
+
+    > 7  Hyprland            2026-12-04 10:12   running
+      7  GNOME (XR: Breezy)  2026-12-04 10:12
+      6  Hyprland            2026-12-02 18:40
+
+Up/Down + Enter; after 5 s (any key stops the count) the running one starts as usual. Another
+entry reboots into it: an **older generation stays the default** until the next rebuild (a bad
+generation is left behind for good), **GNOME is for that boot only**. No screen: no menu, no wait.
+From SSH or any terminal (hotspot, Bluetooth, anywhere): `pi4-boot` lists them,
+`pi4-boot use 41` (from now on), `pi4-boot gnome` / `pi4-boot hyprland` (reboot into it).
+U-Boot's own menu still comes first on HDMI (5 s, number + Enter): if a generation is so broken
+that Linux shows nothing, that one, or `pi4-boot use N` over SSH, gets you back.
 **GNOME** (`modules/raspberry-pi/gnome.nix`): the shell, Settings, Files, a terminal and a text
-editor, GDM's login screen; Hyprland stays the default. Pick it in the boot menu (switching to it
-from a running Hyprland doesn't work: Hyprland keeps the screen). Only in generations the Pi built
-itself (cross builds from the laptop leave GNOME out).
+editor, GDM's login screen, and **Breezy Desktop** (the XR desktop, below); Hyprland stays the
+default. Only in generations the Pi built itself (cross builds from the laptop leave GNOME out).
 
 ## Images
 
@@ -73,7 +81,7 @@ Sunshine). Insert, power on, wait ~2 min. Then, in this order (each step only ne
 
 1. **Bluetooth:** phone → Bluetooth → pair **izels-pi4**. The Pi shows "Pair <phone>? <code>"
    (MHS screen + desktop notification): click it or press **SUPER+Y**. No screen or keyboard? Join
-   the Pi's Wi-Fi "izels-pi4" (`testing123`, there ~30 s after boot without a known network),
+   the Pi's Wi-Fi "izels-pi4" (`izelnakri`, there ~30 s after boot without a known network),
    `ssh izelnakri@izels-pi4`, run `bt-visible`, then pair: 2 minutes without a code. Serial
    Bluetooth Terminal → izels-pi4 → `login:`. You have a shell.
 2. **Wi-Fi** (in that shell, if it isn't a known network): `nmcli dev wifi connect "<SSID>" --ask`.
@@ -258,7 +266,7 @@ the hotspot, gets DHCP, reaches SSH + a dev server, shows in `pi4-links`.)
 screens) with the current addresses and states, then who's connected; `pi4-access qr` adds
 the hotspot's join QR code. Works on the Bluetooth serial console too.
 
-**The Pi's own Wi-Fi "izels-pi4" (password `testing123`) is there on every network the chip allows**
+**The Pi's own Wi-Fi "izels-pi4" (password `izelnakri`) is there on every network the chip allows**
 (`pi4-netd`, decided every 10 s from what the Pi finds; the Wi-Fi card on the MHS screen and
 `pi4-access` say which), so any device, yours or borrowed, gets in with a password:
 
@@ -279,7 +287,7 @@ Router you control? Put its 5 GHz on channel **36–48** (admin page → Wireles
 Channel; 80 MHz): no radar waits, every device supports it, and the hotspot runs alongside. On a
 DFS channel the Pi has no hotspot while on that network: then it's Tailscale, Bluetooth, or a
 screen + keyboard (also the only gap in "any device gets in").
-Its password is always `testing123` (`pi4-access qr`: the join QR). From a new place: join
+Its password is always `izelnakri` (`pi4-access qr`: the join QR). From a new place: join
 "izels-pi4", or the Bluetooth serial console → `pi4-wifi` to join the local Wi-Fi.
 Fastest way in, best first: Ethernet → the hotspot (1 hop) → same Wi-Fi → Tailscale direct →
 Tailscale relay → Bluetooth; `pi4-links` shows each device's real route and round trip.
@@ -320,7 +328,7 @@ pi4-hotspot            # status: band, password, devices on it
 pi4-hotspot qr         # the join QR code again (phone camera → join)
 pi4-hotspot off        # back to the Pi's saved Wi-Fi networks
 ```
-- **The password** is always `testing123` (`pi4.hotspot.password`, in `remote.nix`): a fixed one is never a
+- **The password** is always `izelnakri` (`pi4.hotspot.password`, in `remote.nix`): a fixed one is never a
   lockout. It's public like this repo; SSH still asks for your login password.
 - **Devices on the hotspot reach SSH and mosh** at `izels-pi4` (10.42.4.1), as on any network: its password
   is public. Dev servers, Moonlight, the `*.izels-pi4` pages: over Tailscale (which also runs over the
@@ -421,8 +429,24 @@ VITURE One's ids appears, and Monado picks the VITURE builder (head = "VITURE On
 3D side-by-side on open, back to 2D on close). Not yet run with the real glasses. Use it on the laptop (x86_64 package:
 `.#monado-viture`; stop `xr-driver` first, both want the glasses' USB):
 `systemctl --user stop xr-driver; monado-service` then any OpenXR app (Stardust XR, xrgears).
-On the Pi 4 the GPU is too weak for a stereo 3D compositor at 3840x1080, so the Pi image keeps
-the 2D desktop + head-mouse; the laptop (or the Quest 3) is the place for the 3D workspace.
+On the Pi it runs too (`xr-stardust` starts it, below), slowly: the laptop (or the Quest 3) is
+the place for long 3D sessions.
+
+**XR desktops on the Pi** (both need the glasses' video, i.e. the cable above):
+
+| | Breezy Desktop (in GNOME) | Stardust XR (from Hyprland) |
+|---|---|---|
+| What | your GNOME desktop + extra virtual screens, fixed in space as you turn your head | a 3D space: 2D apps as panels you place around you, plus 3D apps |
+| Start | boot menu → GNOME (or `pi4-boot gnome`), then the "Breezy Desktop" app | `xr-stardust` (glasses: OpenXR via Monado + our VITURE driver), `xr-stardust --flat` (a window) |
+| Without the glasses | nothing (it draws into the glasses only) | the window: the mouse is the 3D pointer |
+| Keys | Ctrl+Super+\ effect on/off, Ctrl+Super+Space recenter, Ctrl+Super+Return distance | Shift+Right-click+mouse look, +W/A/S/D/Q/E move, Right-click drag; the "manifold" window types into the panel you look at |
+| Cost on the Pi | light (one shader in GNOME's compositor) | heavy: two eyes at 3840x1080, expect a low frame rate |
+| Made of | GNOME Shell extension (JS) + XRLinuxDriver; prebuilt (`pkgs/breezy-desktop.nix`) | Rust (server, flatland, launcher), from nixpkgs (`modules/raspberry-pi/stardust.nix`) |
+| License | free 2 months; then virtual screens need a Productivity license ($10/yr or $25 once, Ko-fi; refreshed online now and then) | free (GPL/MIT) |
+
+Breezy is the comfortable, light one; Stardust is the open, programmable one (the long-term
+target), at home on the laptop or the Quest 3's GPU. Breezy's installer is not used: Nix installs
+the same release files read-only and nothing is sent (upstream's script posts an install event).
 
 ## Development setups: boot the Pi, connect from anything (cable-free)
 
@@ -515,7 +539,7 @@ type into the Pi later); listed ones (`pi4.bluetooth.autoPair`) any time. Then, 
   BlueZ `uhid` is loaded). ⏳ Simpler: AVNC's keyboard + touchpad already do this inside the session.
 
 Nothing pairs without a code after boot; during a `bt-visible` window anyone nearby could pair
-(they'd still face the password): change `testing`.
+(they'd still face the password): change `pi4.password` (passwords.nix).
 `bluetoothctl remove <MAC>` revokes a device. Logs: `journalctl -u bt-access -f`.
 
 ## Tethering: internet between the Pi and a phone, either way
@@ -562,16 +586,19 @@ first boot it grows to the whole card (57 GB card: ~50 GB free).
   sharing a kernel share the files): after many kernel changes, `sudo nix-collect-garbage -d`.
 - A card flashed from an image before this layout (2026-11-29 morning) keeps a plain `/home`:
   `pi4-snapshot` says so and does nothing; reflash to get it.
-- **Not encrypted (yet).** Planned, with no lockout risk: the Pi copies itself to an encrypted
-  USB SSD/stick and boots from it (passphrase on HDMI, DisplayLink, the MHS screen, or from any
-  device over an early-boot hotspot with `testing123`; plus a recovery key). The SD card stays
-  as it is: unplug the USB drive and the Pi boots the card as before. Needs a USB drive.
+- **The USB copy (a second, bootable Pi):** `make pi4-image-usb && sudo make pi4-usb-backup DEV=/dev/sda`
+  on the Pi writes the same system to a USB drive with its own labels (NIXOS_USB, FIRMWAREUSB:
+  with both plugged in, neither mounts the other's partitions), then the Pi's identity (Bluetooth
+  bonds, Tailscale node, SSH host key, Wi-Fi networks) and a snapshot of `/home`. It boots when
+  the SD card is out: power off, card out, power on (the Pi's firmware tries USB when there's no
+  card). Rebuilding it from itself: `sudo nixos-rebuild switch --flake .#izels-pi4-usb`. Run the
+  backup again to refresh it (it rewrites the drive).
 
 ## Stable SSH address (Tailscale), joining by itself
 
 **One name, every route:** `ssh izels-pi4` (and `mosh`) works over
 Tailscale (any network; direct device-to-device when both are on the same Wi-Fi), on the Pi's
-hotspot (Wi-Fi "izels-pi4", password `testing123`: the fastest, one radio hop) and over its
+hotspot (Wi-Fi "izels-pi4", password `izelnakri`: the fastest, one radio hop) and over its
 Bluetooth network; on the same Wi-Fi without Tailscale it's `izels-pi4.local`. Passwords
 are accepted on all of these except plain Wi-Fi, so a device without your SSH key gets in too
 (`izelnakri@izels-pi4` from a device whose user has another name, e.g. Termux).

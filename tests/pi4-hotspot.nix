@@ -64,7 +64,7 @@ pkgs.testers.runNixOSTest {
         print(out)
         assert "hotspot on" in out and "10.42.4.1" in out, out
         psk = machine.succeed("nmcli -s -g 802-11-wireless-security.psk connection show pi4-hotspot").strip()
-        assert psk == "testing123", psk
+        assert psk == "izelnakri", psk
         machine.succeed("ip -4 addr show wlan0 | grep -q 10.42.4.1/24")
 
     with subtest("the phone joins with the password and gets an address by DHCP"):

@@ -23,7 +23,7 @@ Pi, `izels-pi4-cross` is the same config cross-built on an x86_64 laptop (`make 
 images are `izels-pi4-image-{ext4,btrfs,full}` (`make pi4-image*`, native or cross by itself).
 
 **Public repo** (your decisions): the home Wi-Fi password is in plaintext in
-`hosts/izels-pi4/configuration.nix`; the user password hash (of the temporary `testing`, salt
+`hosts/izels-pi4/configuration.nix`; the one password `testing` (`pi4.password`, `modules/raspberry-pi/passwords.nix`; hashed at build time, salt
 `Pi4nasSaltFixed1`) is too. No SSH/GPG private keys are in git; the Tailscale key and other
 secrets are only in `secrets/*.age`.
 
@@ -43,7 +43,7 @@ secrets are only in `secrets/*.age`.
 - **From the Pi:** `make pi4-verify` and `make run-pi4` need x86_64 (the QEMU runner); `gh` isn't
   on PATH, so `git push` needs the SSH key's passphrase in a terminal.
 
-## The checks (about 45 min, in this order)
+## The checks (about 60 min, in this order)
 
 ### 1. Switch, then reboot
 - [ ] `sudo nixos-rebuild switch --flake ~/.config/home-manager#izels-pi4` ends without errors.
@@ -97,7 +97,7 @@ secrets are only in `secrets/*.age`.
   `Moris_2.4GHz` the hotspot runs alongside it too, on its channel (2.4 GHz).
 - [ ] **Hotspot alongside Wi-Fi** (needs the router's 5 GHz on channel 36-48): `pi4-wifi` → join
   `Moris_5GHz`. Within ~10 s `izels-pi4` appears on the phone; `pi4-access qr` shows its QR.
-  Join it with `testing123`: `ssh izels-pi4` works (also from a device without your key, with
+  Join it with `izelnakri`: `ssh izels-pi4` works (also from a device without your key, with
   your login password) and websites load (the Pi shares its internet). `curl -m 5
   http://izels-pi4:8090` from it fails: only SSH and mosh are open on the hotspot.
 - [ ] **Fallback after 30 s:** router off (or out of range) → after ~30-40 s `izels-pi4` appears;
@@ -145,15 +145,30 @@ On the Fold5 or the Quest, typed with `http://` the first time:
 - [ ] VITURE (once you have the HDMI→USB-C adapter): plug in → notification "XR glasses on …
   1920x1080@…" → **SUPER+G**: head moves the mouse; **SUPER+SHIFT+G** stops.
 
-### 9. Boot menu and GNOME (new; HDMI screen + USB keyboard)
-- [ ] `sudo reboot`: on HDMI, a list for 5 s: `1: NixOS - Default`, then older generations and
-  their `-gnome` entries. Do nothing → Hyprland's lock screen as before.
-- [ ] Reboot, type the number of the newest `-gnome` entry + Enter → GDM's login → GNOME (top
-  bar, Activities, Settings, Files, Console). Note whether the DisplayLink screen joins too (untested).
-- [ ] Reboot, pick an older `Configuration` → it boots that generation (`nixos-version`); reboot
-  again without touching anything → back on the newest.
+### 9. Boot menu, GNOME, XR desktops (new; DisplayLink or HDMI + a keyboard)
+- [ ] `sudo reboot`. On the **DisplayLink screen** (HDMI without it) the menu: `> N  Hyprland …
+  running`, `N  GNOME (XR: Breezy)`, older ones; the count runs down from 5 s. Do nothing →
+  Hyprland's lock screen as before. (On HDMI, U-Boot's own list comes first; ignore it.)
+- [ ] Reboot, **Down** once + **Enter** → it reboots into GNOME: GDM's login → GNOME (top bar,
+  Activities, Settings, Files, Console, "Breezy Desktop" in the apps). Reboot again: Hyprland.
+- [ ] Reboot, pick an older generation → it boots that one (`nixos-version`); reboot without
+  touching anything → still that one (`pi4-boot` shows `next`); `pi4-boot use <newest>` → back.
+- [ ] Over SSH: `pi4-boot` lists the same; `pi4-boot gnome` reboots into GNOME.
+- [ ] Glasses on (HDMI→USB-C adapter): in GNOME, open Breezy Desktop → turn the effect on: the
+  desktop stays put as you turn your head; Ctrl+Super+Space recenters.
+- [ ] In Hyprland, a terminal: `xr-stardust --flat` → a Stardust window with the launcher; Shift +
+  Right-click + mouse looks around. With the glasses: `xr-stardust` (note the frame rate).
 
-### 10. Daily driving
+### 10. The USB copy (before the SD card is ever encrypted)
+- [ ] The USB drive in the Pi (everything on it is replaced): `cd ~/.config/home-manager &&
+  sudo make pi4-usb-backup DEV=/dev/sda` (the image is already built: `result-izels-pi4-usb`;
+  ~15 min: writing, the Pi's identity, /home). It ends with `Done: /dev/sda boots this system`.
+- [ ] `sudo poweroff`, take the SD card out, power on → the boot menu, then Hyprland's lock
+  screen; log in (`testing`). `findmnt /` shows NIXOS_USB; your files are in ~; `ssh izels-pi4`,
+  Wi-Fi, Bluetooth headphones and Tailscale work as before (same identity).
+- [ ] `sudo poweroff`, SD card back in, power on → the SD system again (`findmnt /`: NIXOS_SD).
+
+### 11. Daily driving
 - [ ] `brave` starts; a video plays in the JBL.
 - [ ] `cd ~/.config/home-manager && git pull && git status`; `nvim flake.nix` (plugins install on
   first start, ~5 min, with no errors or questions; `:Lazy` then shows all of them installed).
@@ -170,10 +185,10 @@ On the Fold5 or the Quest, typed with `http://` the first time:
 |---|---|---|
 | Flake wiring | `flake.nix` (pi4System, pi4Images, pi4Checks), `Makefile` | one machine, two build paths, one test set |
 | Host config | `hosts/izels-pi4/configuration.nix`, `home/pi4.nix`, `home/{colors,notifications,ironbar,git}.nix`, `static/.config/ironbar` | what the Pi runs; what's shared with the omnibook |
-| Boot + image | `modules/raspberry-pi/{firmware,rootfs,make-btrfs-fs}.nix`, `modules/build-raspberry-pi-image.nix` | the boot chain (emulated-boot verified, `scripts/run-pi4.ts`) |
-| Connectivity | `modules/raspberry-pi/{remote.nix,pi4-netd.sh,tailscale-join.nix,sites.nix,vnc.nix}`, `modules/tailnet-sites.nix` | hotspot policy, SSH policy, `*.izels-pi4` |
+| Boot + image | `modules/raspberry-pi/{firmware,rootfs,make-btrfs-fs}.nix`, `modules/build-raspberry-pi-image.nix`, `scripts/pi4-usb-backup.sh` | the boot chain (emulated-boot verified, `scripts/run-pi4.ts`); the USB copy |
+| Connectivity | `modules/raspberry-pi/{passwords.nix,remote.nix,pi4-netd.sh,tailscale-join.nix,sites.nix,vnc.nix}`, `modules/tailnet-sites.nix` | hotspot policy, SSH policy, `*.izels-pi4` |
 | Bluetooth | `modules/raspberry-pi/{bt-access,bt-autopair,audio}.nix`, `pkgs/pi4-rust/crates/bt-access` | pairing policy (`policy.rs`), agent (`bluez.rs`) |
-| Desktop | `modules/raspberry-pi/{desktop-session,gnome,displaylink,xr-glasses,pi4-notify,streaming}.nix`, `hosts/izels-pi4/files/hyprland.lua` | locked-at-boot session, GNOME entry, screens, notifications |
+| Desktop | `modules/raspberry-pi/{desktop-session,boot-menu,gnome,stardust,displaylink,xr-glasses,pi4-notify,streaming}.nix`, `pkgs/breezy-desktop.nix`, `hosts/izels-pi4/files/hyprland.lua` | locked-at-boot session, GNOME entry, screens, notifications |
 | Dashboard | `pkgs/pi4-rust/crates/pi4-dashboard`, `modules/raspberry-pi/{mhs-screen,dashboard-web}.nix` | `collect.rs` (data) → `model.rs` → `view.rs` (layout) |
 | VITURE | `pkgs/pi4-rust/crates/viture-*`, `pkgs/monado-viture`, `pkgs/xr-linux-driver.nix` | head tracking, Monado driver (laptop) |
 | Tests | `tests/*.nix`, `pkgs/pi4-rust/*-test.nix`, `scripts/run-pi4.ts` | what's covered automatically (above) |

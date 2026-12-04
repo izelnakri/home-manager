@@ -118,6 +118,15 @@ pi4-image-btrfs:
 pi4-image-btrfs-full:
 	nix build .#izels-pi4-image-full -o result-izels-pi4-full -L
 
+# The USB copy (scripts/pi4-usb-backup.sh): the full image with the USB drive's own labels.
+pi4-image-usb:
+	nix build .#izels-pi4-image-usb -o result-izels-pi4-usb -L
+
+# On the Pi: sudo make pi4-usb-backup DEV=/dev/sda   (image + identity + /home; boots without the card)
+pi4-usb-backup:
+	@test -n "$(DEV)" || { echo "usage: sudo make pi4-usb-backup DEV=/dev/sdX"; exit 1; }
+	bash scripts/pi4-usb-backup.sh $(wildcard result-izels-pi4-usb/sd-image/*.img) $(DEV)
+
 pi4-flash:
 	@test -n "$(PI4_IMG)" || { echo "no $(ROOTFS) image, run: make pi4-image$(if $(filter btrfs btrfs-full,$(ROOTFS)),-$(ROOTFS),)"; exit 1; }
 	@echo "flashing $(ROOTFS) image: $(PI4_IMG)"
@@ -176,7 +185,7 @@ pi4-vm: pi4-image
 
 # Feedback loop, fastest first (see hosts/izels-pi4/README.md "Testing"):
 #   make pi4-test-fast  ~1-2 min cold, native KVM: unit tests + NixOS VMs (in parallel): the
-#                       services, hotspot + pi4-netd, dashboard, Bluetooth access, *.izels-pi4
+#                       services, hotspot + pi4-netd, boot menu, dashboard, Bluetooth access, *.izels-pi4
 #                       names; on the Pi also the real host config (pi4-host). Same tests on both.
 #   make pi4-verify     fast tier, the image you'll flash + its static checks (seconds), and its
 #                       emulated boot (~15 min) only if the boot chain changed since the last one
@@ -185,7 +194,7 @@ pi4-vm: pi4-image
 # (checks.<system> in flake.nix: pi4Checks.)
 PI4_ARM := $(filter aarch64 arm64,$(shell uname -m))
 PI4_SYSTEM = $(if $(PI4_ARM),aarch64-linux,x86_64-linux)
-PI4_FAST_CHECKS_x86_64-linux = pi4-rust bt-access pi4-dashboard pi4-services pi4-hotspot pi4-netd tailnet-sites pi4-bt-keepalive pi4-headset
+PI4_FAST_CHECKS_x86_64-linux = pi4-rust bt-access pi4-dashboard pi4-services pi4-hotspot pi4-netd pi4-boot-menu tailnet-sites pi4-bt-keepalive pi4-headset
 # + the real host config on the Pi (natively a few minutes; on the laptop: make pi4-verify boots it)
 PI4_FAST_CHECKS_aarch64-linux = $(PI4_FAST_CHECKS_x86_64-linux) pi4-host
 PI4_FAST_CHECKS = $(PI4_FAST_CHECKS_$(PI4_SYSTEM))

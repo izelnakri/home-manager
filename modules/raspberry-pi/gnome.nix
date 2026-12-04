@@ -10,6 +10,7 @@
 { config, lib, pkgs, ... }:
 let
   native = pkgs.stdenv.buildPlatform == pkgs.stdenv.hostPlatform;
+  breezy = pkgs.callPackage ../../pkgs/breezy-desktop.nix { };
 in
 {
   options.pi4.gnome.enable = lib.mkEnableOption "GNOME as an alternative desktop (a boot menu entry)";
@@ -35,7 +36,18 @@ in
       services.gnome.gnome-browser-connector.enable = false;
       services.colord.enable = false;
       environment.gnome.excludePackages = [ pkgs.gnome-tour pkgs.gnome-user-docs ];
-      environment.systemPackages = with pkgs; [ nautilus gnome-console gnome-text-editor ];
+      environment.systemPackages = with pkgs; [ nautilus gnome-console gnome-text-editor ]
+        ++ lib.optional config.pi4.xrGlasses.enable breezy;
+
+      # Breezy Desktop (pkgs/breezy-desktop.nix, in the list above): with the XR glasses on, this desktop and extra
+      # virtual screens float in front of you and stay put as you turn your head. The extension is
+      # on from the first login; set it up in the "Breezy Desktop" app. Ctrl+Super+\ turns the
+      # effect on/off, Ctrl+Super+Space recenters. Breezy drives the glasses through its own build
+      # of the head-tracking driver (the xr-driver user service, modules/raspberry-pi/xr-glasses.nix).
+      pi4.xrGlasses.package = breezy.xrDriver;
+      programs.dconf.profiles.user.databases = lib.mkIf config.pi4.xrGlasses.enable [{
+        settings."org/gnome/shell".enabled-extensions = [ breezy.uuid ];
+      }];
     };
   };
 }

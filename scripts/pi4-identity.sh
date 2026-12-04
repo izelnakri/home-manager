@@ -28,13 +28,14 @@ if [ -n "$dev" ] && [ -z "${PI4_ROOT_DIR:-}" ] && [ "$(lsblk -bdno SIZE "$dev" 2
   exit 1
 fi
 
-# The root partition: the card's 2nd partition, labelled NIXOS_SD.
+# The root partition: the card's 2nd partition, labelled NIXOS_SD (PI4_ROOT_LABEL: the USB copy's NIXOS_USB).
+label=${PI4_ROOT_LABEL:-NIXOS_SD}
 with_root() { # ro|rw command...
   local opt=$1; shift
   if [ -n "${PI4_ROOT_DIR:-}" ]; then "$@" "$PI4_ROOT_DIR"; return; fi
   local part
-  part=$(lsblk -lnpo NAME,LABEL "$dev" | awk '$2 == "NIXOS_SD" { print $1; exit }')
-  [ -n "$part" ] || { echo "(no NIXOS_SD partition on $dev: no previous Pi identity)"; return 3; }
+  part=$(lsblk -lnpo NAME,LABEL "$dev" | awk -v l="$label" '$2 == l { print $1; exit }')
+  [ -n "$part" ] || { echo "(no $label partition on $dev: no previous Pi identity)"; return 3; }
   # The desktop may have auto-mounted it (right after flashing): use that mount.
   local existing
   existing=$(lsblk -no MOUNTPOINTS "$part" | head -1)

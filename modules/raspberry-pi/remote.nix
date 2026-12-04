@@ -2,7 +2,7 @@
 # you're on. See the README, "Streaming & web development from other devices".
 #
 #   pi4-hotspot on|off|status|qr
-#       The Pi's own Wi-Fi network "izels-pi4", password testing123 (pi4.hotspot.password; 5 GHz
+#       The Pi's own Wi-Fi network "izels-pi4", password izelnakri (pi4.hotspot.password; 5 GHz
 #       when the country allows it, else 2.4): laptop/phone/Quest join it and reach the Pi as
 #       izels-pi4 in one radio hop, no router, no internet needed. The password is public, so
 #       devices on it get SSH + mosh, as on any network. Off: back to its Wi-Fi networks.
@@ -265,9 +265,9 @@ in
     };
     password = lib.mkOption {
       type = lib.types.strMatching ".{8,63}"; # what WPA2 allows
-      # Public (as this repo is): your login password, which SSH still asks for, is the gate.
-      # The single password plus digits, for WPA2's 8 characters: change both together.
-      default = "testing123";
+      # Public (as this repo is): your login password (pi4.password), which SSH still asks for, is
+      # the gate. WPA2 needs 8+ characters.
+      default = "izelnakri";
       description = "Password of the Pi's own Wi-Fi network: always the same, so never a lockout.";
     };
     address = lib.mkOption {

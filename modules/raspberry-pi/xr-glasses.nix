@@ -12,13 +12,12 @@
 # collaboration) as a user service. Prebuilt aarch64 release, only patchelf'ed here. It starts
 # DISABLED (it would otherwise move the mouse with your head): `xr-glasses mouse` turns on head→mouse,
 # `xr-glasses off` turns it off, `xr-glasses status|recenter|log`. Metrics are off by default.
-# Note: Breezy Desktop (the head-tracked multi-monitor desktop on top of this driver) only exists
-# for GNOME/KDE, and Monado (Stardust XR, Matthew Croughan's setup) has no VITURE driver — see the
-# README for the options.
+# The XR desktops on top: Breezy (GNOME boot entry, modules/raspberry-pi/gnome.nix, with its own
+# build of this driver: pi4.xrGlasses.package) and Stardust XR (xr-stardust, ./stardust.nix).
 { config, lib, pkgs, ... }:
 let
   cfg = config.pi4.xrGlasses;
-  xr-driver = pkgs.callPackage ../../pkgs/xr-linux-driver.nix { };
+  xr-driver = cfg.package;
   pi4-notify = pkgs.callPackage ./pi4-notify.nix { };
 
   xr-glasses = pkgs.writeShellScriptBin "xr-glasses" ''
@@ -72,6 +71,11 @@ in
 {
   options.pi4.xrGlasses = {
     enable = lib.mkEnableOption "XR glasses (VITURE One) as a display + XRLinuxDriver head tracking";
+    package = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.callPackage ../../pkgs/xr-linux-driver.nix { };
+      description = "The XRLinuxDriver build (GNOME with Breezy uses the one Breezy ships with).";
+    };
     user = lib.mkOption {
       type = lib.types.str;
       default = "izelnakri";

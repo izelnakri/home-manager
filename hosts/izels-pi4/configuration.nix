@@ -13,7 +13,9 @@
     ../../modules/raspberry-pi/vnc.nix # pi4.vnc: the Hyprland desktop over VNC (localhost, via SSH)
     ../../modules/raspberry-pi/desktop-session.nix # pi4.desktop.alwaysOn: boot into a locked Hyprland
     ../../modules/raspberry-pi/gnome.nix # pi4.gnome.enable: GNOME as a second boot menu entry
-    ../../modules/raspberry-pi/gnome.nix # pi4.gnome.enable: GNOME as a second boot menu entry
+    ../../modules/raspberry-pi/stardust.nix # pi4.stardust.enable: Stardust XR, the 3D desktop (xr-stardust)
+    ../../modules/raspberry-pi/boot-menu.nix # pi4.bootMenu.enable: the boot menu on every screen, DisplayLink too
+    ../../modules/raspberry-pi/passwords.nix # pi4.password: the one password (login, sudo, root, disk, ...)
     ../../modules/raspberry-pi/mhs-screen.nix # pi4.screen: MHS SPI screen + pi4-dashboard dashboard
     ../../modules/raspberry-pi/tailscale-join.nix # Tailscale, joining by itself with a key from pi4-flash
     ../../modules/raspberry-pi/remote.nix # pi4-hotspot, pi4-links, mosh, tailnet dev servers
@@ -75,7 +77,8 @@
   # };
 
   fileSystems."/boot" = {
-    device = "/dev/disk/by-label/FIRMWARE";
+    # device = "/dev/disk/by-label/FIRMWARE";
+    device = "/dev/disk/by-label/${config.pi4.diskLabels.firmware}"; # FIRMWARE (SD) or FIRMWAREUSB
     fsType = "vfat";
     options = [ "umask=0077" ];
   };
@@ -280,7 +283,8 @@
       # The boot menu: U-Boot lists the newest generation ("NixOS - Default") and the older ones,
       # each also as "-gnome" (modules/raspberry-pi/gnome.nix), on HDMI and the serial console;
       # pick one with the number keys + Enter on a USB keyboard, or it boots the newest after 5 s.
-      # (Not on DisplayLink screens: they only work once Linux runs. README "Boot menu".)
+      # (Not on DisplayLink screens: they only work once Linux runs; Linux shows the same menu
+      # there right after, modules/raspberry-pi/boot-menu.nix. README "Boot menu".)
       timeout = 5;
       grub.enable = false;
       generic-extlinux-compatible = {
@@ -399,14 +403,10 @@
     # networkmanager: polkit lets this group manage connections, so nmtui/nmcli work without
     # sudo (on the Pi nmtui needed sudo).
     extraGroups = [ "wheel" "networkmanager" ]; # wheel: full root via sudo
-    # Pre-hashed (`openssl passwd -6 -salt Pi4nasSaltFixed1 testing`) instead of
-    # initialPassword: that one is hashed at runtime on first boot by the cross-built
-    # activation and gave "Incorrect password" on the real Pi. TEMPORARY password;
-    # change with `passwd` or switch to a ragenix hashedPasswordFile.
-    hashedPassword = "$6$Pi4nasSaltFixed1$cNl/40c57yX6T.sRmrTRYb/CNtsZxkwMzRb0viidPoYmLsK10iDk1xOZTYKjkYfDAvUVvK6htONWN.1VVYIGt1";
-    # initialPassword = "testing";
-
-    # Set locally with `passwd`, or use a secret-backed hashedPasswordFile.
+    # The password: pi4.password (modules/raspberry-pi/passwords.nix), hashed at build time.
+    # (Not initialPassword: hashed at runtime on first boot by the cross-built activation, it gave
+    # "Incorrect password" on the real Pi.) Was:
+    # hashedPassword = "$6$Pi4nasSaltFixed1$cNl/40c57yX6T.sRmrTRYb/CNtsZxkwMzRb0viidPoYmLsK10iDk1xOZTYKjkYfDAvUVvK6htONWN.1VVYIGt1";
     shell = pkgs.zsh;
     openssh.authorizedKeys.keys = [
       "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDP2YFXzWEAwbYvefJzHNw1yu6Z0ZgiBCBFA1pJQ5ajrK18auaOlvCZ6Jqvn/91/Erl6qxc2bHKYNfHPa8YL0U07dZYvEKZ4pqxcpC1aLX29vVTuBQL/e8JenpKtLm6E+/e6x8NKoTb1teADsY/0thZBZSpTWt5q+GeTAkOVYtIFqew5Q7V0pwk+liV6FGHv7XOiGwtG06+KrD1hOwBJIlsMBOPoeye88aKDYnZ864xDCzrOjBALeRCnfXc8RIvCzbMKL78kdsbiowQyPZrc6zPXK1xx0KUNSAeNY6u5U0C6SFf7VikPkNaW7q/YjbbxwSA9ejvAaPcl2TOZnVIh8XaBwCP6jxW9EFljCqwIgjnnk4xE0vIITgZtwff+lTJQ12SqMXBwlD4CpLTo2G9ecUbXgJ6hjt8hsrYyhP+JiGXV45bMOmAVDRcICcCLMfFQQp96RjRGIylXhpUJxjt4AA1K4Op0v5ugxCry5b4mkc7VNMQl1cRCCkj9WE1wCk/qrs= izelnakri@x1-carbon"
@@ -415,10 +415,9 @@
     ];
   };
 
-  # Root gets the same temporary password so the console emergency shell is usable
-  # (empty root password gave "System error"). mkForce: the installer profile sets "".
-  users.users.root.hashedPassword = lib.mkForce config.users.users.izelnakri.hashedPassword;
-  users.users.root.initialHashedPassword = lib.mkForce null;
+  # Root: the same password (modules/raspberry-pi/passwords.nix). Was:
+  # users.users.root.hashedPassword = lib.mkForce config.users.users.izelnakri.hashedPassword;
+  # users.users.root.initialHashedPassword = lib.mkForce null;
 
   # Console login said "System error" right after a correct password (VM and real Pi):
   #   pam_lastlog2(login:session): Cannot create/open database (/var/lib/lastlog/lastlog2.db)
@@ -503,6 +502,9 @@
   # Boot straight into a locked Hyprland (hyprlock), monitor or not: remote screens always
   # have a desktop; unlock with your password on HDMI or in AVNC/Moonlight.
   pi4.desktop.alwaysOn = true;
+  # The boot menu again on every screen (DisplayLink too), before the desktop: generation,
+  # Hyprland or GNOME (modules/raspberry-pi/boot-menu.nix). From SSH: pi4-boot.
+  pi4.bootMenu.enable = true;
 
   # BitBox02 hardware wallet bridge (web wallets talk to it on localhost:8178); it only runs
   # while a BitBox02 is plugged in.
