@@ -58,10 +58,10 @@
   # pressure limit (journald "Under memory pressure" until the Pi froze). Hard limits instead:
   # every build and test VM runs in nix-daemon's cgroup. Past MemoryHigh it is slowed down and
   # reclaimed; past MemoryMax the kernel kills a build process (that build fails, `nix build` again
-  # resumes), and the desktop and SSH always keep 2 GB (+ zram).
+  # resumes), and the desktop and SSH always keep over a quarter of RAM (+ zram).
   systemd.services.nix-daemon.serviceConfig = {
-    MemoryHigh = "5G";
-    MemoryMax = "5500M"; # (pi4-host's test VM alone has 4 GB)
+    MemoryHigh = "65%"; # of RAM: ~5 GB on this 8 GB Pi, and right on any other machine
+    MemoryMax = "72%"; # ~5.5 GB here (pi4-host's test VM alone has 4 GB)
   };
   # And if the Pi hangs anyway (a kernel lockup, a stuck driver): the hardware watchdog reboots it
   # after a minute without systemd's heartbeat, instead of waiting for a power cycle.
