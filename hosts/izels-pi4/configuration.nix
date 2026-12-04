@@ -15,6 +15,7 @@
     ../../modules/raspberry-pi/gnome.nix # pi4.gnome.enable: GNOME as a second boot menu entry
     ../../modules/raspberry-pi/stardust.nix # pi4.stardust.enable: Stardust XR, the 3D desktop (xr-stardust)
     ../../modules/raspberry-pi/boot-menu.nix # pi4.bootMenu.enable: the boot menu on every screen, DisplayLink too
+    ../../modules/raspberry-pi/thermal.nix # throttles the CPU from 80 °C (mainline only powers off at 90)
     ../../modules/raspberry-pi/passwords.nix # pi4.password: the one password (login, sudo, root, disk, ...)
     ../../modules/raspberry-pi/mhs-screen.nix # pi4.screen: MHS SPI screen + pi4-dashboard dashboard
     ../../modules/raspberry-pi/tailscale-join.nix # Tailscale, joining by itself with a key from pi4-flash
