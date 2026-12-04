@@ -31,8 +31,12 @@
 
   nix.settings = {
     experimental-features = lib.mkDefault "nix-command flakes"; # (repl-flake: built in since Nix 2.19, now an unknown feature)
-    max-jobs = lib.mkDefault "auto";
-    cores = lib.mkDefault 0;
+    # At most 2 builds x 2 cores: 4 compilers. "auto" x 0 (all cores) allowed 16, and big C++
+    # (Hyprland, GCC 16, ~1 GB per compiler) ran the Pi out of memory. Downloads are unaffected.
+    # max-jobs = lib.mkDefault "auto";
+    # cores = lib.mkDefault 0;
+    max-jobs = lib.mkDefault 2;
+    cores = lib.mkDefault 2;
     trusted-users = [ "root" "@wheel" ];
   };
 
@@ -50,6 +54,18 @@
     enableSystemSlice = true;
     enableUserSlices = true;
   };
+  # oomd didn't save it either: a whole-system Hyprland build thrashed for hours just under its
+  # pressure limit (journald "Under memory pressure" until the Pi froze). Hard limits instead:
+  # every build and test VM runs in nix-daemon's cgroup. Past MemoryHigh it is slowed down and
+  # reclaimed; past MemoryMax the kernel kills a build process (that build fails, `nix build` again
+  # resumes), and the desktop and SSH always keep 2 GB (+ zram).
+  systemd.services.nix-daemon.serviceConfig = {
+    MemoryHigh = "5G";
+    MemoryMax = "5500M"; # (pi4-host's test VM alone has 4 GB)
+  };
+  # And if the Pi hangs anyway (a kernel lockup, a stuck driver): the hardware watchdog reboots it
+  # after a minute without systemd's heartbeat, instead of waiting for a power cycle.
+  systemd.settings.Manager.RuntimeWatchdogSec = "60s";
 
   nixpkgs.config = {
     allowUnsupportedSystem = true;
