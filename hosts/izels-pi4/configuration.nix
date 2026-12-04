@@ -31,12 +31,15 @@
 
   nix.settings = {
     experimental-features = lib.mkDefault "nix-command flakes"; # (repl-flake: built in since Nix 2.19, now an unknown feature)
-    # At most 2 builds x 2 cores: 4 compilers. "auto" x 0 (all cores) allowed 16, and big C++
-    # (Hyprland, GCC 16, ~1 GB per compiler) ran the Pi out of memory. Downloads are unaffected.
+    # One build at a time on all 4 cores: 4 compilers, what the memory cap below fits (GCC 16 on
+    # Hyprland: 0.3-1.5 GB each). "auto" x 0 (all cores) allowed 16 and froze the Pi; 2 x 2 left
+    # half the CPU idle on the big builds (Hyprland, the kernel, Sunshine) that take the time.
+    # Downloads from the cache are unaffected.
     # max-jobs = lib.mkDefault "auto";
     # cores = lib.mkDefault 0;
-    max-jobs = lib.mkDefault 2;
-    cores = lib.mkDefault 2;
+    # max-jobs = lib.mkDefault 2; cores = lib.mkDefault 2;
+    max-jobs = lib.mkDefault 1;
+    cores = lib.mkDefault 4;
     trusted-users = [ "root" "@wheel" ];
   };
 
