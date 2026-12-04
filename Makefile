@@ -169,8 +169,17 @@ pi4-inspect:
 	MTOOLS_SKIP_CHECK=1 mtype -i /tmp/pi4-fw.img ::/config.txt
 	rm -f /tmp/pi4-fw.img
 
+# From the Omnibook (any x86_64 NixOS with boot.binfmt.emulatedSystems = [ "aarch64-linux" ]):
+# builds the Pi's exact system here (the same derivations as on the Pi, so cache.nixos.org's
+# packages; only ours compile, under emulation), copies it over the fastest link (`izels-pi4`:
+# pi4-route), the Pi fetching cached packages itself (--use-substitutes), and switches it there
+# (asks the Pi's sudo password once). `make pi4-deploy ACTION=boot`: from the next boot.
+ACTION ?= switch
 pi4-deploy:
-	nix run .#apps.nixinate.izels-pi4-cross
+	nixos-rebuild $(ACTION) --flake .#izels-pi4 --target-host izelnakri@izels-pi4 --use-substitutes --sudo --ask-sudo-password
+# Was: a cross-compiled variant (izels-pi4-cross): none of its packages are cached, and it
+# differs from what the Pi builds itself.
+# 	nix run .#apps.nixinate.izels-pi4-cross
 
 pi4-check: pi4-image
 	nix run .#run-pi4 -- --static-only
@@ -194,7 +203,7 @@ pi4-vm: pi4-image
 # (checks.<system> in flake.nix: pi4Checks.)
 PI4_ARM := $(filter aarch64 arm64,$(shell uname -m))
 PI4_SYSTEM = $(if $(PI4_ARM),aarch64-linux,x86_64-linux)
-PI4_FAST_CHECKS_x86_64-linux = pi4-rust bt-access pi4-dashboard pi4-services pi4-hotspot pi4-netd pi4-boot-menu tailnet-sites pi4-bt-keepalive pi4-headset
+PI4_FAST_CHECKS_x86_64-linux = pi4-rust bt-access pi4-dashboard pi4-services pi4-hotspot pi4-netd pi4-boot-menu pi4-usb-access pi4-route pi4-share sos-printing sos-sync tailnet-sites pi4-bt-keepalive pi4-headset
 # + the real host config on the Pi (natively a few minutes; on the laptop: make pi4-verify boots it)
 PI4_FAST_CHECKS_aarch64-linux = $(PI4_FAST_CHECKS_x86_64-linux) pi4-host
 PI4_FAST_CHECKS = $(PI4_FAST_CHECKS_$(PI4_SYSTEM))

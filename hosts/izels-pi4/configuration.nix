@@ -9,6 +9,12 @@
     ../../modules/raspberry-pi/audio.nix # PipeWire + Bluetooth headsets (A2DP + HFP mic)
     ../../modules/raspberry-pi/xr-glasses.nix # pi4.xrGlasses: VITURE One display + head tracking
     ../../modules/raspberry-pi/bt-access.nix # pi4.bluetooth.access: phone pairing, serial console, SSH over Bluetooth
+    ../../modules/raspberry-pi/usb-access.nix # pi4.usb.access: SSH + serial console over the USB-C cable
+    ../../modules/pi4-route.nix # pi4.route: peer names on their fastest link (`pi4-route`)
+    ../../modules/pi4-share.nix # pi4.share: keyboard + mouse and audio with the Omnibook (`pi4-share`)
+    ../../modules/printing.nix # sos.printing: any printer, by cable or wirelessly
+    ../../modules/phone-link.nix # sos.phoneLink: KDE Connect with your phone (Valent)
+    ../../modules/sync.nix # sos.sync: ~/Sync on all your devices (Syncthing, `sos-sync`)
     ../../modules/raspberry-pi/bt-keepalive.nix # Bluetooth always on: powers it on, restarts a hung chip
     ../../modules/raspberry-pi/vnc.nix # pi4.vnc: the Hyprland desktop over VNC (localhost, via SSH)
     ../../modules/raspberry-pi/desktop-session.nix # pi4.desktop.alwaysOn: boot into a locked Hyprland
@@ -517,8 +523,28 @@
     "78:20:2E:0C:40:FC" # "JBL Tune Beam 2" headphones (multipoint: Pi + phone/Quest at once)
   ];
   # Phone → Pi over Bluetooth with no setup: pair within 5 min of boot, then serial console,
-  # `ssh izelnakri@10.44.0.1` over Bluetooth networking, or the phone as a keyboard.
+  # `mosh izels-pi4` over Bluetooth networking, or the phone as a keyboard.
   pi4.bluetooth.access.enable = true;
+  # A laptop on the USB-C cable: `mosh izels-pi4` (10.45.0.1), or `screen /dev/ttyACM0` → login.
+  pi4.usb.access.enable = true;
+  # `omnibook` from the Pi on its fastest link too (lan-mouse, audio): found by its DHCP lease on
+  # the links the Pi serves, by mDNS on a shared Wi-Fi, else Tailscale.
+  pi4.route.peers.omnibook = [
+    { route = "usb"; tier = 1; lease = "/run/usb-gadget-dhcp/leases"; }
+    { route = "hotspot"; lease = "/run/pi4-netd/leases /var/lib/NetworkManager/dnsmasq-*.leases"; }
+    { route = "bluetooth"; lease = "/run/bt-pan/leases"; }
+    { route = "wifi"; mdns = "omnibook.local"; }
+  ];
+  # Keyboard + mouse both ways, and audio (`pi4-share`; pair once: `pi4-share pair omnibook`).
+  # Its screen is to the left of this one: the pointer crosses over the left edge.
+  pi4.share = { enable = true; peers.omnibook = "left"; };
+  # Print to any printer, Wi-Fi or USB (driverless, or the common free drivers): any app's
+  # Print dialog, `lp file.pdf`, settings in `system-config-printer` / GNOME Settings.
+  sos.printing.enable = true;
+  # The phone as part of this machine: clipboard, notifications, files, touchpad (KDE Connect app).
+  sos.phoneLink.enable = true;
+  # ~/Sync, the same on all your devices; paused on metered connections (`sos-sync`).
+  sos.sync.enable = true;
   # Phone/Quest as screen + keyboard + mouse: AVNC with its SSH tunnel to 127.0.0.1:5900.
   pi4.vnc.enable = true;
   # Boot straight into a locked Hyprland (hyprlock), monitor or not: remote screens always
@@ -623,7 +649,7 @@
   services.avahi = {
     enable = true;
     nssmdns4 = true;
-    # Announce izels-pi4.local: `ssh izels-pi4.local` on the same Wi-Fi or Ethernet, no Tailscale.
+    # Announce izels-pi4.local: `mosh izels-pi4.local` on the same Wi-Fi or Ethernet, no Tailscale.
     publish = { enable = true; addresses = true; };
   };
 

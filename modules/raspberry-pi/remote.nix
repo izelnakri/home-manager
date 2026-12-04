@@ -103,7 +103,7 @@ let
         # in the background (detached, so the drop doesn't stop it halfway).
         if [ -n "''${SSH_CONNECTION:-}" ] && ip route get "$(cut -d' ' -f1 <<<"$SSH_CONNECTION")" 2>/dev/null | grep -q " dev $ifc "; then
           echo "This SSH session runs over Wi-Fi: it ends now. Join Wi-Fi \"$ssid\" (password: $(psk))"
-          echo "and reconnect with: ssh izels-pi4   (or the Bluetooth serial console: pi4-hotspot)"
+          echo "and reconnect with: mosh izels-pi4   (or the Bluetooth serial console: pi4-hotspot)"
           setsid -f "$0" _up >/dev/null 2>&1 </dev/null
           exit 0
         fi
@@ -145,10 +145,13 @@ let
 
   # Networks SSH accepts a password from (elsewhere: keys only). Yours by construction:
   # Tailscale (authenticated devices), this Pi's own hotspot (its password), Bluetooth (paired
-  # phone), and the machine itself. Shared Wi-Fi (campus, cafés) can't try passwords.
+  # phone), the USB-C cable (physical access), and the machine itself. Shared Wi-Fi (campus,
+  # cafés) can't try passwords.
   net24 = a: "${lib.concatStringsSep "." (lib.take 3 (lib.splitString "." a))}.0/24";
   btAddress = config.pi4.bluetooth.access.network.address or "10.44.0.1";
-  trustedNets = [ "100.64.0.0/10" "fd7a:115c:a1e0::/48" (net24 ip) (net24 btAddress) "127.0.0.0/8" "::1" ];
+  usbAddress = config.pi4.usb.access.address or "10.45.0.1";
+  # trustedNets = [ "100.64.0.0/10" "fd7a:115c:a1e0::/48" (net24 ip) (net24 btAddress) "127.0.0.0/8" "::1" ];
+  trustedNets = [ "100.64.0.0/10" "fd7a:115c:a1e0::/48" (net24 ip) (net24 btAddress) (net24 usbAddress) "127.0.0.0/8" "::1" ];
 
   # `pi4-access`: every way into this Pi right now, with addresses and states (and the hotspot's
   # QR code with `pi4-access qr`). The human-facing overview; pi4-links shows who's connected.
@@ -204,7 +207,7 @@ let
                   ssh / mosh / Moonlight $host   AVNC: ssh -L 5900:127.0.0.1:5900 $host   dev servers: http://$host:PORT
                   on the same Wi-Fi/hotspot it goes direct (LAN latency); pi4-links: each device's route and round trip
       Bluetooth   $bt   ~2 Mbit/s, needs nothing else
-                  phone: serial console "$host", or "Internet access" -> ssh izelnakri@$host (= ${btAddress})
+                  phone: serial console "$host", or "Internet access" -> mosh izelnakri@$host (= ${btAddress})
       Screens     DisplayLink/HDMI: plug in any time   XR glasses: plug in, SUPER+G head-mouse
 
     Connected now:
@@ -361,7 +364,7 @@ in
     # what other networks get, SSH + mosh, plus DHCP and DNS (the izels-pi4 names). Dev servers:
     # over Tailscale, or `ssh -L 5173:localhost:5173 izels-pi4`. (It used to accept every port.)
     # uap0: the hotspot alongside Wi-Fi (pi4-netd), same subnet.
-    # `ssh izels-pi4` on the hotspot too (pi4-netd's, alongside Wi-Fi, passes --address itself).
+    # `mosh izels-pi4` on the hotspot too (pi4-netd's, alongside Wi-Fi, passes --address itself).
     environment.etc."NetworkManager/dnsmasq-shared.d/pi4-name.conf".text =
       "address=/${config.networking.hostName}/${ip}\n";
     networking.firewall.extraCommands = ''

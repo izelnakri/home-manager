@@ -43,12 +43,12 @@ secrets are only in `secrets/*.age`.
 - **From the Pi:** `make pi4-verify` and `make run-pi4` need x86_64 (the QEMU runner); `gh` isn't
   on PATH, so `git push` needs the SSH key's passphrase in a terminal.
 
-## The checks (about 60 min, in this order)
+## The checks (about 60 min, in this order; 12 needs the Omnibook, ~15 min more)
 
 ### 1. Switch, then reboot
 - [ ] `sudo nixos-rebuild switch --flake ~/.config/home-manager#izels-pi4` ends without errors.
 - [ ] `sudo reboot`. Within ~2 min: the lock screen on the DisplayLink screen, the dashboard on
-  the MHS screen, `ssh izels-pi4` works, the JBL reconnects by itself.
+  the MHS screen, `mosh izels-pi4` works, the JBL reconnects by itself.
 - [ ] Memory safety (new): `swapon` lists `/dev/zram0` (~3.8 GB); `oomctl` lists the monitored
   slices. Running out of memory now stops the heaviest program instead of freezing the Pi.
 - [ ] Time zone (new): `sudo systemctl start tzupdate`, then `date` shows your local time
@@ -97,13 +97,13 @@ secrets are only in `secrets/*.age`.
   `Moris_2.4GHz` the hotspot runs alongside it too, on its channel (2.4 GHz).
 - [ ] **Hotspot alongside Wi-Fi** (needs the router's 5 GHz on channel 36-48): `pi4-wifi` → join
   `Moris_5GHz`. Within ~10 s `izels-pi4` appears on the phone; `pi4-access qr` shows its QR.
-  Join it with `izelnakri`: `ssh izels-pi4` works (also from a device without your key, with
+  Join it with `izelnakri`: `mosh izels-pi4` works (also from a device without your key, with
   your login password) and websites load (the Pi shares its internet). `curl -m 5
   http://izels-pi4:8090` from it fails: only SSH and mosh are open on the hotspot.
 - [ ] **Fallback after 30 s:** router off (or out of range) → after ~30-40 s `izels-pi4` appears;
-  join, `ssh izels-pi4`. Router back on: the Pi rejoins it within ~10 min of the
+  join, `mosh izels-pi4`. Router back on: the Pi rejoins it within ~10 min of the
   hotspot being idle (or `pi4-hotspot off` at once).
-- [ ] **SSH policy:** over Tailscale, `ssh izelnakri@izels-pi4` with the password works. Over the
+- [ ] **SSH policy** (mosh logs in through SSH, so the same applies): over Tailscale, `mosh izelnakri@izels-pi4` with the password works. Over the
   LAN, `ssh izelnakri@izels-pi4.local` without a key → "Permission denied (publickey)" (expected).
 
 - [ ] **Tethering, the Fold5 on the Pi's internet:** Fold5 → Bluetooth → izels-pi4 → ⚙ →
@@ -113,6 +113,11 @@ secrets are only in `secrets/*.age`.
   (`nmcli radio wifi off`), `curl -sI https://nixos.org | head -1` answers; `nmcli radio wifi on`
   → within ~20 s `pi4-tether status` says `off` (Wi-Fi preferred again). Without running
   anything: Wi-Fi off and wait ~10 s, `pi4-tether status` says `on`.
+- [ ] **Laptop over the USB-C cable** (when a laptop is around): wall supply out, a USB-C data
+  cable from the laptop into the Pi's power port (the laptop now powers it; nothing else on the
+  Pi's USB). The laptop shows a new wired connection with a 10.45.0.x address and its own
+  internet unchanged; `mosh izelnakri@10.45.0.1` works with your password; `screen /dev/ttyACM0`
+  → Enter → `login:`. `cat /sys/class/hwmon/hwmon*/in0_lcrit_alarm` stays `0` (enough power).
 - [ ] **USB tethering:** cable, Fold5 → USB tethering on → `nmcli dev` shows an ethernet device
   connected (`usb0`/`enx…`); websites load.
 
@@ -164,7 +169,7 @@ On the Fold5 or the Quest, typed with `http://` the first time:
   sudo make pi4-usb-backup DEV=/dev/sda` (the image is already built: `result-izels-pi4-usb`;
   ~15 min: writing, the Pi's identity, /home). It ends with `Done: /dev/sda boots this system`.
 - [ ] `sudo poweroff`, take the SD card out, power on → the boot menu, then Hyprland's lock
-  screen; log in (`testing`). `findmnt /` shows NIXOS_USB; your files are in ~; `ssh izels-pi4`,
+  screen; log in (`testing`). `findmnt /` shows NIXOS_USB; your files are in ~; `mosh izels-pi4`,
   Wi-Fi, Bluetooth headphones and Tailscale work as before (same identity).
 - [ ] `sudo poweroff`, SD card back in, power on → the SD system again (`findmnt /`: NIXOS_SD).
 
@@ -175,6 +180,34 @@ On the Fold5 or the Quest, typed with `http://` the first time:
   Codeium asks nothing now: `:Codeium Auth` once, when you want it.
 - [ ] `cd ~/.config/home-manager && claude --resume` brings back the sessions.
 - [ ] Edit something small, `sudo nixos-rebuild switch --flake .#izels-pi4`: minutes, not hours.
+- [ ] **Phone link:** KDE Connect app on the Fold5, same Wi-Fi → `izels-pi4` listed → Pair → accept in
+  `valent`. Copy text on the phone → paste on the Pi; a phone notification shows on the Pi.
+- [ ] **~/Sync with the phone:** Syncthing-Fork → + → scan `sos-sync qr` → `sos-sync accept` → accept the
+  Sync folder on the phone; a photo put in it appears in ~/Sync on the Pi.
+
+- [ ] **Printing** (when a printer is around): on its Wi-Fi, `lpstat -e` lists it; Brave → Print →
+  it's in the list, the page comes out. USB: plug it in, `lpstat -e` (or add it once in
+  `system-config-printer`), `lp file.pdf`.
+
+### 12. With the Omnibook (when it's back; it switches to this branch first)
+- [ ] **Fastest route:** on the Omnibook, `pi4-route`: `izels-pi4 → wifi` (or `tailscale` away from
+  home). Join the Pi's hotspot: within ~5 s `hotspot 10.42.4.1`. USB-C cable in (wall supply
+  out; the Omnibook powers the Pi): `usb 10.45.0.1`, ~1 ms. The cable is the Pi's power, so take
+  the link down instead: `nmcli dev disconnect <its enx… device>` → the next route within ~5 s
+  (`nmcli dev connect` → back). `mosh izels-pi4` works each time, and on the Pi `pi4-route`
+  shows `omnibook` on the same link.
+- [ ] **Pair:** on the Pi `pi4-share pair omnibook` → "paired with omnibook".
+- [ ] **Keyboard + mouse:** `pi4-share input on omnibook` on the Pi: the pointer leaves the Pi's
+  screen on the left and types on the Omnibook; `pi4-share input on izels-pi4` on the Omnibook:
+  the other way. Take the cable link down while using it (as above): it carries on over the next
+  route within ~5 s.
+- [ ] **Audio:** on the Pi `pi4-share audio to omnibook` → a video's sound plays on the Omnibook;
+  `pi4-share audio off` → back on the Pi. On the hotspot (no cable) it goes over Tailscale.
+- [ ] **Deploy from the Omnibook:** in its repo, `make pi4-deploy` → one sudo password prompt for the
+  Pi → "Done"; on the Pi `readlink /run/current-system` is the new system.
+- [ ] **~/Sync:** on the Pi `sos-sync pair omnibook` → "paired". A file put in ~/Sync on one shows up on
+  the other within ~10 s. Phone tethering as the Omnibook's internet: `sos-sync` says paused.
+
 
 ## Reviewing the PR: a map
 
@@ -186,7 +219,7 @@ On the Fold5 or the Quest, typed with `http://` the first time:
 | Flake wiring | `flake.nix` (pi4System, pi4Images, pi4Checks), `Makefile` | one machine, two build paths, one test set |
 | Host config | `hosts/izels-pi4/configuration.nix`, `home/pi4.nix`, `home/{colors,notifications,ironbar,git}.nix`, `static/.config/ironbar` | what the Pi runs; what's shared with the omnibook |
 | Boot + image | `modules/raspberry-pi/{firmware,rootfs,make-btrfs-fs}.nix`, `modules/build-raspberry-pi-image.nix`, `scripts/pi4-usb-backup.sh` | the boot chain (emulated-boot verified, `scripts/run-pi4.ts`); the USB copy |
-| Connectivity | `modules/raspberry-pi/{passwords.nix,remote.nix,pi4-netd.sh,tailscale-join.nix,sites.nix,vnc.nix}`, `modules/tailnet-sites.nix` | hotspot policy, SSH policy, `*.izels-pi4` |
+| Connectivity | `modules/raspberry-pi/{passwords.nix,remote.nix,usb-access.nix,pi4-netd.sh,tailscale-join.nix,sites.nix,vnc.nix}`, `modules/{tailnet-sites,pi4-route,pi4-share,printing,phone-link,sync}.nix` (+ `.sh`) | hotspot policy, SSH policy, `*.izels-pi4`, route choice (`choose`), audio only over cable/Tailscale |
 | Bluetooth | `modules/raspberry-pi/{bt-access,bt-autopair,audio}.nix`, `pkgs/pi4-rust/crates/bt-access` | pairing policy (`policy.rs`), agent (`bluez.rs`) |
 | Desktop | `modules/raspberry-pi/{desktop-session,boot-menu,gnome,stardust,displaylink,xr-glasses,pi4-notify,streaming}.nix`, `pkgs/breezy-desktop.nix`, `hosts/izels-pi4/files/hyprland.lua` | locked-at-boot session, GNOME entry, screens, notifications |
 | Dashboard | `pkgs/pi4-rust/crates/pi4-dashboard`, `modules/raspberry-pi/{mhs-screen,dashboard-web}.nix` | `collect.rs` (data) → `model.rs` → `view.rs` (layout) |

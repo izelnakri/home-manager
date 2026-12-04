@@ -167,6 +167,12 @@
       #   pi4-netd          NixOS VM: three radios; hotspot alongside 5 GHz Wi-Fi (shared internet),
       #                     off on 2.4 GHz, the fallback hotspot with no network
       #   pi4-boot-menu     NixOS VM: the boot menu on the screen (OCR); GNOME for one boot, a rollback
+      #   pi4-usb-access    NixOS VM: a virtual USB cable (dummy_hcd); the "laptop" gets DHCP (no route),
+      #                     reaches SSH, and a login prompt on its ttyACM
+      #   pi4-route         two VMs, three links: `izels-pi4` on the cable, then the faster radio, then DNS
+      #   pi4-share         two VMs: pairing over SSH, lan-mouse on the route, audio through the firewall
+      #   sos-printing      a virtual Wi-Fi printer (ippeveprinter, mDNS): found by itself, a PDF prints driverless
+      #   sos-sync          two VMs: pair over SSH, ~/Sync both ways, pause/resume, no relays
       #   tailnet-sites     *.izels-pi4 names: Split DNS + Caddy, a second VM resolving through the first
       #   pi4-bt-keepalive, pi4-headset   sandboxed script tests (no VM)
       #   pi4-host          the real host config (what `nixos-rebuild switch --flake .#izels-pi4`
@@ -179,6 +185,11 @@
         pi4-hotspot = import ./tests/pi4-hotspot.nix { inherit pkgs inputs; };
         pi4-netd = import ./tests/pi4-netd.nix { inherit pkgs inputs; };
         pi4-boot-menu = import ./tests/pi4-boot-menu.nix { inherit pkgs inputs; };
+        pi4-usb-access = import ./tests/pi4-usb-access.nix { inherit pkgs; };
+        pi4-route = import ./tests/pi4-route.nix { inherit pkgs; };
+        pi4-share = import ./tests/pi4-share.nix { inherit pkgs overlay-unstable; };
+        sos-printing = import ./tests/sos-printing.nix { inherit pkgs; };
+        sos-sync = import ./tests/sos-sync.nix { inherit pkgs; };
         tailnet-sites = import ./tests/tailnet-sites.nix { inherit pkgs; };
         pi4-bt-keepalive = import ./tests/pi4-bt-keepalive.nix { inherit pkgs; };
         pi4-headset = import ./tests/pi4-headset.nix { inherit pkgs; };

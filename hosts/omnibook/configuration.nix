@@ -9,7 +9,23 @@
     ./hardware-configuration.nix
     ./services.nix
     "${inputs.nixpkgs-unstable}/nixos/modules/hardware/video/displaylink.nix"
+    ../../modules/pi4-route.nix
+    ../../modules/pi4-share.nix
+    ../../modules/printing.nix
+    ../../modules/phone-link.nix
+    ../../modules/sync.nix
   ];
+  # `mosh izels-pi4` on the fastest link: USB-C cable, else hotspot / Bluetooth / Wi-Fi, else
+  # Tailscale (`pi4-route` shows it).
+  pi4.route.peers.izels-pi4 = config.pi4.route.pi4Links;
+  # Keyboard + mouse both ways, and audio, with the Pi (`pi4-share`); its screen is to the right.
+  pi4.share = { enable = true; peers.izels-pi4 = "right"; };
+  sos.printing.enable = true; # any printer, Wi-Fi or USB (modules/printing.nix)
+  sos.phoneLink.enable = true; # KDE Connect with the phone, via Valent (modules/phone-link.nix)
+  sos.sync.enable = true; # ~/Sync on all your devices (modules/sync.nix, `sos-sync`)
+  # Deploys the Pi from here (`make pi4-deploy`): builds its exact system (the same cached packages)
+  # by running ARM code under emulation.
+  boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
 
   # age = {
   #   identityPaths = [ "/home/izelnakri/.ssh/nix-secrets" ];
@@ -202,7 +218,7 @@
   services.displayManager.defaultSession = "hyprland";
   services.displayManager.hiddenUsers = [ "root" ];
 
-  services.printing.enable = true;
+  # services.printing.enable = true; # sos.printing (above)
 
   # Enable sound. hardware.pulseaudio.enable = true; OR
   services.pipewire = {

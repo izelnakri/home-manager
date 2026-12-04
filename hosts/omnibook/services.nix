@@ -9,8 +9,8 @@
       nssmdns4 = true;
       openFirewall = true;
     };
-    services.printing.enable = true;
-    services.printing.drivers = [ pkgs.hplip ];
+    # services.printing.enable = true; # sos.printing (configuration.nix)
+    # services.printing.drivers = [ pkgs.hplip ]; # in sos.printing's drivers
 
     services.blueman.enable = true;
     services.fwupd.enable = true;

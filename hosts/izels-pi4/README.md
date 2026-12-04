@@ -22,8 +22,17 @@ sudo nixos-rebuild switch --flake ~/.config/home-manager#izels-pi4
 prebuilt from cache.nixos.org, only this repo's customisations compile (the Hyprland stack,
 Sunshine, PipeWire, the Rust tools). The first build takes a few hours; after that a change
 takes minutes. A changed kernel/initrd applies at the next reboot (`nixos-rebuild boot` +
-`sudo reboot` to do both at once). `izels-pi4-cross` is the same configuration cross-built on an x86_64 machine
-(`make pi4-deploy` pushes it over SSH). SD card images build on either machine: `make pi4-image-btrfs-full`
+`sudo reboot` to do both at once).
+
+**From the Omnibook instead** (much faster than the Pi compiling): in its copy of this repo,
+`make pi4-deploy` (or `make pi4-deploy ACTION=boot`). It builds the Pi's exact system on the
+Omnibook (ARM emulation, `boot.binfmt.emulatedSystems`: the same cached packages as the Pi; only
+this repo's compile), copies it to `izels-pi4` over the fastest link (USB-C cable, hotspot,
+Wi-Fi, Bluetooth or Tailscale: pi4-route), the Pi downloading cached packages itself, and
+switches it there: one prompt, the Pi's sudo password. Rollback as always: the previous generation
+in the boot menu. (`izels-pi4-cross`, the cross-compiled variant, stays for images.)
+
+SD card images build on either machine: `make pi4-image-btrfs-full`
 (native on the Pi, cross on x86_64), then `make pi4-flash`.
 Hot during long builds (80C+ is normal under full load; a heatsink/fan helps): the bar shows it.
 
@@ -82,11 +91,11 @@ Sunshine). Insert, power on, wait ~2 min. Then, in this order (each step only ne
 1. **Bluetooth:** phone → Bluetooth → pair **izels-pi4**. The Pi shows "Pair <phone>? <code>"
    (MHS screen + desktop notification): click it or press **SUPER+Y**. No screen or keyboard? Join
    the Pi's Wi-Fi "izels-pi4" (`izelnakri`, there ~30 s after boot without a known network),
-   `ssh izelnakri@izels-pi4`, run `bt-visible`, then pair: 2 minutes without a code. Serial
+   `mosh izelnakri@izels-pi4`, run `bt-visible`, then pair: 2 minutes without a code. Serial
    Bluetooth Terminal → izels-pi4 → `login:`. You have a shell.
 2. **Wi-Fi** (in that shell, if it isn't a known network): `nmcli dev wifi connect "<SSID>" --ask`.
    Tailscale then joins by itself (key placed by `pi4-flash`, see "Stable SSH address"; no key:
-   `sudo tailscale up --hostname=izels-pi4`). From now on: `ssh izelnakri@izels-pi4` from anywhere.
+   `sudo tailscale up --hostname=izels-pi4`). From now on: `mosh izelnakri@izels-pi4` from anywhere.
 3. **Desktop:** AVNC → server 127.0.0.1:5900 with SSH tunnel to `izels-pi4` (also over
    Bluetooth after enabling "Internet access" for izels-pi4) → lock screen → password → Hyprland.
    Same on the Quest 3 (AVNC from the store / sideloaded) with the Bluetooth keyboard.
@@ -134,10 +143,11 @@ Bluetooth, `hyprctl` needs the session first: `export HYPRLAND_INSTANCE_SIGNATUR
 | HDMI monitor (HDMI0, port next to USB-C power) | power on with it plugged in | lock screen after ~2 min, password unlocks | `journalctl -b -u getty@tty1`; `tail ~/.hyprland.log` (also in `/boot/pi4-diagnostics.txt`); Ctrl+Alt+F2 for a text login |
 | No monitor | boot without HDMI | AVNC shows a 1920x1080 lock screen | `$ hyprctl monitors` should list `PI4-REMOTE`; `$ systemctl --user status wayvnc` |
 | Phone: Bluetooth console | pair izels-pi4 (SUPER+Y on the Pi, or after `bt-visible`); Serial Bluetooth Terminal | `login:` prompt, then commands + their output as plain text; M1 macro `03` = Ctrl+C | `$ journalctl -u bt-access -f` while pairing; `bt-visible` reopens the window; on the phone "forget" izels-pi4 and pair again |
-| Phone: SSH over Bluetooth | izels-pi4 → enable "Internet access"; Termux `ssh izelnakri@izels-pi4` | phone gets 10.44.0.x | `$ journalctl -u bt-pan -u bt-access`; `$ ip addr show pan0` (10.44.0.1/24) |
+| Phone: SSH over Bluetooth | izels-pi4 → enable "Internet access"; Termux `mosh izelnakri@izels-pi4` | phone gets 10.44.0.x | `$ journalctl -u bt-pan -u bt-access`; `$ ip addr show pan0` (10.44.0.1/24) |
+| Laptop: USB-C cable | wall supply out, Pi's USB-C (power) port → laptop (it powers the Pi), `mosh izelnakri@10.45.0.1` (or `izels-pi4.local`); serial: `screen /dev/ttyACM0` | laptop gets 10.45.0.x (its internet unchanged); `login:` on the serial port | `$ systemctl status usb-gadget usb-gadget-dhcp`; `$ ip addr show usb0` (10.45.0.1/24); `cat /sys/kernel/config/usb_gadget/pi4/UDC`; a charge-only cable carries no data |
 | Phone / Fold / Quest: AVNC | 127.0.0.1:5900 + SSH tunnel (izels-pi4; izels-pi4.local on the same Wi-Fi without Tailscale) | lock screen → password → desktop, keyboard + touch work | SSH alone first (Termux); `$ systemctl --user status wayvnc`; a frozen picture refreshes on the next key press |
 | Wi-Fi | `$ nmcli dev wifi connect "<SSID>" --ask` | `nmcli dev` shows wlan0 connected | `$ nmcli dev wifi list`; `$ journalctl -b -u NetworkManager -u wpa_supplicant` |
-| Tailscale | `$ sudo tailscale up --hostname=izels-pi4`, open URL | `ssh izels-pi4` works from any tailnet device | `$ tailscale status`; `$ journalctl -u tailscaled` |
+| Tailscale | `$ sudo tailscale up --hostname=izels-pi4`, open URL | `mosh izels-pi4` works from any tailnet device | `$ tailscale status`; `$ journalctl -u tailscaled` |
 | Bluetooth keyboard / mouse | within 2 min of `bt-visible`, pairing mode near the Pi (any channel) | types on the lock screen within ~30 s | `$ journalctl -u bt-autopair -f` ("paired <MAC> (<name>, pairing window)"); `$ bluetoothctl devices`; window closed? `bt-visible` |
 | Headphones (JBL Tune Beam 2) | pairing mode near the Pi (auto-paired: `pi4.bluetooth.autoPair`), then `$ pi4-headset test` | chime in the headphones, your 5 s recording played back, back to music mode (`result: sound=y microphone=y`). They're the default output while connected (above HDMI/DisplayLink), so Brave plays there; microphone for Brave/calls: `pi4-headset mic`, back: `pi4-headset music`. Tested without headphones: `checks.pi4-headset` | `$ systemctl --user status pipewire wireplumber`; `$ bt-pair --find JBL`; mic: `wpctl set-profile <id> headset-head-unit` |
 | VITURE One (video) | HDMI0 → VITURE HDMI→USB-C cable, its USB-A into a Pi USB port | lock screen in the glasses (1920x1080) | `$ hyprctl monitors`; `$ cat /sys/class/drm/card*-HDMI-A-1/status`; try another USB port (the cable needs power) |
@@ -235,6 +245,51 @@ PipeWire/WirePlumber (`modules/raspberry-pi/audio.nix`): HDMI audio + Bluetooth 
 connect; `bt-pair --find <name>` only prints the MAC). Mic: `wpctl status` → `wpctl set-profile <id> <headset-head-unit…>`.
 Headphones are not in `autoPair` on purpose (it would keep reconnecting them away from your phone/laptop).
 
+## Phone link: KDE Connect (`sos.phoneLink`, `modules/phone-link.nix`)
+
+The phone as part of the Pi (and the Omnibook): shared clipboard, its notifications here (reply
+too), files and links both ways, the phone as touchpad + keyboard, media controls, SMS from the
+desktop. Valent (KDE Connect's GTK implementation) runs from login.
+
+- **Pair once:** phone → install KDE Connect, same Wi-Fi or the Pi's hotspot → it lists
+  `izels-pi4` → Pair → accept in Valent (`valent` opens its window). Away from home, over
+  Tailscale: app → ⋮ → Add devices by IP → the Pi's Tailscale address (`tailscale ip -4`).
+- **Security:** TCP/UDP 1714-1764; nothing works before both sides accepted the pairing (TLS).
+- **If not:** `systemctl --user status valent` (it waits for the desktop).
+
+## ~/Sync on all your devices (`sos.sync`, `modules/sync.nix`)
+
+One folder, `~/Sync`, the same on the Pi, the Omnibook and your phone (Syncthing). Nothing else
+is synced: it takes only the space of what you put in it.
+
+- **Pair your machines once:** `sos-sync pair omnibook` (over SSH: each adds the other).
+- **The phone:** Syncthing-Fork (F-Droid) → + → scan `sos-sync qr` → then `sos-sync accept` here; the
+  folder appears on the phone (accept it). In the app: Settings → Run conditions → Wi-Fi only.
+- **Data plan:** on a metered connection (phone tethering, a mobile hotspot) it pauses by itself
+  and resumes on Wi-Fi/Ethernet. No relays (no third-party servers carry your files): devices
+  connect directly or over Tailscale, by name (the fastest link, pi4-route).
+- **Status:** `sos-sync` (this device's ID, the folder, who's connected); `sos-sync pause` /
+  `resume`; http://127.0.0.1:8384 (Syncthing's page, this machine only).
+- **Security:** TLS between paired devices only; ports 22000 (TCP/UDP), 21027 (UDP, discovery).
+
+## Printing (`sos.printing`, `modules/printing.nix`)
+
+Any printer, Wi-Fi or USB, from any app's Print dialog or `lp file.pdf`:
+
+- **Wi-Fi / Ethernet:** nothing to set up. Printers on the same network show up by themselves
+  and print driverless (IPP Everywhere / AirPrint / Mopria: nearly every printer since ~2013):
+  `lpstat -e` lists them. A printer's own Wi-Fi (Wi-Fi Direct): join it with `pi4-wifi` first.
+- **USB:** driverless when it speaks IPP-over-USB (ipp-usb, most recent printers); older ones
+  with the bundled free drivers (Gutenprint, HP, Brother, Epson, Samsung/Xerox, ZjStream): add
+  it once in `system-config-printer` (Hyprland) or GNOME Settings → Printers.
+- **Options:** `lp -d <printer> -n 2 -o sides=two-sided-long-edge -o media=A4 file.pdf`;
+  queue `lpstat -o`, cancel `cancel -a`. CUPS's page: http://localhost:631 (this machine only).
+- **Security:** nothing is shared to the network (CUPS on localhost); only mDNS is open, to find
+  printers.
+- **If not:** `lpstat -e` empty → printer on another network/VLAN or mDNS blocked by the router:
+  add it by address in `system-config-printer` (`ipp://<address>/ipp/print`);
+  `journalctl -u cups -u ipp-usb`.
+
 ## Streaming (Sunshine host + Moonlight client)
 
 On `izels-pi4-image-full` (what the Pi runs). Sunshine starts with your login, waits for Hyprland, and
@@ -250,7 +305,7 @@ Which app over which link:
 
 | | Bluetooth only | Local network | Tailscale (any network) |
 |---|---|---|---|
-| SSH | `ssh izelnakri@izels-pi4` (phone: "Internet access" on), or the serial app | `izels-pi4.local` | `izels-pi4` |
+| SSH | `mosh izelnakri@izels-pi4` (phone: "Internet access" on), or the serial app | `izels-pi4.local` | `izels-pi4` |
 | AVNC (desktop) | SSH tunnel to `izels-pi4`, slow (~1-2 Mbit/s) | SSH tunnel to `izels-pi4.local` | SSH tunnel to `izels-pi4` |
 | Moonlight | no (video needs ~10+ Mbit/s) | with `sunshine.lan = true` | yes |
 
@@ -334,7 +389,7 @@ pi4-hotspot off        # back to the Pi's saved Wi-Fi networks
   is public. Dev servers, Moonlight, the `*.izels-pi4` pages: over Tailscale (which also runs over the
   hotspot while the Pi shares internet there), or an SSH tunnel (`ssh -L`).
 - **Safety net:** if nobody joins within 10 minutes, it switches itself off.
-- **Started over SSH on Wi-Fi?** It warns you, finishes in the background, and you reconnect with `ssh izels-pi4`.
+- **Started over SSH on Wi-Fi?** It warns you, finishes in the background, and you reconnect with `mosh izels-pi4`.
 - **While it's on, the Pi has no internet over Wi-Fi.** So there's no Tailscale either, and `izels-pi4` is the Pi there (10.42.4.1).
 - **Moonlight:** over Tailscale (`izels-pi4`), also when on the hotspot.
 - **Phone as the hotspot instead** (the Pi joins it with `pi4-wifi`): the phone keeps mobile internet and the Pi gets it too. Pi ↔ phone is then one hop as well.
@@ -346,7 +401,7 @@ pi4-hotspot off        # back to the Pi's saved Wi-Fi networks
 | **AVNC** (Android/Quest) | coding, terminals, static desktop: sharp text, light on the Pi | SSH tunnel to the route's address (table above); quality: medium, "Tight" encoding |
 | **Moonlight** / Artemis (Android/Quest), moonlight-qt (NixOS) | video, scrolling, animation | 1280×720, 30 fps, 5–10 Mbit/s; the Pi encodes in software, more just stutters. Fastest on `hotspot`/`lan` |
 | **mosh** + tmux | terminal work on flaky links: survives Wi-Fi drops, network changes, sleep; instant typing | `mosh izelnakri@izels-pi4`. Client: Termux `pkg install mosh`, NixOS `nix shell nixpkgs#mosh` |
-| **ssh** + tmux | terminal, everywhere | `ssh izelnakri@izels-pi4` |
+| **mosh** + tmux | terminal, everywhere (survives drops and network switches) | `mosh izelnakri@izels-pi4` |
 
 **Web development:**
 - Run dev servers on the Pi bound to all addresses (`vite --host`, `next dev -H 0.0.0.0`, `python -m http.server`).
@@ -485,7 +540,7 @@ is better for video/animation, and from the laptop (hardware encoder). Setup onc
   `bt-visible`), turn on "Internet access" for it, then use `izels-pi4` as SSH host. Bluetooth carries
   ~1–2 Mbit/s: fine for terminals/editors in VNC, slow for big redraws. ⏳
 
-**Text-only, any network: Termux** (`pkg install openssh tmux`): `ssh izelnakri@izels-pi4`,
+**Text-only, any network: Termux** (`pkg install mosh tmux`): `mosh izelnakri@izels-pi4`,
 or `izels-pi4.local`. No network at all: "Serial Bluetooth Terminal" → izels-pi4 →
 `login:` (✅ the whole Bluetooth pairing + serial login runs in `checks.x86_64-linux.bt-access`).
 
@@ -526,7 +581,7 @@ type into the Pi later); listed ones (`pi4.bluetooth.autoPair`) any time. Then, 
   - Settings in short: Send newline **CR**, Local echo **off**, Receive newline **CR+LF**,
     macros M1 = `03` (Ctrl+C, HEX).
   - Full-screen programs (htop, vim, less) can't draw in it: it shows lines of text, it isn't
-    a terminal emulator. Use SSH for those (Termux; over Bluetooth: `ssh izelnakri@izels-pi4`).
+    a terminal emulator. Use SSH for those (Termux; over Bluetooth: `mosh izelnakri@izels-pi4`).
   - Which app over which link: desktop = **AVNC** over **Wi-Fi** (Bluetooth PAN only without
     Wi-Fi: ~1-2 Mbit/s, set AVNC's quality low + 16-bit colour); terminal = Termux/SSH (fine over
     either); no network at all = this serial console.
@@ -534,7 +589,7 @@ type into the Pi later); listed ones (`pi4.bluetooth.autoPair`) any time. Then, 
     use the Bluetooth network below + **AVNC** (the whole Hyprland desktop, with a full terminal
     in it: the closest to one app for everything); for a proper terminal, Termux/ConnectBot.
 - **SSH over Bluetooth:** phone's Bluetooth settings → izels-pi4 → enable "Internet access", then
-  `ssh izelnakri@izels-pi4` (Termux). The phone gets 10.44.0.x; if the Pi is online it shares it.
+  `mosh izelnakri@izels-pi4` (Termux). The phone gets 10.44.0.x; if the Pi is online it shares it.
 - **Phone as keyboard/mouse:** any Bluetooth HID keyboard app (the Pi accepts HID input devices;
   BlueZ `uhid` is loaded). ⏳ Simpler: AVNC's keyboard + touchpad already do this inside the session.
 
@@ -594,16 +649,62 @@ first boot it grows to the whole card (57 GB card: ~50 GB free).
   card). Rebuilding it from itself: `sudo nixos-rebuild switch --flake .#izels-pi4-usb`. Run the
   backup again to refresh it (it rewrites the drive).
 
+## One name, the fastest route (`pi4-route`, `modules/pi4-route.nix`)
+
+`mosh izels-pi4` (and `ssh`, http://izels-pi4:5173, Moonlight, lan-mouse) always takes the
+fastest working link, nothing to look up:
+
+| Order | Link | Pi's address |
+|---|---|---|
+| 1 | USB-C cable (`pi4.usb.access`) | 10.45.0.1 |
+| 2 | the fastest of: Pi's hotspot, Bluetooth network, shared Wi-Fi (`izels-pi4.local`) | 10.42.4.1, 10.44.0.1, its LAN address |
+| 3 | Tailscale (any network) | MagicDNS |
+
+- **How:** on the laptop (the Omnibook: `pi4.route.peers.izels-pi4`) a service pings each
+  candidate every 3 s and writes the winner into `/etc/hosts`, which every program reads before
+  DNS. A route is only kept for a clearly faster one (30% and 1 ms: no flapping). No direct link:
+  no entry, the name goes to Tailscale. The Pi does the same for `omnibook` (found by its DHCP
+  lease on the cable / hotspot / Bluetooth, by mDNS on a shared Wi-Fi).
+- **See it:** `pi4-route` (the chosen route, every candidate's round trip); changes in
+  `journalctl -u pi4-route`. `pi4-access` on the Pi still lists every address.
+- **Phones** (no pi4-route): on the hotspot or Bluetooth the Pi's own DNS answers `izels-pi4`
+  with its local address; elsewhere Tailscale.
+- **Limit:** a running mosh session keeps the address it started on: unplug the cable and it
+  waits; `Ctrl+^ .` then `mosh izels-pi4` takes the next route.
+- **Customize:** candidates per peer in `pi4.route.peers.<name>` (`address`, `mdns` or `lease`,
+  and a `tier`).
+
+Passwords are accepted on all of these except a shared Wi-Fi, so a device without your SSH key
+gets in too (`izelnakri@izels-pi4` from a device whose user has another name, e.g. Termux).
+
+## Keyboard, mouse and audio across machines (`pi4-share`, `modules/pi4-share.nix`)
+
+The Omnibook's keyboard + mouse drive the Pi's screen, and the Pi's drive the Omnibook's, by
+moving the pointer past the screen edge; either machine's sound can play on the other's
+speakers. Over the fastest link (above), following it when it changes.
+
+| Do | Command |
+|---|---|
+| Once per pair of machines (over SSH: each trusts the other's key) | `pi4-share pair omnibook` (on the Pi) |
+| Status + numbered menu | `pi4-share` |
+| Keyboard + mouse to the other machine on/off (remembered across reboots) | `pi4-share input on omnibook` / `off` |
+| Back to your own screen | move the pointer back, or Ctrl+Shift+Super+Alt |
+| Sound on the other machine / back here | `pi4-share audio to omnibook` / `pi4-share audio off` |
+
+- **Where the screens are:** `pi4.share.peers` (Pi: `omnibook = "left"`; Omnibook:
+  `izels-pi4 = "right"`): change it to your desk.
+- **Keyboard + mouse:** lan-mouse 0.11 (UDP 4242): encrypted (DTLS), and only paired keys are
+  accepted, so any link is fine. Latency: the link's round trip (~1 ms on the cable).
+- **Audio:** ROC over PipeWire (UDP 10001-10003, ~80 ms, repairs lost packets). Not encrypted,
+  so it only goes over the cable or Tailscale, and only those can reach the receiver. Not over
+  Bluetooth networking (too slow): pair Bluetooth headphones directly.
+- **Screen:** Moonlight or VNC (above), over the same fastest route.
+- **If not:** `systemctl --user status lan-mouse` (it waits for the desktop), `pi4-share pair`
+  again after reinstalling a machine (new key), `pactl list short modules | grep roc`.
+
 ## Stable SSH address (Tailscale), joining by itself
 
-**One name, every route:** `ssh izels-pi4` (and `mosh`) works over
-Tailscale (any network; direct device-to-device when both are on the same Wi-Fi), on the Pi's
-hotspot (Wi-Fi "izels-pi4", password `izelnakri`: the fastest, one radio hop) and over its
-Bluetooth network; on the same Wi-Fi without Tailscale it's `izels-pi4.local`. Passwords
-are accepted on all of these except plain Wi-Fi, so a device without your SSH key gets in too
-(`izelnakri@izels-pi4` from a device whose user has another name, e.g. Termux).
-
-`ssh izelnakri@izels-pi4` from any tailnet device, any network. The Pi joins your tailnet on
+`mosh izelnakri@izels-pi4` from any tailnet device, any network. The Pi joins your tailnet on
 its own on first boot, if the card got a key at flash time; it stays joined across reboots
 (`/var/lib/tailscale`), and deletes the key once joined.
 
@@ -623,7 +724,7 @@ a key, forever: the key only matters when a freshly flashed card joins.
 
 Without a key: on the Pi, `sudo tailscale up --hostname=izels-pi4` once and open the URL.
 The key is readable on the card between flashing and the first boot (minutes); keep the card
-with you until then. On the LAN without Tailscale: `ssh izelnakri@izels-pi4.local`.
+with you until then. On the LAN without Tailscale: `mosh izelnakri@izels-pi4.local`.
 FOSS control server later: Headscale (same client, `--login-server`).
 
 ## Testing: fastest first
