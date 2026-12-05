@@ -1,0 +1,13 @@
+#!/usr/bin/env sh
+# CPU temperature for the status bar (herdr/tmux): "47C", "72C 🟠" from 70C, "82C 🔴 HOT"
+# from 80C (where the Pi 4 starts slowing itself down; the CPU entry then says CAPPED).
+# Linux; prints nothing where there's no thermal sensor.
+t=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null) || exit 0
+c=$((t / 1000))
+if [ "$c" -ge 80 ]; then
+	echo "${c}C 🔴 HOT"
+elif [ "$c" -ge 70 ]; then
+	echo "${c}C 🟠"
+else
+	echo "${c}C"
+fi

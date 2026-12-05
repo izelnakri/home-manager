@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# USB devices (and what's on the GPIO SPI bus)
+
+#  sd diag usb
+. "$(dirname "$0")/.lib.sh"
+section usb
+if have lsusb; then lsusb | sed 's/^/  /'; else
+  for d in /sys/bus/usb/devices/*; do [ -r "$d/idVendor" ] && echo "  $(cat $d/idVendor):$(cat $d/idProduct) $(cat $d/product 2>/dev/null)"; done
+fi
+[ -d /sys/bus/spi/devices ] && for d in /sys/bus/spi/devices/*; do [ -e "$d" ] && kv "spi $(basename $d)" "$(cat $d/modalias 2>/dev/null) $(basename "$(readlink -f $d/driver)" 2>/dev/null)"; done
