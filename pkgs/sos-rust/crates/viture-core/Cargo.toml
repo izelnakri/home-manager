@@ -1,0 +1,15 @@
+[package]
+name = "viture-core"
+description = "VITURE XR glasses head tracking (over VITURE's SDK) with a C ABI for Monado"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+# staticlib: linked into Monado's drv_viture. rlib: for the Rust tests.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+libc = "0.2"
+libloading = "0.8"

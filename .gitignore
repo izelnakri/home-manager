@@ -1,7 +1,11 @@
 .git
 result
+result-*
 static/.config/nvim/tmp
 static/.config/nvim/.tests
 static/.config/nvim/tests/izelnakri/tmp
 
 secrets.nix
+
+# make pi4-verify: fingerprint of the last image boot chain that passed the emulated boot
+.pi4-verified-boot
