@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Interfaces, addresses, routes, DNS, Wi-Fi, Tailscale, internet reachability
+
+#  sd diag network
+. "$(dirname "$0")/.lib.sh"
+section network
+try ip -brief address
+kv "default route" "$(ip route show default 2>/dev/null | head -1)"
+kv dns "$(awk '/^nameserver/ { print $2 }' /etc/resolv.conf 2>/dev/null | paste -sd' ')"
+have nmcli && { kv wifi "$(nmcli -t -f ACTIVE,SSID,SIGNAL,FREQ dev wifi 2>/dev/null | awk -F: '$1 == "yes" { print $2" ("$3"%, "$4")" }')"; }
+have tailscale && kv tailscale "$(tailscale ip -4 2>/dev/null | head -1 || echo 'not logged in')"
+if have curl; then
+  kv internet "$(curl -sS -o /dev/null -m 5 -w '%{http_code} in %{time_total}s' https://cache.nixos.org 2>&1)"
+else
+  kv internet "$(ping -c1 -W3 1.1.1.1 >/dev/null 2>&1 && echo reachable || echo unreachable)"
+fi

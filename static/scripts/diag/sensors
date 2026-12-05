@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Temperatures, voltages, fans and batteries (hwmon + power_supply)
+
+#  sd diag sensors
+. "$(dirname "$0")/.lib.sh"
+section sensors
+for h in /sys/class/hwmon/hwmon*; do
+  [ -e "$h/name" ] || continue
+  # hwmon units: temp m°C, in mV, fan RPM
+  vals=$(for f in $h/temp*_input $h/in*_input $h/fan*_input; do [ -r "$f" ] && echo "$(basename $f _input) $(cat $f)"; done |
+    awk '{ v = $2; u = ""; if ($1 ~ /^temp/) { v = sprintf("%.0f", v / 1000); u = "°C" } else if ($1 ~ /^in/) { v = sprintf("%.2f", v / 1000); u = "V" } else u = "rpm"
+           printf "%s=%s%s ", $1, v, u }')
+  kv "$(cat $h/name)" "${vals:-(no readings)}"
+done
+for p in /sys/class/power_supply/*; do
+  [ -e "$p/type" ] || continue
+  state=$(cat $p/status 2>/dev/null || sed 's/1/online/;s/0/offline/' $p/online 2>/dev/null)
+  cap=$(cat $p/capacity 2>/dev/null); kv "$(basename $p) ($(cat $p/type))" "${cap:+$cap% }$state"
+done

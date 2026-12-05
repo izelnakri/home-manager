@@ -7,14 +7,20 @@ if not vim.loop.fs_stat(lazypath) then
 end ---@diagnostic disable-next-line: undefined-field
 vim.opt.rtp:prepend(lazypath)
 
+-- My own plugins: the local checkout while working on one, GitHub on a machine without it (a new Pi).
+local function mine(name, spec)
+  local dir = vim.fn.expand("~/Github/" .. name)
+  return vim.tbl_extend("force", vim.fn.isdirectory(dir) == 1 and { dir = dir } or { "izelnakri/" .. name }, spec)
+end
+
 require("lazy").setup({
   -- NOTE: add vim-pencil for hard/soft wrapping maybe, also goyo and limelight
   -- NOTE: opts ={} trrigger setup() call
-  {
-    dir = "~/Github/parrots-of-paradise",
+  mine("parrots-of-paradise", {
+    -- dir = "~/Github/parrots-of-paradise",
     priority = 1000,
     opts = {},
-  },
+  }),
   "numToStr/Comment.nvim",
   -- tanvirtin/vgit.nvim
 
@@ -29,9 +35,9 @@ require("lazy").setup({
   "rcarriga/nvim-notify",
   "tpope/vim-sleuth", -- Detect tabstop and shiftwidth automatically
   "tpope/vim-eunuch", -- SudoWrite & friends
-  {
+  mine("async.nvim", {
     -- "izelnakri/callback.nvim",
-    dir = "~/Github/async.nvim",
+    -- dir = "~/Github/async.nvim",
     config = function()
       -- vim.print("CALLLING CONFIG")
       -- async_it = require("async.test").async_it
@@ -52,7 +58,7 @@ require("lazy").setup({
       --   --   end)
       --   -- end
     end,
-  },
+  }),
 
   -- NOTE: Automatically add closing tags for HTML and JSX
   -- {
@@ -112,6 +118,8 @@ require("lazy").setup({
   },
   -- change_detection = { notify = false }
 }, {
+  -- Fetch a few plugins at a time, not all ~57 at once (GitHub reset connections on the Pi's Wi-Fi).
+  concurrency = vim.uv.available_parallelism() * 2,
   -- `neogit` / `gg` from a shell (pkgs/neogit.nix) only needs the git UI: skip the other ~45 plugins
   -- (LSP, DAP, completion, AI, ...) so it opens fast. A normal nvim loads everything as before.
   defaults = {

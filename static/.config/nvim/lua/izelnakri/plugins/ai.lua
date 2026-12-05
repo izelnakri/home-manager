@@ -21,7 +21,9 @@ return {
   {
     "Exafunction/codeium.nvim",
     cmd = "Codeium",
-    build = ":Codeium Auth",
+    -- Sign in once with `:Codeium Auth` (interactive): as the build step it asked during every
+    -- install, which also stalled `nvim --headless "+Lazy! sync"` on a fresh machine.
+    -- build = ":Codeium Auth",
     opts = {
       enable_chat = true,
     },
