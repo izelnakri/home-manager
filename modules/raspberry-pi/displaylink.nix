@@ -11,9 +11,14 @@ let
   cfg = config.sos.displaylink;
 in
 {
+  imports = [ ../displaylink-sandbox.nix ];
   options.sos.displaylink.enable = lib.mkEnableOption "DisplayLink (evdi + DisplayLinkManager) on the Pi";
 
   config = lib.mkIf cfg.enable {
+    # DisplayLinkManager unprivileged and without network (../displaylink-sandbox.nix). The Pi never
+    # suspends, so nothing needs its /tmp pipes from outside.
+    sos.displaylink.sandbox = lib.mkDefault true;
+
     # mkAfter: must come after the flake-wide overlay-unstable, which maps displaylink to
     # nixpkgs-unstable (cross-building that would need a second, unstable toolchain). The stable
     # definition supports aarch64-linux and shares this config's cross toolchain; since 26.11 it

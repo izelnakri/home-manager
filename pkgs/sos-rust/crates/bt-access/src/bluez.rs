@@ -296,7 +296,16 @@ pub async fn wait_for_adapter(conn: &Connection) -> anyhow::Result<OwnedObjectPa
 /// agent (a human's accept on the Pi, or the short window), so being findable is always safe.
 pub async fn open_adapter(conn: &Connection, adapter: &OwnedObjectPath, name: &str) -> anyhow::Result<()> {
     let a = Proxy::new(conn, BLUEZ, adapter.clone(), "org.bluez.Adapter1").await?;
-    a.set_property("Powered", true).await.context("power on")?;
+    // The controller (UART) takes a few seconds after the adapter appears: the first tries fail
+    // with "Busy"/"Failed" (every start on the Pi; it used to exit and come back 3 s later).
+    let mut tries = 0;
+    while let Err(e) = a.set_property("Powered", true).await {
+        tries += 1;
+        if tries >= 20 {
+            return Err(e).context("power on");
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
     a.set_property("Alias", name).await.context("set name")?;
     a.set_property("PairableTimeout", 0u32).await?;
     a.set_property("DiscoverableTimeout", 0u32).await?;

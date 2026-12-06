@@ -4,7 +4,7 @@
   inputs = {
     disko.url = "github:nix-community/disko";
     home-manager = {
-      url = "github:nix-community/home-manager/release-26.05";
+      url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -23,7 +23,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixos-hardware.url = "github:nixos/nixos-hardware";
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     # Content-aware diff viewer; `git review` (users/izelnakri) opens branch diffs in it.
     omnidiff.url = "github:ivankovic/omnidiff";
     # Disabled: a `path:` input copies the whole ~/Github/nixpkgs working tree into the
@@ -33,12 +33,12 @@
     # nixpkgs-fork.url = "path:/home/izelnakri/Github/nixpkgs";
     nixpkgs-unstable.url = "github:nixos/nixpkgs/nixpkgs-unstable";
     ragenix.url = "github:yaxitech/ragenix";
-    stylix.url = "github:danth/stylix/release-26.05";
+    stylix.url = "github:danth/stylix/release-26.11";
     xremap-flake.url = "github:xremap/nix-flake/1924f2dc1a7c219b5323050a7fb27920e3a225d4";
     intel-npu-driver.url = "github:intel/linux-npu-driver/v1.24.0"; # NOTE: v1.28 doesnt work
   };
 
-  # TODO: make mako & alacritty configured with base16 https://www.youtube.com/watch?v=jO2o0IN0LPE
+  # TODO: make alacritty configured with base16 (mako is: home/notifications.nix) https://www.youtube.com/watch?v=jO2o0IN0LPE
   outputs = inputs@{
     self, nixinate, nixpkgs, nixpkgs-unstable, nixos-hardware, nix-flatpak, home-manager, ragenix,
     hyprland, stylix, ...
@@ -51,6 +51,86 @@
       forAllSystems = f: nixpkgs.lib.genAttrs allSystems (system: f {
         pkgs = import nixpkgs { inherit system; };
       });
+      # The Pi's configuration minus its platform (used by pi4System below, and by checks.pi4-host,
+      # the same config natively in a KVM VM).
+      pi4Modules = [
+        nixos-hardware.nixosModules.raspberry-pi-4
+        # nix-flatpak.nixosModules.nix-flatpak
+        ./hosts/izels-pi4/configuration.nix
+        # The Pi's own, small Home Manager config (home/pi4.nix), built with the system.
+        home-manager.nixosModules.home-manager
+        {
+          home-manager = {
+            useGlobalPkgs = true; # the Pi's (cross) pkgs + overlays
+            useUserPackages = true;
+            # A file Home Manager now manages but that already exists (e.g. ~/.zshrc on a
+            # card flashed before) is moved aside, not a failed activation.
+            backupFileExtension = "before-home-manager";
+            extraSpecialArgs = { inherit inputs; };
+            users.izelnakri = import ./home/pi4.nix;
+          };
+        }
+      ];
+      # What the Pi actually runs on top of pi4Modules (izels-pi4, izels-pi4-image-full).
+      pi4FullModule = {
+        pi4.rootFs = "btrfs";
+        sos.displaylink.enable = true;
+        sos.streaming.sunshine.enable = true;
+        sos.streaming.moonlight.enable = true;
+        sos.gnome.enable = true; # (built natively only: modules/raspberry-pi/gnome.nix)
+        sos.stardust.enable = true; # (built natively only too)
+      };
+      # One machine (izels-pi4), built on whichever computer you have: natively on an aarch64
+      # machine (the Pi itself; packages come prebuilt from cache.nixos.org) or cross-compiled
+      # from x86_64 (the laptop; more compiles, but no ARM machine needed). Same modules either
+      # way; only nixpkgs.buildPlatform differs.
+      pi4Encrypted = disk: role: pi4System {
+        buildSystem = "aarch64-linux";
+        modules = [ pi4FullModule { pi4.bootDisk = disk; pi4.encryption = { enable = true; inherit role; }; } ]
+          ++ nixpkgs.lib.optional (role == "unlock") ./hosts/izels-pi4/unlock.nix
+          # The main system installs the unlock system built with it (it runs on that one's kernel).
+          ++ nixpkgs.lib.optional (role == "main") {
+            pi4.encryption.unlockSystem = (pi4Encrypted disk "unlock").config.system.build.toplevel;
+          };
+      };
+      pi4System = { buildSystem, modules ? [ ] }: nixpkgs.lib.nixosSystem {
+        system = "aarch64-linux";
+        modules = [
+          {
+            # nixGL.overlay dropped: redundant on NixOS (hardware.graphics provides GL
+            # from the store) and its `auto` variant pulled in builtins.currentTime,
+            # forcing --impure and defeating the flake eval cache. wrapNixGL is now a
+            # no-op passthrough (see modules/functions/wrap-nix-gl.nix). Re-add
+            # `nixGL.overlay` here (and restore the input + real wrapper) for a
+            # generic-Linux / non-NixOS host.
+            nixpkgs.hostPlatform = "aarch64-linux";
+            nixpkgs.overlays = [ overlay-unstable ]; # [ overlay-unstable nixGL.overlay ];
+          }
+        ] ++ nixpkgs.lib.optional (buildSystem != "aarch64-linux") { nixpkgs.buildPlatform = buildSystem; }
+        ++ pi4Modules ++ modules;
+        specialArgs = { inherit inputs; };
+      };
+      # SD card images (`make pi4-image*`): packages.<your system>.izels-pi4-image-*, so
+      # `nix build .#izels-pi4-image-full` builds natively on the Pi and cross on the laptop.
+      pi4ImageModules = [
+        ./modules/build-raspberry-pi-image.nix
+        "${nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64-new-kernel-no-zfs-installer.nix"
+      ];
+      pi4Images = buildSystem:
+        let image = modules: (pi4System { inherit buildSystem; modules = modules ++ pi4ImageModules; }).config.system.build.sdImage;
+        in {
+          # ext4 root: the first boot chain verified on the real Pi.
+          izels-pi4-image-ext4 = image [ { pi4.rootFs = nixpkgs.lib.mkForce "ext4"; } ]; # the host config says btrfs (the card in use)
+          # zstd btrfs root (modules/raspberry-pi/rootfs.nix).
+          izels-pi4-image-btrfs = image [ { pi4.rootFs = "btrfs"; } ];
+          # Everything, what the Pi runs: btrfs + DisplayLink + Sunshine/Moonlight
+          # (modules/raspberry-pi/streaming.nix). The image you flash.
+          izels-pi4-image-full = image [ pi4FullModule ];
+          # The same on a USB drive: the backup that boots when the SD card is out (own disk labels,
+          # scripts/pi4-usb-backup.sh).
+          izels-pi4-image-usb = image [ pi4FullModule { pi4.bootDisk = "usb"; } ];
+        };
+
       overlay-unstable = final: prev: {
         # Use the consuming host's own platform so this overlay is correct on aarch64
         # (pi4) too, instead of the hardcoded x86_64-linux `system` above.
@@ -75,7 +155,66 @@
         # };
       };
       x86Pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      # x86Pkgs + VITURE's closed SDK (XRLinuxDriver's prebuilt libglasses.so), nothing else unfree.
+      x86XrPkgs = import nixpkgs {
+        system = "x86_64-linux";
+        config.allowUnfreePredicate = p: nixpkgs.lib.getName p == "xr-linux-driver";
+      };
       armPkgs = nixpkgs.legacyPackages.aarch64-linux;
+      # The Pi's tests, the same set on either machine: natively on the Pi (aarch64, it has KVM)
+      # or on an x86_64 laptop. `make pi4-test-fast` runs them; one with
+      # `nix build .#checks.<system>.<name> -L`:
+      #   sos-rust          cargo test (unit + mock-SDK end-to-end), clippy-clean
+      #   bt-access         NixOS VM: two emulated controllers; "phone" pairs, gets trusted, logs in
+      #                     over the Bluetooth serial console; the Pi uses a phone's internet (sos-tether)
+      #   sos-dashboard     NixOS VM: the SPI-screen dashboard on the VM's framebuffer: a login and
+      #                     its last command show up (OCR), command files stay private, sandboxed
+      #   pi4-services      NixOS VM (~2 min): the Pi's services + Home Manager; no failed units,
+      #                     autologin, sd diag, Tailscale join idle, Bluetooth up
+      #   sos-hotspot       NixOS VM: two virtual radios; a "phone" joins sos-hotspot, gets DHCP,
+      #                     reaches SSH + a dev server, shows in sos-links as "hotspot"
+      #   sos-netd          NixOS VM: three radios; hotspot alongside 5 GHz Wi-Fi (shared internet),
+      #                     off on 2.4 GHz, the fallback hotspot with no network
+      #   pi4-boot-menu     NixOS VM: the boot menu on the screen (OCR); GNOME for one boot, a rollback
+      #   sos-usb-access    NixOS VM: a virtual USB cable (dummy_hcd); the "laptop" gets DHCP (no route),
+      #                     reaches SSH, and a login prompt on its ttyACM
+      #   sos-usb-tether    NixOS VM: a phone's USB tethering through the real USB stack (dummy_hcd, a CDC NCM
+      #                     gadget): NetworkManager takes it, the route goes through it, sos-uplink says so
+      #   sos-route         two VMs, three links: `izels-pi4` on the cable, then the faster radio, then DNS
+      #   sos-share         two VMs: pairing over SSH, lan-mouse on the route, audio through the firewall
+      #   sos-printing      a virtual Wi-Fi printer (ippeveprinter, mDNS): found by itself, a PDF prints driverless
+      #   sos-sync          two VMs: pair over SSH, ~/Sync both ways, pause/resume, no relays
+      #   sos-unlock        the encrypted disk: disko layout, password prompt, soft-reboot into the main system, rollback, SSH on 2222, phone over USB (adb)
+      #   sos-uboot-once    U-Boot in QEMU: "the next start from USB, once" (the menus' other-disk choice)
+      #   tailnet-sites     *.izels-pi4 names: Split DNS + Caddy, a second VM resolving through the first
+      #   sos-bt-keepalive, sos-headset   sandboxed script tests (no VM)
+      #   sos-menu          the boot menu alone in a terminal: every key, a tap, search, the count (seconds, no VM)
+      #   fp6-boot          the Fairphone 6's boot image and its flash guard, on stand-ins (no phone, no VM)
+      #   pi4-host          the real host config (what `nixos-rebuild switch --flake .#izels-pi4`
+      #                     deploys) in a VM, only the Pi platform swapped: run it before switching
+      pi4Checks = pkgs: {
+        sos-rust = pkgs.callPackage ./pkgs/sos-rust { };
+        bt-access = import ./pkgs/sos-rust/bt-access-test.nix { inherit pkgs inputs; };
+        sos-dashboard = import ./pkgs/sos-rust/sos-dashboard-test.nix { inherit pkgs; };
+        pi4-services = import ./tests/pi4-services.nix { inherit pkgs inputs; };
+        sos-hotspot = import ./tests/sos-hotspot.nix { inherit pkgs inputs; };
+        sos-netd = import ./tests/sos-netd.nix { inherit pkgs inputs; };
+        pi4-boot-menu = import ./tests/pi4-boot-menu.nix { inherit pkgs inputs; };
+        sos-usb-access = import ./tests/sos-usb-access.nix { inherit pkgs; };
+        sos-usb-tether = import ./tests/sos-usb-tether.nix { inherit pkgs; };
+        sos-route = import ./tests/sos-route.nix { inherit pkgs; };
+        sos-share = import ./tests/sos-share.nix { inherit pkgs overlay-unstable; };
+        sos-printing = import ./tests/sos-printing.nix { inherit pkgs; };
+        sos-sync = import ./tests/sos-sync.nix { inherit pkgs; };
+        sos-unlock = import ./tests/sos-unlock.nix { inherit pkgs inputs; };
+        sos-uboot-once = import ./tests/sos-uboot-once.nix { inherit pkgs; };
+        tailnet-sites = import ./tests/tailnet-sites.nix { inherit pkgs; };
+        sos-bt-keepalive = import ./tests/sos-bt-keepalive.nix { inherit pkgs; };
+        sos-headset = import ./tests/sos-headset.nix { inherit pkgs; };
+        fp6-boot = import ./tests/fp6-boot.nix { inherit pkgs; };
+        sos-menu = import ./tests/sos-menu.nix { inherit pkgs; };
+        pi4-host = import ./tests/pi4-host.nix { inherit pkgs inputs pi4Modules pi4FullModule overlay-unstable; };
+      };
     in {
       apps = nixinate.nixinate.${system} self;
 
@@ -128,14 +267,38 @@
       #   };
       # });
 
-      images = {
-        # Existing Raspberry Pi image target is intentionally retained unchanged.
-        pi4-nas = (self.nixosConfigurations.pi4-nas.extendModules {
-          modules = [
-            ./modules/build-raspberry-pi-image.nix
-            "${nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64-new-kernel-no-zfs-installer.nix"
-          ];
-        }).config.system.build.sdImage;
+      # SD card images, per build machine (pi4Images above): cross-built here on x86_64, native
+      # on aarch64 (the Pi).
+      packages.aarch64-linux = pi4Images "aarch64-linux";
+      packages.x86_64-linux = pi4Images "x86_64-linux" // {
+        # `nix run .#run-pi4 [-- --ssh izels-pi4 | --reboot | --tier uboot | --run CMD ...]`:
+        # tests the ext4 image (result-izels-pi4-ext4) in QEMU (raspi4b: real U-Boot -> extlinux
+        # -> kernel; virt: system to login + checks), or the running Pi over SSH. See
+        # scripts/run-pi4.ts / `make run-pi4`.
+        # Pinned toolchain (Deno + QEMU + tools); `deno run -A scripts/run-pi4.ts` works too.
+        run-pi4 = x86Pkgs.writeShellApplication {
+          name = "run-pi4";
+          runtimeInputs = with x86Pkgs; [ deno qemu dtc mtools util-linux openssh sshpass ];
+          # Deno runs the TypeScript directly (no build step); node: built-ins only, all I/O async.
+          text = ''exec deno run --allow-all --quiet --no-prompt ${./scripts/run-pi4.ts} "$@"'';
+        };
+
+        # Rust tools for the Pi (pkgs/sos-rust: bt-access, viture-core) and Monado with the VITURE
+        # glasses driver (pkgs/monado-viture), for x86_64 laptops too.
+        sos-rust = x86Pkgs.callPackage ./pkgs/sos-rust { };
+        monado-viture = x86XrPkgs.callPackage ./pkgs/monado-viture { };
+        xr-linux-driver = x86XrPkgs.callPackage ./pkgs/xr-linux-driver.nix { };
+      };
+
+      # Unfree allowed in the tests as on the machines (Android platform-tools: gnirehtet's adb).
+      # (Was: pi4Checks armPkgs / x86Pkgs, which refuse unfree packages.)
+      checks.aarch64-linux = pi4Checks (import nixpkgs { system = "aarch64-linux"; config.allowUnfree = true; });
+      checks.x86_64-linux = pi4Checks (import nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; }) // {
+        # NixOS VM: virtual VITURE One on USB -> Monado's VITURE builder opens it
+        monado-viture = import ./pkgs/monado-viture/test.nix {
+          pkgs = x86Pkgs;
+          monado-viture = self.packages.x86_64-linux.monado-viture;
+        };
       };
 
       nixosModules = import ./modules { lib = nixpkgs.lib; };
@@ -162,41 +325,45 @@
         };
 
         # TODO: Implement btrfs with this: https://mt-caret.github.io/blog/posts/2020-06-29-optin-state.html
-        pi4-nas = nixpkgs.lib.nixosSystem {
-          system = "aarch64-linux";
+        # The Pi (izels-pi4), built ON the Pi (no x86 machine needed):
+        #   sudo nixos-rebuild switch --flake ~/.config/home-manager#izels-pi4
+        # aarch64 packages come prebuilt from cache.nixos.org; only local customisations compile.
+        izels-pi4 = pi4System { buildSystem = "aarch64-linux"; modules = [ pi4FullModule ]; };
+        # The Pi booted from its USB copy (pi4.bootDisk = "usb"): `nixos-rebuild switch --flake .#izels-pi4-usb`.
+        izels-pi4-usb = pi4System { buildSystem = "aarch64-linux"; modules = [ pi4FullModule { pi4.bootDisk = "usb"; } ]; };
+        # The encrypted layout (modules/raspberry-pi/encryption.nix), per disk: the main system and
+        # the small one that unlocks it (`sudo make pi4-encrypt DEV=...` lays a disk out with both).
+        # nixos-rebuild on an encrypted Pi: `--flake .#izels-pi4-<sd|usb>-encrypted`.
+        izels-pi4-sd-encrypted = pi4Encrypted "sd" "main";
+        izels-pi4-sd-unlock = pi4Encrypted "sd" "unlock";
+        izels-pi4-usb-encrypted = pi4Encrypted "usb" "main";
+        izels-pi4-usb-unlock = pi4Encrypted "usb" "unlock";
+
+        # The same Pi, cross-built from an x86_64 laptop and pushed over SSH: `make pi4-deploy`
+        # (nixinate.izels-pi4-cross). Same modules as izels-pi4, so a deploy from the laptop
+        # can't drop what the Pi runs (DisplayLink, Sunshine: pi4FullModule).
+        izels-pi4-cross = pi4System {
+          buildSystem = "x86_64-linux";
           modules = [
-            ({ config, pkgs, ... }: {
-              # nixGL.overlay dropped: redundant on NixOS (hardware.graphics provides GL
-              # from the store) and its `auto` variant pulled in builtins.currentTime,
-              # forcing --impure and defeating the flake eval cache. wrapNixGL is now a
-              # no-op passthrough (see modules/functions/wrap-nix-gl.nix). Re-add
-              # `nixGL.overlay` here (and restore the input + real wrapper) for a
-              # generic-Linux / non-NixOS host.
-              nixpkgs.hostPlatform = "aarch64-linux";
-              nixpkgs.buildPlatform = "x86_64-linux";
-              nixpkgs.overlays = [ overlay-unstable ]; # [ overlay-unstable nixGL.overlay ];
-            })
-            nixos-hardware.nixosModules.raspberry-pi-4
-            # nix-flatpak.nixosModules.nix-flatpak
-            ./hosts/izels-pi4/configuration.nix
-            # home-manager.nixosModules.home-manager # commented out due to image build error from x86
+            pi4FullModule
             {
               _module.args.nixinate = {
-                host = "pi4-nas.lan";
+                # Tailscale MagicDNS name (after `tailscale up --hostname=izels-pi4` on the Pi).
+                # (Not the .local mDNS name: blocked on campus Wi-Fi; "izels-pi4.lan" works on the LAN.)
+                host = "izels-pi4";
                 sshUser = "izelnakri";
-                buildOn = "remote";
+                buildOn = "local"; # cross-build on the laptop, reusing the image's store paths; was "remote" (Pi compiles everything)
                 substituteOnTarget = true; # if buildOn is "local" then it will substitute on the target, "-s"
                 hermetic = false;
               };
             }
           ];
-          specialArgs = { inherit inputs; };
         };
-      };
 
-        # Fairphone 6 / 6+ AArch64 NixOS userspace scaffold.
-        # This is NOT yet a flashable device image: device kernel, DTBs, firmware,
-        # boot image integration and installer are tracked in hosts/fairphone-6-plus/.
+        # Fairphone 6 / 6+: its mainline kernel, firmware and boot image (modules/fairphone/fp6.nix),
+        # phase 1 (hosts/fairphone-6-plus/INSTALL.md): `fastboot boot` from RAM, root on microSD/USB.
+        # (Was: "NOT yet a flashable device image: device kernel, DTBs, firmware, boot image
+        # integration and installer are tracked in hosts/fairphone-6-plus/.")
         fairphone-6-plus = nixpkgs.lib.nixosSystem {
           system = "aarch64-linux";
           modules = [
@@ -207,9 +374,12 @@
           ];
           specialArgs = { inherit inputs; };
         };
-        homeConfigurations = {
+      };
+
+      homeConfigurations = {
         izelnakri = home-manager.lib.homeManagerConfiguration {
-          pkgs = x86Pkgs;
+          # pkgs = x86Pkgs; # (no unfree: ngrok, ... refused to evaluate)
+          pkgs = import nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; };
           modules = [
             {
               # nixGL.overlay dropped: redundant on NixOS (hardware.graphics provides GL

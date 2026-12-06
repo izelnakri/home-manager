@@ -22,6 +22,9 @@
   };
 
   xdg.configFile."ironbar".source = ../static/.config/ironbar;
+  # Below everything else for the CPU (its widget scripts inherit it): a build or a VM gets the
+  # cores first, the bar just refreshes a little later. (It took a whole core of the Pi.)
+  systemd.user.services.ironbar.Service.Nice = 10;
 
   # What the widgets and their clicks run (scripts/*.sh, config.corn):
   home.packages = with pkgs; [

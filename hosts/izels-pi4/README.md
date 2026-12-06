@@ -1,4 +1,4 @@
-# izels-pi4 (Raspberry Pi 4 Model B 8GB)
+the hotspot + remote-links indicator + SSH guessing slowed but not people (`tests/sos-hotspot.nix`), the boot menu (`tests/pi4-boot-menu.nix`: OCR, GNOME once, rollback, someone holding it over SSH, kexec into another disk), the encrypted disk (`tests/sos-unlock.nix`: disko layout, wrong/right password, kexec loaded, rollback), the dashboard (OCR), Bluetooth pairing + serial login. Not in a VM: whether the Pi's firmware allows kexec (it doesn't with 4 CPUs started: why the unlock system runs on one). |# izels-pi4 (Raspberry Pi 4 Model B 8GB)
 
 NixOS 26.11, mainline kernel 7.3.7 + mainline DTB, U-Boot → extlinux, built on the Pi itself or cross-built on x86_64.
 Verified on the real Pi: boot, HDMI console + Hyprland, Wi-Fi + internet, Bluetooth (BCM4345C0),
@@ -47,13 +47,20 @@ boot shows it on the screen, on **DisplayLink** too (else HDMI), right before th
     > 7  Hyprland            2026-12-04 10:12   running
       7  GNOME (XR: Breezy)  2026-12-04 10:12
       6  Hyprland            2026-12-02 18:40
+    sda  USB drive (encrypted): power off, SD card out, power on
 
-Up/Down + Enter; after 5 s (any key stops the count) the running one starts as usual. Another
+Up/Down + Enter; after 15 s (any key stops the count; was 60 s, which delayed every boot) the running one starts as usual; only the
+desktop waits, SSH and Tailscale are up meanwhile. Another
 entry reboots into it: an **older generation stays the default** until the next rebuild (a bad
 generation is left behind for good), **GNOME is for that boot only**. No screen: no menu, no wait.
-From SSH or any terminal (hotspot, Bluetooth, anywhere): `pi4-boot` lists them,
-`pi4-boot use 41` (from now on), `pi4-boot gnome` / `pi4-boot hyprland` (reboot into it).
-U-Boot's own menu still comes first on HDMI (5 s, number + Enter): if a generation is so broken
+From SSH or any terminal (hotspot, Bluetooth, anywhere): `ssh -t izels-pi4 pi4-boot menu` is the
+same menu (the screen's count waits while it's open; what you pick there ends the screen's),
+`pi4-boot` lists them, `pi4-boot use 41` (from now on), `pi4-boot gnome` / `pi4-boot hyprland`
+(reboot into it). **Other disks** (the USB drive while booted off the card, the card from the USB
+drive) are listed too. Starting one from here needs kexec, which needs CPUs Linux can stop
+(PSCI); the Pi 4's firmware starts them with spin-table, so here it says how to start it
+instead (`pi4-boot disk /dev/sda` once there's PSCI, e.g. TF-A as the firmware's armstub).
+U-Boot's own menu still comes first on HDMI (2 s, number + Enter): if a generation is so broken
 that Linux shows nothing, that one, or `pi4-boot use N` over SSH, gets you back.
 **GNOME** (`modules/raspberry-pi/gnome.nix`): the shell, Settings, Files, a terminal and a text
 editor, GDM's login screen, and **Breezy Desktop** (the XR desktop, below); Hyprland stays the
@@ -129,7 +136,9 @@ real Pi in seconds (from any machine with this repo).
   Log: `journalctl -u bt-autopair -f`.
 - DisplayLink (on by default): plug the adapter in any time, also while logged in; its screen
   joins the desktop (evdi + DisplayLinkManager 6.3; 6.4 needs its zip downloaded by hand, see
-  `modules/raspberry-pi/displaylink.nix`).
+  `modules/raspberry-pi/displaylink.nix`). DisplayLinkManager is closed source; here it runs as
+  its own throwaway user with no root rights, no network traffic and no access to /home, only the
+  adapter and its screen (`modules/displaylink-sandbox.nix`).
 - Diagnostics: 2 min after boot `/boot/pi4-diagnostics.txt` (FAT, readable from any card reader:
   nmcli, ip, dmesg, NetworkManager/Bluetooth journal, Hyprland log).
 
@@ -144,7 +153,7 @@ Bluetooth, `hyprctl` needs the session first: `export HYPRLAND_INSTANCE_SIGNATUR
 | No monitor | boot without HDMI | AVNC shows a 1920x1080 lock screen | `$ hyprctl monitors` should list `PI4-REMOTE`; `$ systemctl --user status wayvnc` |
 | Phone: Bluetooth console | pair izels-pi4 (SUPER+Y on the Pi, or after `bt-visible`); Serial Bluetooth Terminal | `login:` prompt, then commands + their output as plain text; M1 macro `03` = Ctrl+C | `$ journalctl -u bt-access -f` while pairing; `bt-visible` reopens the window; on the phone "forget" izels-pi4 and pair again |
 | Phone: SSH over Bluetooth | izels-pi4 → enable "Internet access"; Termux `mosh izelnakri@izels-pi4` | phone gets 10.44.0.x | `$ journalctl -u bt-pan -u bt-access`; `$ ip addr show pan0` (10.44.0.1/24) |
-| Laptop: USB-C cable | wall supply out, Pi's USB-C (power) port → laptop (it powers the Pi), `mosh izelnakri@10.45.0.1` (or `izels-pi4.local`); serial: `screen /dev/ttyACM0` | laptop gets 10.45.0.x (its internet unchanged); `login:` on the serial port | `$ systemctl status usb-gadget usb-gadget-dhcp`; `$ ip addr show usb0` (10.45.0.1/24); `cat /sys/kernel/config/usb_gadget/pi4/UDC`; a charge-only cable carries no data |
+| Laptop: USB-C cable | wall supply out, Pi's USB-C (power) port → laptop (it powers the Pi), `mosh izelnakri@10.45.0.1` (or `izels-pi4.local`); serial: `screen /dev/ttyACM0` | laptop gets 10.45.0.x (its internet unchanged); a phone as the host (Android) gets the Pi as its router and DNS (`izels-pi4` resolves, NAT to the Pi's internet); `login:` on the serial port | `$ systemctl status usb-gadget usb-gadget-dhcp`; `$ ip addr show usb0` (10.45.0.1/24); `cat /sys/kernel/config/usb_gadget/pi4/UDC`; a charge-only cable carries no data |
 | Phone / Fold / Quest: AVNC | 127.0.0.1:5900 + SSH tunnel (izels-pi4; izels-pi4.local on the same Wi-Fi without Tailscale) | lock screen → password → desktop, keyboard + touch work | SSH alone first (Termux); `$ systemctl --user status wayvnc`; a frozen picture refreshes on the next key press |
 | Wi-Fi | `$ nmcli dev wifi connect "<SSID>" --ask` | `nmcli dev` shows wlan0 connected | `$ nmcli dev wifi list`; `$ journalctl -b -u NetworkManager -u wpa_supplicant` |
 | Tailscale | `$ sudo tailscale up --hostname=izels-pi4`, open URL | `mosh izels-pi4` works from any tailnet device | `$ tailscale status`; `$ journalctl -u tailscaled` |
@@ -351,6 +360,12 @@ Tailscale relay → Bluetooth; `sos-links` shows each device's real route and ro
 itself. On any other network (shared Wi-Fi, campus, cafés) SSH takes keys only, so nobody
 there can try passwords. From your devices just use `izels-pi4` (Tailscale) or add a key
 (`ssh-copy-id izelnakri@izels-pi4`).
+Guessing is slowed per address (OpenSSH's `PerSourcePenalties`, `modules/raspberry-pi/remote.nix`):
+a failed connection adds 5 s that wear off in real time, and an address is refused only while it
+owes more than 60 s (at most 10 min). A person retyping a wrong password, however many times, is
+never blocked; a script firing attempts in parallel is held to ~3 guesses per 5 s. Tailscale
+devices are never slowed. (`tests/sos-hotspot.nix`: 21 wrong then the right one gets in; a burst
+is refused.)
 
 **Routes, fastest first.** Every device picks one; the Pi's screen and `sos-links` show which:
 
@@ -597,6 +612,48 @@ Nothing pairs without a code after boot; during a `bt-visible` window anyone nea
 (they'd still face the password): change `sos.password` (passwords.nix).
 `bluetoothctl remove <MAC>` revokes a device. Logs: `journalctl -u bt-access -f`.
 
+## A phone on a plain USB cable: SSH with no network (adb)
+
+`modules/raspberry-pi/phone-ssh.nix` (`sos.usb.phoneSsh`, on on the Pi). An Android phone,
+with **USB debugging** on, goes into one of the Pi's **USB-A** ports with a USB-C-to-A cable
+(the Pi's USB-C port is its power input). The phone asks **"Allow USB debugging?"**: tap Allow
+(and "Always allow from this computer"). Then in Termux:
+
+    ssh -p 2222 izelnakri@localhost     # the main system
+    ssh -p 2222 unlock@localhost        # while it waits for the disk password
+
+The Pi asks the phone (`adb reverse`) to pass its own `localhost:2222` to the Pi's SSH over the
+cable, so no tethering, Wi-Fi or Bluetooth is involved. adb lets the Pi drive the phone, not
+the phone the Pi, and the Pi uses it for that one forward only; its adb server (localhost:5037)
+answers only root and the `adbusers` group (you), no other account or service. The main system keeps its adb
+key on the encrypted disk (the phone asks once); the unlock system's is in RAM, new each start
+(its partition isn't encrypted), so the phone asks each time. `journalctl -u sos-phone-ssh`
+says what it sees: every USB device on the Pi ("USB 1-1.3: SAMSUNG SAMSUNG_Android (04e8:6860),
+USB debugging on"), then "tap Allow", "in Termux, ssh -p 2222 ...". No line for the phone, and
+after a minute "no phone with USB debugging on USB yet": the Pi's USB never saw it, so its
+cable or adapter carries power only. It needs one that tells the phone it's on a computer
+(USB-C's CC resistor): a USB-C-to-A data cable does; a C-female-to-A-male adapter (BitBox02's,
+rounds 3–5 with two phones) passed power only: both phones charged, the Pi saw nothing (the
+hub port: "not attached").
+
+**Internet both ways on the same cable.** The phone online through the Pi: once its USB
+debugging is allowed, the Pi installs gnirehtet's app on it and starts it (`sos.usb.phoneSsh.internet`,
+on); the phone asks once to allow its VPN, then its traffic goes through the Pi's connection
+(a relay on the Pi, `sos-phone-internet`). The Pi online through the phone: turn on **USB
+tethering** on the phone; NetworkManager takes that network by itself.
+**The cable:** a one-piece USB-A-to-USB-C cable. An adapter with a USB-C *socket* on a USB-A plug
+(any C-to-C cable through it) can't tell the phone it's on a computer (no USB-C pull-up
+resistor): the phone charges, the Pi sees no device at all.
+
+**By name on any link** (`hosts/izels-pi4/termux-ssh-config`, once in Termux):
+
+    mkdir -p ~/.ssh && curl -fsSL https://raw.githubusercontent.com/izelnakri/home-manager/pi4-reliable-boot/hosts/izels-pi4/termux-ssh-config >> ~/.ssh/config
+
+Then `ssh izels-pi4` and `ssh -p 2222 unlock@izels-pi4` try the Pi's own links first (the
+cable's localhost, Bluetooth 10.44.0.1, hotspot 10.42.4.1, USB-C 10.45.0.1; 1 s each), else
+the name as the phone resolves it. Needed because the phone asks its main network (or
+Tailscale, which knows only the main system) for names, never the Pi's Bluetooth network.
+
 ## Tethering: internet between the Pi and a phone, either way
 
 - **The phone on the Pi's internet:** the phone's Bluetooth settings → izels-pi4 → ⚙ → turn on
@@ -666,27 +723,103 @@ Declared once in `sos.disk` (`modules/disk.nix`, [disko](https://github.com/nix-
 the same declaration partitions + formats the disk and gives NixOS its mounts; it's device-
 agnostic (a phone: `table = false`, one existing partition such as `userdata` becomes LUKS2 → btrfs).
 
+- **Online before unlocking:** your saved Wi-Fi networks are copied to the unlock system at
+  every boot of the main system and whenever you add or forget one (`sos-unlock-wifi`), so it
+  joins them and shares that internet on the hotspot, Bluetooth and USB-C. Their passwords are
+  on its unencrypted partition (your choice, round 7); nothing else is.
 - **Booting:** the unlock system comes up in seconds and asks for the disk password (your one
   password, `sos.password`) everywhere at once: full-screen on the screen in use (DisplayLink,
   else HDMI; Bluetooth keyboards work, their bonds are copied), the serial consoles (USB-C
   cable: `screen /dev/ttyACM0`), and over SSH from any network it's on (hotspot, Wi-Fi, USB-C,
   Bluetooth): `ssh -p 2222 unlock@izels-pi4`, Enter at the login prompt (no login password; the
-  disk password is the check, its host key is its own). The first right password opens the disk
-  and starts the main system with kexec: no second firmware boot, ~10 s more than before. The
-  key goes with it in memory only.
-- **Generations, boot menu:** as before (`pi4-boot`, the menu on the screens); they live in
-  `/boot/main`, the unlock system starts the one chosen there.
+  disk password is the check, its host key is its own). **From a phone on a plain USB cable**
+  (USB-C-to-A, into a Pi USB-A port; USB debugging on): tap Allow on "Allow USB debugging?", then
+  in Termux `ssh -p 2222 unlock@localhost` (`modules/raspberry-pi/phone-ssh.nix`, below). The
+  first right password opens the disk and hands over with systemd's **soft-reboot**: the main
+  system's activation runs in its root, then systemd stops the unlock system and starts the
+  main one on the same running kernel. No firmware, kernel or initrd start again (screens, USB
+  and Bluetooth carry on), and the disk stays open in the kernel: the key goes nowhere. Both
+  systems need the same kernel, so both update paths install them together. A generation built
+  for another kernel never starts (its modules, the firewall's among them, wouldn't load): the
+  prompt takes the newest one that matches, or starts none and says how to update (the prompt
+  says which). What the unlock system's accounts could leave in RAM (`/dev/shm`, their files in
+  `/run`) is removed before anything of the main system starts (`sos-unlock-leftovers`). The
+  devices stay plugged in through the hand-over, so udev doesn't add them again, and the services
+  their arrival starts (DisplayLink's manager, the MHS dashboard, printers) are started by
+  `sos-unlock-devices` instead, before the boot menu (round 5: no external screen without it).
+  **Bluetooth at the prompt:** nobody can accept a pairing on a locked Pi, so there any phone
+  pairs (one tap on the phone) and any keyboard or mouse in pairing mode is paired and
+  connected by itself (`sos.bluetooth.access.openPairing`, on by default in any unlock system; with no `autoPair` list too). Keys
+  go both ways: rebuilding copies the main system's bonds to the unlock system (your keyboards
+  connect at the prompt), and a device paired at the prompt is handed to the main system with
+  the disk (a keyboard keeps only its newest key). (Was: kexec into the main system's kernel. On the Pi that kernel
+  died every time before logging anything, also on one CPU: rounds 1-3. soft-reboot is plain
+  systemd, the same on ARM and x86: no firmware, CPU-start or kexec quirks involved.)
+- **Generations, boot menu:** the menu is the prompt's, right after the password, wherever it was
+  typed (the screen, an SSH session): every generation in `/boot/main` (Hyprland and GNOME
+  each), newest first, the one that would start marked, then the other disks; 40 s
+  (`pi4.encryption.menuTimeout`), any key waits; Up/Down or j/k + Enter, its number, or a
+  tap/click on it (foot on the screen and Termux send taps as mouse reports). A pick is for this
+  start only (the default and the rollback count stay as they are). `pi4-boot` (list, pick the
+  next start) works as before; the on-screen menu after the hand-over is off here (a pick there
+  would need the password again). (Was: that menu, round 6: it waited 2 minutes for a screen
+  and held the desktop back.)
+  - **One menu, everywhere** (`modules/raspberry-pi/sos-menu.bash`: this one and `pi4-boot`'s, on
+    the screen and over SSH): Up/Down or j/k, PgUp/PgDn, Home/End, Enter or Space, its number
+    (two digits typed together); a tap or click picks, the wheel moves (foot turns taps into
+    clicks, Termux sends them). Sized to the terminal, again when it changes (a phone turned):
+    lines cut to the width, never wrapped (a tap lands on what it shows), a spare line between
+    items when they fit (a bigger target for a finger), else a window that follows the
+    selection with where it is (3/19). One look: a bold cyan title over a dim rule, the selection black on cyan,
+    the marked one's star green, what can't be picked dim, notes yellow. (Was: two menus, keys
+    only in `pi4-boot`'s.)
+  - **A generation built for another kernel** (the hand-over keeps the running kernel; kexec
+    died on the Pi 4, rounds 1-3): asked how. *Now, on this kernel*: this kernel's drivers are
+    mounted where its own would be (from the disk's store, where the newest generation keeps
+    them; nothing on the disk changes), the password once. *Restart with its own kernel*: this
+    unlock system's entry with that kernel (it keeps its last 3) and that generation become the
+    defaults, a restart, the password again: a kernel rollback (back: the same way, or the next
+    `nixos-rebuild`). (Was: shown, not picked.)
+  - **Another disk** (`sos-boot-disk`): which disk starts is the Pi firmware's choice (the SD
+    card when one is in), so the menu restarts into the other one, once: the SD card, a plain
+    restart; the USB drive while the SD card is in, a request (`sos-next.txt` on the SD card)
+    that the SD card's U-Boot reads before booting and empties right away, so the start after
+    is the SD card again, also if that one fails (`modules/raspberry-pi/uboot-once.nix`;
+    checks.sos-uboot-once runs it in QEMU). Needs the SD card's system from this branch (its
+    U-Boot); an older one is said, with "power off, SD card out" instead. `pi4-boot` on the SD
+    card's system restarts into the USB drive the same way. (Was: "power off, SD card out,
+    power on", only shown.)
+- **Devices after the hand-over:** added again (udev's coldplug, `sos-unlock-devices`): owners
+  and groups by this system's numbers (each system numbers its own groups: round 6's dock kept
+  the unlock system's, DisplayLink couldn't open it), and the services devices start.
+  `journalctl -u dlm-check`: DisplayLink's screen and when, or why none (it fixes a dock its
+  group can't open, then restarts the manager once).
 - **Automatic rollback:** a new generation marks itself good after 2 minutes up. One that
-  didn't make it twice (a hang ends in the hardware watchdog, a kernel panic reboots after 10 s)
-  is replaced by the last good one, which becomes the default again; a notification says so.
+  didn't make it twice (a hang ends in the hardware watchdog, a kernel panic reboots after 10 s,
+  an activation that didn't get far restarts) is replaced by the last good one, which becomes
+  the default again; a notification says so. (Was also: safe mode, one CPU after a failed
+  start, and the watchdog kept running through the kexec; neither is needed without kexec.)
+- **Crash log** (`modules/raspberry-pi/crash-log.nix`, every Pi system): the kernel's messages
+  are kept in 2 MiB of reserved RAM (pstore/ramoops), which survives a reset but not a power
+  cut. After a panic or a watchdog reset the next boot saves them in
+  `/var/lib/systemd/pstore`; `sudo sos-crash-log` prints the newest. (Added for the USB drive's
+  first hand-over, which died on the Pi before writing anything.)
+- **Who logs in to the unlock system:** `unlock`, whose shell is the prompt, with no password
+  (the disk password is the check). Anyone else needs an SSH key: the login password may be
+  public, and this is where the disk password is typed.
 - **Setting it up:** from the running Pi, `sudo make pi4-encrypt DEV=/dev/sda` (the USB drive) or
   `sudo make pi4-encrypt DEV=/dev/mmcblk0 DISK=sd` (the card, with the Pi booted off the USB
   drive). It erases the disk (asks first), asks for the password twice, builds both systems
   for that disk, copies the identity and `/home`, and prints a **recovery key**: a second way
   in if the password is lost. Write it down, keep it apart from the Pi.
-- **Rebuilding:** `sudo nixos-rebuild switch --flake .#izels-pi4-usb-encrypted` (`-sd-encrypted`
-  on the card). The unlock system rarely changes; `make pi4-encrypt` again refreshes it (and
-  everything else).
+- **Rebuilding:** booted from it, `sudo nixos-rebuild boot --flake .#izels-pi4-usb-encrypted`
+  (`-sd-encrypted` on the card) installs the main system **and the unlock system built with it**
+  (`sos-unlock-install`, run where the boot entries are written: the main system runs on the
+  unlock system's kernel, so the two never drift apart; its older generations but two are
+  removed first, the partition is small). From the other disk, `sudo make
+  pi4-encrypt-update DEV=/dev/sda` (`DEV=/dev/mmcblk0 DISK=sd` for the card) installs both
+  systems as new generations, keeping everything on the disk (the password once,
+  `scripts/pi4-encrypt-update.sh`).
 - **Changing the password:** `sudo cryptsetup luksChangeKey /dev/disk/by-label/CRYPT_SD` (or
   `CRYPT_USB`); keep it the same as `sos.password`.
 
@@ -768,10 +901,42 @@ The key is readable on the card between flashing and the first boot (minutes); k
 with you until then. On the LAN without Tailscale: `mosh izelnakri@izels-pi4.local`.
 FOSS control server later: Headscale (same client, `--login-server`).
 
+## Router
+
+What the Pi does that a travel router (OpenWRT, GL.iNet) does: shares whichever internet it has
+(Wi-Fi, Ethernet, a phone over USB or Bluetooth) on its own hotspot, USB-C and Bluetooth, with
+NAT, DHCP and DNS; fails over between uplinks (`sos-uplink`, `sos-netd`); runs its hotspot
+alongside 5 GHz Wi-Fi at 80 MHz; Tailscale for getting in from anywhere.
+
+`modules/raspberry-pi/router.nix` adds OpenWRT's defaults: MSS clamping (big downloads through a
+phone's tethering no longer stall), BBR for the Pi's own uploads, packet work spread over all 4
+cores (RPS), a 10,000-name DNS cache, traffic history (`vnstat -d`, `-m`, `-h`), and
+`sos.router.blockAds` (off): StevenBlack's ad/tracker list for the devices on its networks.
+`tests/sos-hotspot.nix` checks them.
+
+Not done yet, roughly in order of value:
+- **Guest isolation.** The hotspot's password is public, and devices on it reach the network the Pi
+  is on (your home LAN, its router's admin page). Block forwarding to private addresses from the
+  hotspot (Tailscale still works), and optionally devices on it from each other (`ap_isolate`).
+- **Captive portals.** On hotel or train Wi-Fi the Pi can't log in by itself and its devices see
+  nothing. `sos-uplink` could tell a portal from no internet and open its page on a screen.
+- **IPv6 for its devices.** They only get IPv4 today (NAT66 or prefix delegation).
+- **Smart queueing (CAKE).** Low latency under load, but it needs the uplink's speed, which changes
+  with the network (cake-autorate measures it).
+- **Encrypted DNS upstream** (DoT/DoH), and the uplink's own DNS where outside DNS is blocked.
+- **Tailscale exit node and subnet router.** Your phone browses through the Pi; tailnet devices
+  reach the hotspot's devices.
+- **Hardware watchdog.** A hung Pi restarts by itself; with the encrypted disk it then waits at
+  the unlock prompt (over SSH too).
+- **Smaller ones:** per-device traffic (nlbwmon-like), static DHCP leases, WPA3 on the hotspot (if
+  the chip's firmware supports it as an access point), a MAC per network for the uplink, UPnP
+  (off on OpenWRT too: a security trade-off), nftables flow offloading (less CPU per packet).
+
 ## Testing: fastest first
 
 | Tier | Command | Time | Catches |
 |---|---|---|---|
+| 0. quick | `make pi4-test-quick` | ~1 min, no VM | The boot menu alone in a terminal (`tests/sos-menu.nix`: every key incl. vim's, search, taps and the page buttons, the wheel, Ctrl+C, keys typed before it's up, the count's real length), the Fairphone's boot image and flash guard (`tests/fp6-boot.nix`), the Bluetooth and headset scripts. Run it first while changing any of those. |
 | 1. fast | `make pi4-test-fast` | ~2 min cold, seconds cached | Rust unit tests; native KVM NixOS VMs: **the real host config** (`tests/pi4-host.nix`: `hosts/izels-pi4` + Home Manager + the full image's options, only the Pi platform swapped for x86: boots with no failed unit, autologin, Bluetooth with the host's device list, host commands run), the services in isolation (`tests/pi4-services.nix`), the hotspot + remote-links indicator (`tests/sos-hotspot.nix`), the dashboard (OCR), Bluetooth pairing + serial login. |
 | 2. image | `make pi4-verify` | tier 1 + image build + seconds, or + ~15 min | Builds the image you flash, runs its static checks (partitions, firmware, U-Boot, DTB overlays, the bt-autopair logic against a fake `bluetoothctl`: seconds), then boots it in emulated aarch64 QEMU **only if its boot chain changed** since the last emulated boot that passed (`.pi4-verified-boot`). `make pi4-verify FULL=1` always boots. |
 | 3. real Pi | `make pi4-deploy` then `make run-pi4 ARGS="--ssh izels-pi4"` | minutes + seconds | Real hardware: HDMI, Wi-Fi, 8 GB, peripherals. Needs Tailscale (or `--ssh izels-pi4.local`). |
@@ -779,7 +944,14 @@ FOSS control server later: Headscale (same client, `--login-server`).
 While working on one thing: `make pi4-test T="sos-netd sos-hotspot"` runs only those (passing tests
 are cached by Nix, so unchanged ones never rerun), and `make pi4-test-vm T=sos-netd` keeps the test's
 VM up for poking at it interactively. `make pi4-test-fast` before a switch. On the Pi the VMs run one
-at a time (`--max-jobs 1`: they take 1-4 GB each).
+at a time (`--max-jobs 1`: they take 1-4 GB each). A second `make pi4-test*` waits for the first (a lock:
+two at once loaded the Pi so a VM couldn't boot in time).
+
+**Limits** (`tests/lib/limits.py`, in every VM test): 8 min for a unit, 5 for any other wait, 10 for one
+command, and a whole-test limit of about twice a passing run (`globalTimeout` in each test). A stuck
+step fails in minutes, with what it saw (a boot-menu hang once ran 75 min). Per call: `timeout=`;
+for the rest of a test: `sos_limits(timeout=60)`, `sos_limits(laptop, timeout=60)` or
+`sos_limits(wait_for_unit=900)`.
 
 **TODO (later): CI + a binary cache, so the Pi downloads instead of compiling.** Today everything
 that isn't on cache.nixos.org (the kernel, the Rust tools, patched packages, test VMs) compiles on

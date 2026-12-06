@@ -60,7 +60,11 @@ in {
           mkdir functions/ncm.usb0 functions/acm.usb0
           id=$(sha256sum /etc/machine-id | head -c 10 | sed 's/../:&/g')
           echo "02$id" > functions/ncm.usb0/dev_addr  # the Pi's end
-          echo "06$id" > functions/ncm.usb0/host_addr # the laptop's end
+          # The other end (laptop, phone): a universally administered address (first byte 0c: bits
+          # 0 and 1 clear). With a locally administered one (06, as before) the host's cdc_ncm names
+          # the link usb0, not eth0, and Android only manages eth*: a phone ignored the cable.
+          # echo "06$id" > functions/ncm.usb0/host_addr # the laptop's end
+          echo "0c$id" > functions/ncm.usb0/host_addr
           ln -s ${g}/functions/ncm.usb0 ${g}/functions/acm.usb0 configs/c.1/
         }
         cat ${g}/UDC | grep -q . || echo "$udc" > ${g}/UDC
@@ -79,7 +83,7 @@ in {
     # (By driver, not name: a phone on the USB-A ports is usb0 too until udev renames it.)
     networking.networkmanager.unmanaged = [ "driver:g_ether" ];
 
-    # DHCP for the laptop: an address only (no router, no DNS: its own internet stays its own).
+    # DHCP + DNS on the cable: a laptop gets an address only, a phone the Pi as its way out (below).
     systemd.services.usb-gadget-dhcp = {
       description = "DHCP for a laptop on the USB-C cable";
       after = [ "usb-gadget.service" ];
@@ -88,9 +92,17 @@ in {
       serviceConfig = {
         ExecStart = lib.escapeShellArgs [
           "${pkgs.dnsmasq}/bin/dnsmasq" "--keep-in-foreground" "--conf-file=/dev/null"
-          "--interface=usb0" "--bind-dynamic" "--except-interface=lo" "--port=0"
+          # A laptop: an address only (its own internet stays its own). A phone (Android's DHCP
+          # client says "android-dhcp-..."): the Pi as its router and DNS, so it reaches the
+          # internet through the Pi (NAT, below) and izels-pi4 resolves to the cable's end.
+          # (Was: "--port=0", no DNS; no router or DNS for anyone.)
+          "--interface=usb0" "--bind-dynamic" "--except-interface=lo"
+          "--no-hosts" "--no-resolv" "--server=9.9.9.9" "--server=1.1.1.1"
+          "--address=/${config.networking.hostName}/${cfg.address}"
           "--dhcp-range=${net}.10,${net}.50,255.255.255.0,12h"
-          "--dhcp-option=option:router" "--dhcp-option=option:dns-server"
+          "--dhcp-vendorclass=set:phone,android-dhcp"
+          "--dhcp-option=tag:phone,option:router,${cfg.address}" "--dhcp-option=tag:phone,option:dns-server,${cfg.address}"
+          "--dhcp-option=tag:!phone,option:router" "--dhcp-option=tag:!phone,option:dns-server"
           "--dhcp-leasefile=/run/usb-gadget-dhcp/leases"
         ];
         RuntimeDirectory = "usb-gadget-dhcp";
@@ -98,7 +110,15 @@ in {
         RestartSec = 3;
       };
     };
-    networking.firewall.interfaces.usb0.allowedUDPPorts = [ 67 ]; # DHCP (SSH is open already)
+    # networking.firewall.interfaces.usb0.allowedUDPPorts = [ 67 ]; # DHCP (SSH is open already)
+    networking.firewall.interfaces.usb0.allowedUDPPorts = [ 53 67 ]; # DNS, DHCP (SSH is open already)
+    networking.firewall.interfaces.usb0.allowedTCPPorts = [ 53 ];
+    # A phone on the cable reaches the internet through whatever the Pi uses, as the hotspot's
+    # and Bluetooth's devices do (without it Android counts the link as useless).
+    networking.nat = {
+      enable = true;
+      internalInterfaces = [ "usb0" ];
+    };
 
     # The serial login: the stock serial-getty@ttyGS0 (NixOS's template, its agetty), started by the
     # script above once bound (/dev/ttyGS0 exists only then). Not a drop-in for the instance: its

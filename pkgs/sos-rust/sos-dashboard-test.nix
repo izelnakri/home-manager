@@ -26,7 +26,9 @@ pkgs.testers.runNixOSTest {
     boot.kernelParams = [ "quiet" "vt.global_cursor_default=0" ];
   };
 
+  globalTimeout = 1200; # the whole test, about twice a passing run (round 11; the default: 1 h)
   testScript = ''
+    ${builtins.readFile ../../tests/lib/limits.py}
     machine.wait_for_unit("sos-dashboard.service")
     machine.wait_until_succeeds("journalctl -u sos-dashboard | grep -q 'framebuffer'", timeout=60)
 

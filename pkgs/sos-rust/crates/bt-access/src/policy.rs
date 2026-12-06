@@ -109,6 +109,18 @@ mod tests {
     }
 
     #[test]
+    fn open_pairing_is_a_window_that_stays_open() {
+        // sos.bluetooth.access.openPairing (the unlock system): --window 3153600000 (100 years).
+        let t0 = Instant::now();
+        let w = Window::open_at(t0, Duration::from_secs(3_153_600_000));
+        assert!(w.is_open(t0 + Duration::from_secs(10 * 365 * 24 * 3600)));
+        let any_phone = dev(false, false);
+        assert_eq!(decide(Request::Confirm, w.is_open(t0), false, any_phone), Decision::Accept);
+        assert_eq!(decide(Request::Pair, w.is_open(t0), false, any_phone), Decision::Accept);
+        assert!(should_trust(w.is_open(t0), false, dev(true, false)));
+    }
+
+    #[test]
     fn phones_pair_any_time_once_a_human_accepts() {
         // Window closed: ask, then accept only after the human said yes.
         assert_eq!(decide(Request::Confirm, false, false, dev(false, false)), Decision::AskHuman);

@@ -101,13 +101,13 @@ in
         wants = [ "tailscaled.service" ];
         wantedBy = [ "multi-user.target" ];
         path = [ config.services.tailscale.package ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-        };
+        # In the background (round 11): as a oneshot, the boot (multi-user.target) waited for it, up to
+        # 5 min offline or before Tailscale is logged in, and forever in pi4-host's VM (no tailnet).
+        # Was: Type = "oneshot"; RemainAfterExit = true;
+        serviceConfig.Type = "simple";
         script = ''
           for _ in $(seq 60); do tailscale status --peers=false >/dev/null 2>&1 && break; sleep 5; done
-          tailscale serve --bg --https=443 https+insecure://localhost:${toString (port + 1)} ||
+          timeout 60 tailscale serve --bg --https=443 https+insecure://localhost:${toString (port + 1)} ||
             echo "not served yet: enable HTTPS certificates in the Tailscale admin console (DNS page)"
         '';
       };

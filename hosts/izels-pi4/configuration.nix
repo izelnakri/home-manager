@@ -12,6 +12,7 @@
     ../../modules/raspberry-pi/xr-glasses.nix # sos.xrGlasses: VITURE One display + head tracking
     ../../modules/raspberry-pi/bt-access.nix # sos.bluetooth.access: phone pairing, serial console, SSH over Bluetooth
     ../../modules/raspberry-pi/usb-access.nix # sos.usb.access: SSH + serial console over the USB-C cable
+    ../../modules/raspberry-pi/phone-ssh.nix # sos.usb.phoneSsh: SSH from a phone on a plain USB cable (adb)
     ../../modules/sos-route.nix # sos.route: peer names on their fastest link (`sos-route`)
     ../../modules/sos-share.nix # sos.share: keyboard + mouse and audio with the Omnibook (`sos-share`)
     ../../modules/printing.nix # sos.printing: any printer, by cable or wirelessly
@@ -23,13 +24,16 @@
     ../../modules/raspberry-pi/gnome.nix # sos.gnome.enable: GNOME as a second boot menu entry
     ../../modules/raspberry-pi/stardust.nix # sos.stardust.enable: Stardust XR, the 3D desktop (xr-stardust)
     ../../modules/raspberry-pi/boot-menu.nix # pi4.bootMenu.enable: the boot menu on every screen, DisplayLink too
+    ../../modules/raspberry-pi/boot-disk.nix # sos-boot-disk: the next start from another disk, once (U-Boot)
     # (No CPU throttling module: the firmware already throttles from 80-85 °C under mainline too;
     # measured 1.1-1.2 GHz real at 84-85 °C while the kernel shows 1800 MHz. A kernel trip at 80 °C
     # would only lower the hot clock further. Faster builds when hot: a heatsink + fan.)
     ../../modules/raspberry-pi/passwords.nix # sos.password: the one password (login, sudo, root, disk, ...)
     ../../modules/raspberry-pi/mhs-screen.nix # pi4.screen: MHS SPI screen + sos-dashboard dashboard
+    ../../modules/raspberry-pi/crash-log.nix # the kernel log kept through a reset (pstore): sos-crash-log
     ../../modules/raspberry-pi/tailscale-join.nix # Tailscale, joining by itself with a key from pi4-flash
     ../../modules/raspberry-pi/remote.nix # sos-hotspot, sos-links, mosh, tailnet dev servers
+    ../../modules/raspberry-pi/router.nix # MSS clamping, BBR, RPS, DNS cache, vnstat, sos.router.blockAds
     ../../modules/raspberry-pi/xremap.nix # sos.xremap: the omnibook's key remaps (CapsLock = Esc/Ctrl, ...)
     ../../modules/android.nix # scrcpy + adb: mirror/control a USB-connected phone or Quest
     ../../modules/raspberry-pi/dashboard-web.nix # the dashboard in any browser: http://izels-pi4:8090/
@@ -52,7 +56,16 @@
     max-jobs = lib.mkDefault 1;
     cores = lib.mkDefault 4;
     trusted-users = [ "root" "@wheel" ];
+    # The compiler cache, visible inside the build sandbox (below).
+    extra-sandbox-paths = [ config.programs.ccache.cacheDir ];
   };
+  # A compiler cache for the long builds (the Fairphone kernel: ~2 h): Nix keeps nothing of a
+  # failed build, ccache keeps each compiled file, so a retry, a config change or the next version
+  # recompiles only what changed. Opt-in per package (pkgs/fairphone-fp6/kernel.nix: used only
+  # where the directory is there and writable, else it compiles as before; its 8 GB limit is set
+  # there, as the sandbox has its own /etc).
+  # `nix-ccache --show-stats` shows its hits, `nix-ccache --clear` empties it.
+  programs.ccache.enable = true;
 
   # Running out of memory must cost one program, never the whole Pi: 8 GB and no swap froze it
   # solid (several test VMs + builds at once; no OOM kill came, the kernel thrashed instead).
@@ -287,8 +300,19 @@
             # `make pi4-vm-test`). Kconfig would default to "-lb", but buildUBoot
             # appends extraConfig after the defconfig already set "bootflow scan".
             CONFIG_BOOTCOMMAND="bootflow scan -lb"
+            # No "Hit any key to stop autoboot" wait (2 s on every boot, on a screen that's only
+            # HDMI's): it still checks for a key once, and its menu (the generations, 2 s) stays.
+            CONFIG_BOOTDELAY=0
             # CONFIG_BOOTMETH_EFI_BOOTMGR is not set
             # CONFIG_BOOTMETH_EFILOADER is not set
+            # The next start from another disk, once (the boot menus' disk choice): read from
+            # the SD card before booting (modules/raspberry-pi/uboot-once.nix; QEMU test:
+            # checks.sos-uboot-once). The board's own preboot ("pci enum; usb start;") first.
+            CONFIG_CMD_FAT=y
+            CONFIG_FAT_WRITE=y
+            CONFIG_CMD_FS_GENERIC=y
+            CONFIG_USE_PREBOOT=y
+            CONFIG_PREBOOT="${import ../../modules/raspberry-pi/uboot-once.nix { }}"
           '';
         };
       };
@@ -303,6 +327,10 @@
     # configtxt.deviceTreeOverlays.all = lib.mkForce [
     #   { vc4-kms-v3d.noaudio = true; }
     # ];
+    # Two firmware defaults that only cost time: its 1 s wait before loading U-Boot, and the
+    # rainbow splash. (No overclocking or turbo: on a phone's or a weak supply it's undervolted
+    # already.)
+    configtxt.settings.all = { boot_delay = 0; disable_splash = 1; };
   };
 
   boot = {
@@ -314,10 +342,11 @@
     loader = {
       # The boot menu: U-Boot lists the newest generation ("NixOS - Default") and the older ones,
       # each also as "-gnome" (modules/raspberry-pi/gnome.nix), on HDMI and the serial console;
-      # pick one with the number keys + Enter on a USB keyboard, or it boots the newest after 5 s.
+      # pick one with the number keys + Enter on a USB keyboard, or it boots the newest after 2 s
+      # (was 5: unseen on DisplayLink, 3 s added to every boot; press a number key while it powers on).
       # (Not on DisplayLink screens: they only work once Linux runs; Linux shows the same menu
       # there right after, modules/raspberry-pi/boot-menu.nix. README "Boot menu".)
-      timeout = 5;
+      timeout = 2;
       grub.enable = false;
       generic-extlinux-compatible = {
         enable = true;
@@ -364,11 +393,15 @@
       ssid=$(cut -d: -f5- <<<"''${nets[$((n - 1))]}")
       nmcli --ask dev wifi connect "$ssid" && echo "connected; remembered for next time" && sleep 2 && now
     '')
+    bluez # bluetoothctl
+    iw # `iw reg get`: the Wi-Fi country (wifi-country)
+    zsh
+  ] ++ lib.optionals (!(config.pi4.encryption.enable && config.pi4.encryption.role == "unlock")) [
+    # The desktop's tools: not in the unlock system (its partition: 4 GiB, two generations; git
+    # alone brought 210 MB with Python and Perl).
     alacritty # terminal (as on the omnibook; runs herdr: home/pi4.nix). Was foot (lighter).
     # foot # terminal (Wayland-native, light: good fit for the Pi 4 GPU)
     tmux
-    bluez # bluetoothctl
-    iw # `iw reg get`: the Wi-Fi country (wifi-country)
     libarchive
     gnumake
     vim
@@ -376,7 +409,6 @@
     bat
     htop
     fastfetch
-    zsh
   ];
 
   # The time zone of wherever the Pi is (it travels): tzupdate asks a geolocation service for the
@@ -440,11 +472,7 @@
     # "Incorrect password" on the real Pi.) Was:
     # hashedPassword = "$6$Pi4nasSaltFixed1$cNl/40c57yX6T.sRmrTRYb/CNtsZxkwMzRb0viidPoYmLsK10iDk1xOZTYKjkYfDAvUVvK6htONWN.1VVYIGt1";
     shell = pkgs.zsh;
-    openssh.authorizedKeys.keys = [
-      "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDP2YFXzWEAwbYvefJzHNw1yu6Z0ZgiBCBFA1pJQ5ajrK18auaOlvCZ6Jqvn/91/Erl6qxc2bHKYNfHPa8YL0U07dZYvEKZ4pqxcpC1aLX29vVTuBQL/e8JenpKtLm6E+/e6x8NKoTb1teADsY/0thZBZSpTWt5q+GeTAkOVYtIFqew5Q7V0pwk+liV6FGHv7XOiGwtG06+KrD1hOwBJIlsMBOPoeye88aKDYnZ864xDCzrOjBALeRCnfXc8RIvCzbMKL78kdsbiowQyPZrc6zPXK1xx0KUNSAeNY6u5U0C6SFf7VikPkNaW7q/YjbbxwSA9ejvAaPcl2TOZnVIh8XaBwCP6jxW9EFljCqwIgjnnk4xE0vIITgZtwff+lTJQ12SqMXBwlD4CpLTo2G9ecUbXgJ6hjt8hsrYyhP+JiGXV45bMOmAVDRcICcCLMfFQQp96RjRGIylXhpUJxjt4AA1K4Op0v5ugxCry5b4mkc7VNMQl1cRCCkj9WE1wCk/qrs= izelnakri@x1-carbon"
-      # omnibook (this laptop): key auth for `make pi4-deploy` / `make run-pi4 ARGS=--ssh ...`
-      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJwZQqINIghrteWbhRl9RtHimKF27o24AuJAbEnAuMgf contact@izelnakri.com"
-    ];
+    openssh.authorizedKeys.keys = import ../../modules/ssh-keys.nix; # (shared with the Fairphone)
   };
 
   # Root: the same password (modules/raspberry-pi/passwords.nix). Was:
@@ -531,6 +559,9 @@
   sos.bluetooth.access.enable = true;
   # A laptop on the USB-C cable: `mosh izels-pi4` (10.45.0.1), or `screen /dev/ttyACM0` → login.
   sos.usb.access.enable = true;
+  # A phone on a plain USB cable into a USB-A port (USB debugging on): in Termux,
+  # `ssh -p 2222 izelnakri@localhost` (the unlock system: `unlock@localhost`). phone-ssh.nix.
+  sos.usb.phoneSsh.enable = true;
   # `omnibook` from the Pi on its fastest link too (lan-mouse, audio): found by its DHCP lease on
   # the links the Pi serves, by mDNS on a shared Wi-Fi, else Tailscale.
   sos.route.peers.omnibook = [
@@ -629,8 +660,28 @@
     };
   };
 
+  # Never asleep: a server, router and build machine (overnight kernel builds, SSH, the hotspot).
+  # The Pi 4 can only "freeze" (s2idle), but GNOME suspends an idle session by itself; with the
+  # targets off every suspend request fails, whoever asks. (Round 12.)
+  systemd.targets = lib.genAttrs [ "sleep" "suspend" "hibernate" "hybrid-sleep" "suspend-then-hibernate" ]
+    (_: { enable = false; });
+  services.logind.settings.Login = {
+    IdleAction = "ignore";
+    HandleSuspendKey = "ignore";
+    HandleHibernateKey = "ignore";
+    HandleLidSwitch = "ignore";
+  };
+
   # Local HDMI text console.
   systemd.defaultUnit = lib.mkForce "multi-user.target";
+  # The console's keymap/font is set again whenever a console appears (DisplayLink adds one;
+  # the boot menu's compositor takes tty1): mid-switch, loadkeys can get an I/O error, and the
+  # unit stayed failed (pi4-host caught it once in three boots, round 11). Again 2 s later, when
+  # the console has settled.
+  systemd.services.systemd-vconsole-setup = {
+    serviceConfig = { Restart = "on-failure"; RestartSec = "2s"; };
+    unitConfig = { StartLimitIntervalSec = "60s"; StartLimitBurst = 5; };
+  };
 
   # Preserve normal SSH startup when composing with the SD-card installer profile.
   systemd.services.sshd.wantedBy = lib.mkOverride 40 [ "multi-user.target" ];
@@ -698,311 +749,12 @@
       '';
     };
   };
-}
 
-# -----------------------------------------------------------------------------\n# ORIGINAL hosts/izels-pi4/configuration.nix (uploaded by user), retained below.\n# Secret values are redacted; the active configuration above is evaluated.\n# -----------------------------------------------------------------------------\n# { pkgs, config, lib, inputs, ... }:
-# {
-#   imports = with inputs.self.nixosModules; [
-# #     ./hardware-configuration.nix
-# #     users-izelnakri # This is NOT the /users/path
-# #     profiles-tailscale
-# #     profiles-sway
-# #     profiles-fail2ban
-# #     profiles-steam
-# #     profiles-wireless
-# #     profiles-pipewire
-# #     profiles-avahi
-# #     mixins-obs
-# #     mixins-v4l2loopback
-# #     mixins-common
-# #     mixins-i3status
-# #     mixins-fonts
-# #     mixins-bluetooth
-# #     mixins-vaapi-intel-hybrid-codec
-# #     mixins-zram
-# #     editor-nvim
-#   ];
-#\n#   # nixpkgs.overlays = [
-#   #   (self: super: {
-#   #     mpv-unwrapped = super.mpv-unwrapped.override { ffmpeg_5 = super.ffmpeg_5-full; }; # Allows MPV to open /dev/video*
-#   #     sway-unwrapped = super.sway-unwrapped.override { stdenv = super.withCFlags [ "-funroll-loops" "-O3" "-march=x86-64-v3" ] super.llvmPackages_15.stdenv; };
-#   #     kitty = super.kitty.override { stdenv = super.withCFlags [ "-funroll-loops" "-O3" "-march=x86-64-v3" ] super.llvmPackages_15.stdenv; };
-#   #     nixUnstable = super.nixUnstable.override { stdenv = super.withCFlags [ "-funroll-loops" "-O3" "-march=x86-64-v3" ] super.llvmPackages_15.stdenv; };
-#   #   })
-#   # ];
-#\n#   nix.settings = {
-#     experimental-features = lib.mkDefault "nix-command flakes repl-flake";
-#     max-jobs = lib.mkDefault "auto";
-#     cores = lib.mkDefault 0;
-#     trusted-users = [ "root" "@wheel" ];
-#   };
-#\n#   nixpkgs = {
-#     config = {
-#       allowUnsupportedSystem = true;
-#       allowUnfree = true;
-#     };
-#   };
-#\n#   home-manager = {
-#     useGlobalPkgs = true;
-#     useUserPackages = true;
-#     users = import "${inputs.self}/users";
-#     extraSpecialArgs = {
-#       inherit inputs;
-#       headless = false;
-#     };
-#   };
-#\n#   fileSystems."/" = {
-#     device = "/dev/disk/by-label/NIXOS_SD";
-#     fsType = "ext4"; # lib.mkForce "btrfs" doesnt work for now?
-#   };
-#\n#   environment.systemPackages = with pkgs; [
-#     libarchive
-#     gnumake
-#     vim
-#     git
-#     bat
-#     home-manager
-#     htop
-#     fastfetch
-#     zsh
-#   ];
-#\n#   time.timeZone = "Europe/Madrid";
-#   i18n.defaultLocale = "en_US.UTF-8";
-#   sound.enable = true;
-#\n#   hardware = {
-#     pulseaudio.enable = true;
-#     cpu.amd.updateMicrocode = true;
-#   };
-#\n#   users = {
-#     users.izelnakri = {
-#       isNormalUser = true;
-#       extraGroups = [ "wheel" ];
-#       password = "<REDACTED: original plaintext password was present>";
-#       shell = pkgs.zsh;
-#       openssh.authorizedKeys.keys = [
-#         "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDP2YFXzWEAwbYvefJzHNw1yu6Z0ZgiBCBFA1pJQ5ajrK18auaOlvCZ6Jqvn/91/Erl6qxc2bHKYNfHPa8YL0U07dZYvEKZ4pqxcpC1aLX29vVTuBQL/e8JenpKtLm6E+/e6x8NKoTb1teADsY/0thZBZSpTWt5q+GeTAkOVYtIFqew5Q7V0pwk+liV6FGHv7XOiGwtG06+KrD1hOwBJIlsMBOPoeye88aKDYnZ864xDCzrOjBALeRCnfXc8RIvCzbMKL78kdsbiowQyPZrc6zPXK1xx0KUNSAeNY6u5U0C6SFf7VikPkNaW7q/YjbbxwSA9ejvAaPcl2TOZnVIh8XaBwCP6jxW9EFljCqwIgjnnk4xE0vIITgZtwff+lTJQ12SqMXBwlD4CpLTo2G9ecUbXgJ6hjt8hsrYyhP+JiGXV45bMOmAVDRcICcCLMfFQQp96RjRGIylXhpUJxjt4AA1K4Op0v5ugxCry5b4mkc7VNMQl1cRCCkj9WE1wCk/qrs= izelnakri@x1-carbon"
-#       ];
-#     };
-#   };
-#\n#   programs = {
-#     zsh.enable = true;
-#     hyprland = {
-#       enable = true;
-#       xwayland.enable = true;
-#     };
-#   };
-#\n#   security = {
-#     polkit.enable = true;
-#     # pam.enableSSHAgentAuth = true;
-#     # users.users.root.openssh.authorizedKeys.keys
-#   };
-#\n#   boot = {
-#     binfmt.emulatedSystems = [ "x86_64-linux" ];
-#   };
-#\n#   # boot.loader.systemd-boot.enable = true;
-#   # boot.loader.efi.canTouchEfiVariables = true;
-#   # boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
-#\n#   networking = {
-#     hostName = "izels-pi4";
-#     # networkmanager.enable = true;  # Requires networking.supplication default network declaration
-#     firewall.enable = false;
-#     enableIPv6 = false;
-#     interfaces."wlan0".useDHCP = true;
-#     wireless = {
-#       interfaces = [ "wlan0" ];
-#       enable = true;
-#       networks = {
-#         UC_wifi_2D.pskRaw = "<REDACTED: original Wi-Fi PSK was present>";
-#       };
-#     };
-#   };
-#\n#   services = {
-#     openssh = {
-#       enable = true;
-#       settings = {
-#         PermitRootLogin = lib.mkForce "no";
-#       };
-#     };
-#     timesyncd.enable = true;
-#     # flatpak.enable = true;
-#   };
-#\n#   # NOTE: Takes long, optimize it(?)
-#   # zopflipng -y "build/quantized_pngs/emoji_u1f1ea_1f1ea.png" "build/compressed_pngs/emoji_u1f1ea_1f1ea.png" 1> /dev/null 2>&1
-#   fonts = {
-#     packages = with pkgs; [
-#       noto-fonts
-#       noto-fonts-color-emoji
-#       font-awesome
-#       (nerdfonts.override { fonts = [ "Meslo" ]; })
-#     ];
-#     fontconfig = {
-#       enable = true;
-#       defaultFonts = {
-#         monospace = [ "Meslo LG M Regular Nerd Font Complete Mono" ];
-#         serif = [ "Noto Serif" ];
-#         sansSerif = [ "Noto Sans" ];
-#       };
-#     };
-#   };
-#\n#   # OpenSSH is forced to have an empty `wantedBy` on the installer system[1], this won't allow it
-#   # to be automatically started. Override it with the normal value.
-#   # [1] https://github.com/NixOS/nixpkgs/blob/9e5aa25/nixos/modules/profiles/installation-device.nix#L76
-#   systemd.services.sshd.wantedBy = lib.mkOverride 40 [ "multi-user.target" ];
-#\n#   system.stateVersion = "25.05";
-#\n#   # users.users.matthew.extraGroups = [ "video" ];
-#\n#   # nix = {
-#   #   # From flake-utils-plus
-#   #   generateNixPathFromInputs = true;
-#   #   generateRegistryFromInputs = true;
-#   #   linkInputs = true;
-#   # };
-#\n#   # networking = {
-#   #   firewall = {
-#   #     # Syncthing ports
-#   #     allowedTCPPorts = [ 22000 ];
-#   #     allowedUDPPorts = [ 21027 22000 ];
-#   #   };
-#   #   hostName = "t480";
-#   #   useNetworkd = true;
-#   #   wireless = {
-#   #     userControlled.enable = true;
-#   #     enable = true;
-#   #     interfaces = [ "wlp3s0" ];
-#   #   };
-#   #   useDHCP = false;
-#   #   interfaces = {
-#   #     "enp0s31f6".useDHCP = true;
-#   #     "wlp3s0".useDHCP = true;
-#   #   };
-#   # };
-#\n#   # services = {
-#   #   udev.extraRules = ''
-#   #     # Nreal Air Glasses
-#   #     SUBSYSTEMS=="usb", ATTRS{idVendor}=="3318", ATTRS{idProduct}=="0424", GROUP="input", MODE="0666"
-#   #     # Gamecube Controller Adapter
-#   #     SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="0337", MODE="0666"
-#   #     # Xiaomi Mi 9 Lite
-#   #     SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTRS{idVendor}=="05c6", ATTRS{idProduct}=="9039", MODE="0666"
-#   #     SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTRS{idVendor}=="2717", ATTRS{idProduct}=="ff40", MODE="0666"
-#   #   '';
-#   #   thermald.enable = true;
-#   #   tlp = {
-#   #     enable = true;
-#   #     settings = {
-#   #       PCIE_ASPM_ON_BAT = "powersupersave";
-#   #       CPU_SCALING_GOVERNOR_ON_AC = "performance";
-#   #       CPU_SCALING_GOVERNOR_ON_BAT = "powersave";
-#   #       CPU_MAX_PERF_ON_AC = "100";
-#   #       CPU_MAX_PERF_ON_BAT = "30";
-#   #       STOP_CHARGE_THRESH_BAT1 = "95";
-#   #       STOP_CHARGE_THRESH_BAT0 = "95";
-#   #     };
-#   #   };
-#   #   logind.killUserProcesses = true;
-#   # };
-#\n#   # hardware = {
-#   #   opengl.enable = true;
-#   #   trackpoint = {
-#   #     enable = true;
-#   #     sensitivity = 255;
-#   #   };
-#   # };
-# }
-#\n# # Enable dconf
-# # programs.dconf.enable = true;
-#\n# # environment.gnome.excludePackages = (with pkgs; [
-# #   gnome-photos
-# #   gnome-tour
-# # ]) ++ (with pkgs.gnome; [
-# #   cheese # webcam tool
-# #   gnome-music
-# #   gnome-terminal
-# #   gedit # text editor
-# #   epiphany # web browser
-# #   geary # email reader
-# #   evince # document viewer
-# #   gnome-characters
-# #   totem # video player
-# #   tali # poker game
-# #   iagno # go game
-# #   hitori # sudoku game
-# #   atomix # puzzle game
-# # ]);
-#\n# # Many applications rely heavily on having an icon theme available, GNOME’s Adwaita is a good choice but most recent icon themes should work as well.
-# # environment.systemPackages = [ gnome.adwaita-icon-theme ];
-# # Systray Icons
-# # environment.systemPackages = with pkgs; [ gnomeExtensions.appindicator ];
-# # services.udev.packages = with pkgs; [ gnome.gnome-settings-daemon ];
-#\n# # gnome.gnome-tweaks
-#\n# # gnome3.gnome-tweak-tool
-# # gnome3.evince # pdf reader
-# # # extensions
-# # gnomeExtensions.appindicator
-# # gnomeExtensions.dash-to-dock
-# # gnomeExtensions.battery-status
-#\n#\n# # systemd.services."getty@tty1".enable = false;
-# # systemd.services."autovt@tty1".enable = false;
-#\n# # Gnome cheatsheet:
-# # https://wiki.gnome.org/Projects/GnomeShell/CheatSheet
-#\n# # dconf watch /
-# # dconf write /org/gnome/desktop/interface/color-scheme "'default'"
-# # dconf.settings = {
-# #   "org/gnome/desktop/interface" = {
-# #     color-scheme = "prefer-dark";
-# #   };
-# # "org/gnome/shell" = {
-# # disable-user-extensions = false;
-#\n# # # `gnome-extensions list` for a list
-# # enabled-extensions = [
-# #   "user-theme@gnome-shell-extensions.gcampax.github.com"
-# #   "trayIconsReloaded@selfmade.pl"
-# #   "Vitals@CoreCoding.com"
-# #   "dash-to-panel@jderose9.github.com"
-# #   "sound-output-device-chooser@kgshank.net"
-# #   "space-bar@luchrioh"
-# # ];
-# #   favorite-apps = [
-# #     "firefox.desktop"
-# #     "code.desktop"
-# #     "org.gnome.Terminal.desktop"
-# #     "spotify.desktop"
-# #     "virt-manager.desktop"
-# #     "org.gnome.Nautilus.desktop"
-# #   ];
-# # "org/gnome/shell/extensions/user-theme" = {
-# #   name = "palenight";
-# # };
-# # };
-# # };
-# # Also download extension packages from gnomeExtensions.user-themes etc
-#\n# # $ dconf dump / > dconf.settings
-#\n# # { lib, ... }:
-# # let
-# #   mkTuple = lib.hm.gvariant.mkTuple;
-# # in
-# # {
-# #   dconf.settings = {
-# #     "org/gnome/desktop/peripherals/mouse" = {
-# #       "natural-scroll" = false;
-# #       "speed" = -0.5;
-# #     };
-#\n# #     "org/gnome/desktop/peripherals/touchpad" = {
-# #       "tap-to-click" = false;
-# #       "two-finger-scrolling-enabled" = true;
-# #     };
-#\n# #     "org/gnome/desktop/input-sources" = {
-# #       "current" = "uint32 0";
-# #       "sources" = [ (mkTuple [ "xkb" "us" ]) ];
-# #       "xkb-options" = [ "terminate:ctrl_alt_bksp" "lv3:ralt_switch" "caps:ctrl_modifier" ];
-# #     };
-#\n# #     "org/gnome/desktop/screensaver" = {
-# #       "picture-uri" = "file:///home/gvolpe/Pictures/nixos.png";
-# #     };
-# #   };
-# # }
-# # dconf2nix
-#\n# # installGnomeSessionScript = pkgs.writeShellScriptBin "install-gnome-session" ''
-# #   sudo ln -fs ${pkgs.gnome.gnome-session.sessions}/share/wayland-sessions/gnome.desktop /usr/share/wayland-sessions/gnome.desktop
-# # '';
-#\n# # home.packages = [ installGnomeSessionScript ];
-#\n# # TODO: implement pipewire with wireplumber + alsa, pulse, jack etc
+  # Home Manager at boot only when your home isn't this generation yet. Its activation runs before
+  # any login (the desktop's too) and took 18 s on every boot, re-linking the same files; the
+  # generation it last set up is ~/.local/state/home-manager/gcroots/current-home. (The unlock
+  # system has no Home Manager: nothing to change there.)
+  systemd.services.home-manager-izelnakri = lib.mkIf (config.home-manager.users ? izelnakri) {
+    serviceConfig.ExecCondition = "${pkgs.bash}/bin/sh -c '[ \"$$(readlink ${config.users.users.izelnakri.home}/.local/state/home-manager/gcroots/current-home)\" != ${config.home-manager.users.izelnakri.home.activationPackage} ]'";
+  };
+}

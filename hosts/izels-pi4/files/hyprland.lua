@@ -3,12 +3,14 @@
 -- `start-hyprland -- --config ...` from the tty1 login; ~/.config/hypr/hyprland.lua wins if
 -- it exists. Changes for the Pi are marked "pi4:".
 
--- pi4: any output (HDMI) at its preferred mode, scale 1. Laptop: eDP-1, highres, scale 2.
+-- pi4: any output (HDMI, DisplayLink) at its preferred mode, the scale from its size and
+-- resolution ("auto": a 24" 1080p screen 1, a 4K one about 2, so text keeps its size on a HiDPI
+-- screen). Laptop: eDP-1, highres, scale 2. (Was: scale = 1, tiny on a HiDPI screen.)
 hl.monitor({
 	output = "",
 	mode = "preferred",
 	position = "auto",
-	scale = 1,
+	scale = "auto",
 })
 
 hl.config({
@@ -36,12 +38,19 @@ hl.config({
 	},
 
 	input = {
+		-- Keys: repeat after 200 ms held (a normal press is ~100 ms, so never doubled), then 50/s.
 		repeat_delay = 200,
+		repeat_rate = 50,
+		-- Mouse: the fastest (-1.0..1.0), every device.
 		sensitivity = 1.0,
 		natural_scroll = true,
+		-- Wheel: 1.5x the lines per notch (round 11: scrolling felt slow), in every app.
+		scroll_factor = 1.5,
 
 		touchpad = {
 			natural_scroll = true,
+			-- Two-finger scroll: 2x (a touchpad sends many small steps; 1.0 crawled).
+			scroll_factor = 2.0,
 		},
 	},
 
@@ -66,6 +75,10 @@ hl.config({
 -- hl.env("GDK_SCALE", "2")
 hl.env("XCURSOR_SIZE", "24")
 hl.env("XDG_SESSION_DESKTOP", "Hyprland")
+-- pi4: Chromium/Electron apps (Brave...) native on Wayland (nixpkgs' wrappers read this): they
+-- follow each screen's scale, sharp; under XWayland (force_zero_scaling above) they'd be tiny on
+-- a HiDPI screen, or blurry if scaled. GTK and Qt apps on Wayland follow it by themselves.
+hl.env("NIXOS_OZONE_WL", "1")
 
 local mainMod = "SUPER"
 

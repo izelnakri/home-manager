@@ -26,35 +26,37 @@
     {
       type = "script"
       name = "disk"
-      interval = 2500
+      // Every widget script forks a dozen programs (free, awk, nmcli...): at 2.5 s the bar took a
+      // whole core of the Pi (2026-12-09, under a build). Was: interval = 2500 (each, below)
+      interval = 30000
       cmd = "sh ~/.config/ironbar/scripts/disk.sh"
       on_click_left = "tmux kill-session -t disk || alacritty -e tmux new-session -s disk \"zsh -c 'df -h'; zsh\""
     }
     {
       type = "script"
       name = "memory"
-      interval = 2500
+      interval = 5000
       cmd = "sh ~/.config/ironbar/scripts/memory.sh"
       on_click_left = "tmux kill-session -t htop || alacritty -e tmux new-session -s htop \"htop\""
     }
     {
       type = "script"
       name = "cpu"
-      interval = 2500
+      interval = 5000
       cmd = "sh ~/.config/ironbar/scripts/cpu.sh"
       on_click_left = "tmux kill-session -t htop || alacritty -e tmux new-session -s htop \"htop\""
     }
     {
       type = "script"
       name = "volume"
-      interval = 2500
+      interval = 5000
       cmd = "sh ~/.config/ironbar/scripts/volume.sh"
       on_click_left = "tmux kill-session -t wireplumber || alacritty -e tmux new-session -s wireplumber \"pw-cli\""
     }
     {
       type = "script"
       name = "network"
-      interval = 2500
+      interval = 5000 // (one traffic sample alone takes 2 s)
       cmd = "sh ~/.config/ironbar/scripts/network.sh"
       // on_click_left = "tmux kill-session -t wifi || alacritty -e tmux new-session -s wifi \"nmtui\""
       on_click_left = "tmux kill-session -t wifi || alacritty -e tmux new-session -s wifi \"wifui\""
@@ -62,7 +64,7 @@
     {
       type = "script"
       name = "bluetooth"
-      interval = 2500
+      interval = 10000
       cmd = "sh ~/.config/ironbar/scripts/bluetooth.sh"
       // on_click_left = "alacritty -e 'bluetoothctl'"
       on_click_left = "tmux kill-session -t bluetooth || alacritty -e tmux new-session -s bluetooth \"bluetui\""

@@ -20,6 +20,18 @@
     # Not on the hotspot any more: its password is public, so it gets SSH + mosh (remote.nix,
     # which answers the name izels-pi4 there too).
     # hotspotAddress = if hotspot == null then null else lib.head (lib.splitString "/" hotspot);
+    # Now on them again, encrypted (round 9): HTTPS from Caddy's own authority on the hotspot,
+    # Bluetooth and USB-C (a phone there, not on Tailscale: https://desktop.izels-pi4 ...; trust
+    # http://izels-pi4/ca.crt once). Their DNS already answers *.izels-pi4 (remote.nix, the
+    # cable's and Bluetooth's dnsmasq: address=/izels-pi4/ covers every name under it).
+    https = {
+      enable = true;
+      localAddresses = [
+        (config.sos.hotspot.address or "10.42.4.1/24")
+        "${config.sos.bluetooth.access.network.address or "10.44.0.1"}/24"
+        "${config.sos.usb.access.address or "10.45.0.1"}/24"
+      ];
+    };
     sites = {
       dashboard = {
         description = "Status dashboard: the same as the MHS screen, live";

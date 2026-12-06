@@ -49,6 +49,10 @@ in {
       };
     };
     systemd.services.syncthing.serviceConfig.ExecStartPost = "-${lib.getExe sos-sync} init"; # ~/Sync + metered check
+    # Its start-up scan in the background, not against the desktop and the screen.
+    systemd.services.syncthing.serviceConfig.Nice = 10;
+    systemd.services.syncthing.serviceConfig.CPUWeight = 20;
+    systemd.services.syncthing.serviceConfig.IOWeight = 20;
     # Every network change: paused on metered connections, running otherwise.
     networking.networkmanager.dispatcherScripts = [ {
       source = pkgs.writeShellScript "sos-sync-metered" ''

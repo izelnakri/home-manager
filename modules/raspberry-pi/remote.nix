@@ -305,7 +305,7 @@ in
       message = "remote.nix's hotspot firewall rule is written for the iptables firewall";
     } ];
 
-    environment.systemPackages = [ sos-hotspot sos-tether sos-links sos-access mosh-server ];
+    environment.systemPackages = [ sos-hotspot sos-tether sos-links sos-access mosh-server (pkgs.callPackage ./sos-uplink.nix { }) ];
 
     systemd.services.sos-netd = {
       description = "The Pi's own hotspot whenever it costs nothing (alongside 5 GHz Wi-Fi, Ethernet, no network)";
@@ -342,9 +342,26 @@ in
     };
 
     # SSH: keys everywhere; passwords only from your own links (trustedNets above).
+    # NixOS gives sshd's PAM a password check only when PasswordAuthentication is on globally;
+    # here it's on per address (the Match below), so without this every password was refused,
+    # even from Tailscale (found by tests/sos-hotspot.nix). sshd still offers passwords only
+    # where the Match allows them.
+    security.pam.services.sshd.unixAuth = lib.mkForce true;
     services.openssh.settings = {
       PasswordAuthentication = false;
       KbdInteractiveAuthentication = false;
+      # Password guessing, slowed per address, roomy for a person (OpenSSH's PerSourcePenalties):
+      # each connection that ends without logging in (3 tries: ssh asks 3 times) adds 5 s, which
+      # wears off in real time; the address is refused only while more than 60 s are owed, at most
+      # 10 min. A person retyping (seconds per try, any number of times) never owes that much; a
+      # script firing connections in parallel is refused within seconds and held to about one
+      # failed connection per 5 s: ~3 guesses per 5 s, ~50k a day, which a real password (not
+      # "testing") makes pointless. (tests/sos-hotspot.nix: 21 wrong then the right one gets in;
+      # a parallel burst is refused.)
+      # Tailscale devices (yours, Tailscale-authenticated) and the Pi itself are never slowed.
+      MaxAuthTries = 3;
+      PerSourcePenalties = "authfail:5s noauth:1s grace-exceeded:10s crash:90s min:60s max:10m";
+      PerSourcePenaltyExemptList = "100.64.0.0/10,fd7a:115c:a1e0::/48,127.0.0.0/8,::1";
     };
     services.openssh.extraConfig = ''
       Match Address ${lib.concatStringsSep "," trustedNets}

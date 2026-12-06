@@ -56,15 +56,30 @@ let
 
   # Tailscale's addresses (CGNAT range, its IPv6 prefix) and this machine.
   tailnetAndLocal = "100.64.0.0/10 fd7a:115c:a1e0::/48 127.0.0.0/8 ::1";
-  siteBlock = site: s: if s.tailnetOnly then ''
-    @outside not remote_ip ${tailnetAndLocal}
+  # The machine's own links (cfg.https.localAddresses: its address with the link's prefix, which
+  # Caddy reads as that whole network).
+  links = lib.concatStringsSep " " cfg.https.localAddresses;
+  # HTTPS on: a certificate from Caddy's own authority, and plain HTTP from the own links sent to
+  # HTTPS (not encrypted by Tailscale there). Over Tailscale, plain HTTP stays as it was.
+  tlsBlock = lib.optionalString cfg.https.enable (''
+    tls internal
+  '' + lib.optionalString (links != "") ''
+    @plainOnLink {
+      protocol http
+      remote_ip ${links}
+    }
+    redir @plainOnLink https://{host}{uri} 308
+  '');
+  siteBlock = site: s: tlsBlock + (if s.tailnetOnly then ''
+    @outside not remote_ip ${tailnetAndLocal} ${lib.optionalString cfg.https.enable links}
     handle @outside {
-      respond "${fqdn site}: over Tailscale only" 403
+      respond "${fqdn site}: over Tailscale${lib.optionalString cfg.https.enable " or this machine's own links"} only" 403
     }
     handle {
       ${siteContent s}
     }
-  '' else siteContent s;
+  '' else siteContent s);
+  # (Was: no HTTPS; logins on Tailscale only, nothing on the machine's own links.)
   siteContent = s: lib.concatStringsSep "\n" (lib.filter (l: l != "") [
     (lib.optionalString (s.index != null) "redir / ${s.index}")
     (lib.concatStrings (lib.mapAttrsToList (path: to: ''
@@ -128,23 +143,60 @@ in
       default = { };
       description = "site name -> what it serves.";
     };
+    https = {
+      enable = lib.mkEnableOption ''
+        HTTPS too (Caddy's own certificate authority, `tls internal`), and the sites on this
+        machine's own links (localAddresses: its hotspot, Bluetooth network, USB cable). A device
+        trusts the authority once: http://<domain>/ca.crt. Plain HTTP from those links is sent to
+        HTTPS: their traffic isn't encrypted by Tailscale, and a hotspot's password may be public'';
+      localAddresses = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        example = [ "10.42.4.1/24" "10.44.0.1/24" ];
+        description = "This machine's address on each of its own links, with the link's prefix length.";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
     services.caddy = {
       enable = true;
-      globalConfig = "auto_https off"; # plain HTTP: Tailscale encrypts (see the top)
+      # Plain HTTP: Tailscale encrypts (see the top). HTTPS on: Caddy's own certificates (no
+      # automatic redirect: tlsBlock decides per link; nor trying to install its authority into
+      # this machine's trust store, which it can't as its own user).
+      globalConfig = if cfg.https.enable then ''
+        auto_https disable_redirects
+        skip_install_trust
+      '' else "auto_https off";
       virtualHosts = {
         # The start page: the bare name, and any other name/address this machine is reached by.
+        # HTTPS on: also its authority's certificate, for a device to trust once (Android: open
+        # it, install as a CA certificate).
         ":80" = {
           logFormat = "output discard";
+          extraConfig = lib.optionalString cfg.https.enable ''
+            handle /ca.crt {
+              root * /var/lib/caddy/.local/share/caddy/pki/authorities/local
+              rewrite * /root.crt
+              header Content-Type application/x-x509-ca-cert
+              file_server
+            }
+          '' + ''
+            root * ${startPage}
+            file_server
+          '';
+        };
+      } // lib.optionalAttrs cfg.https.enable {
+        "https://${cfg.domain}" = {
+          logFormat = "output discard";
           extraConfig = ''
+            tls internal
             root * ${startPage}
             file_server
           '';
         };
       } // lib.mapAttrs' (site: s: lib.nameValuePair
-        (lib.concatMapStringsSep ", " (n: "http://${fqdn n}") (names site))
+        (lib.concatMapStringsSep ", " (n: "http://${fqdn n}${lib.optionalString cfg.https.enable ", https://${fqdn n}"}") (names site))
         {
           # No access log: no SD-card write per request, no record of every visit (errors still
           # go to the journal, Caddy's global log).
@@ -203,8 +255,14 @@ in
     };
 
     networking.firewall.interfaces.${cfg.interface} = {
-      allowedTCPPorts = [ 53 80 ];
+      allowedTCPPorts = [ 53 80 ] ++ lib.optional cfg.https.enable 443;
       allowedUDPPorts = [ 53 ];
     };
+    # The own links: HTTP (the start page, the authority's certificate, the redirect) and HTTPS,
+    # from that link's network to this machine's address on it only (never the home LAN on the
+    # same radio).
+    networking.firewall.extraCommands = lib.mkIf cfg.https.enable (lib.concatMapStrings (a: ''
+      iptables -I nixos-fw -s ${a} -d ${lib.head (lib.splitString "/" a)} -p tcp -m multiport --dports 80,443 -j nixos-fw-accept
+    '') cfg.https.localAddresses);
   };
 }

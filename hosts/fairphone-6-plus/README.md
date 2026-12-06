@@ -1,39 +1,27 @@
 # Fairphone 6 / 6+ NixOS integration
 
-This directory currently defines an AArch64 NixOS userspace configuration.
-It is not a flashable image.
+A NixOS device now (2026-12-09): the mainline kernel postmarketOS ships for it (milos-mainline
+v7.3.7-milos), Fairphone's firmware and an Android boot image per generation. **INSTALL.md** has the
+steps, the safety rules (never switch the A/B slot) and what works.
 
-## Hardware foundation to investigate
-
-The community Catcrafts `fp6-img` project is the starting point for the
-Fairphone-specific Linux kernel and boot integration:
-
-https://forgejo.catcrafts.net/Catcrafts/fp6-img
-
-Before adapting it, pin a specific revision and audit its install scripts,
-kernel source/config, DTBs/DTBO, firmware extraction, partition handling,
-boot image format, initramfs and modem-NV handling. Do not assume its image
-can be replaced by a generic NixOS SD image.
-
-## Flake target
+| file | what |
+|---|---|
+| `configuration.nix` | the phone: Phosh, Waydroid, SSH over the cable, root on microSD/USB (phase 1) |
+| `../../modules/fairphone/fp6.nix` | `sos.fp6`: kernel, firmware, device tree, boot image, the installer |
+| `../../pkgs/fairphone-fp6/` | `kernel.nix` + `kernel.config`, `firmware.nix`, `pil-squasher.nix`, `tools.nix` |
+| `../../tests/fp6-boot.nix` | the boot image and the flash guard on stand-ins (`checks.<sys>.fp6-boot`) |
 
 ```sh
-nix eval .#nixosConfigurations.fairphone-6-plus.pkgs.stdenv.hostPlatform.system
-nix build .#nixosConfigurations.fairphone-6-plus.config.system.build.toplevel
+nix build .#nixosConfigurations.fairphone-6-plus.config.system.build.bootImage   # boot.img
+nix build .#nixosConfigurations.fairphone-6-plus.config.system.build.sdImage     # the root
+nix build .#checks.aarch64-linux.fp6-boot -L
 ```
 
-This builds/evaluates an AArch64 NixOS system closure only. It does not create
-a bootable Fairphone image.
-
-## Required next work
-
-1. Pin and audit the upstream FP6 Linux project.
-2. Package the exact device kernel, config, DTBs and required firmware.
-3. Reproduce the boot/rootfs layout expected by the device boot chain.
-4. Adapt the installer safely, preserving modem NV, EFS and calibration data.
-5. Keep recovery on the internal display; DisplayLink must remain optional
-   userspace functionality, never an initramfs/boot dependency.
-6. Validate on a fully backed-up device before attempting daily use.
+Sources: postmarketOS's port (pmaports `device/testing/device-fairphone-fp6`,
+`linux-postmarketos-qcom-milos`, `firmware-fairphone-fp6`; wiki.nura.eco "Fairphone (Gen. 6)"),
+[Phoronix: Fairphone 6 Linux patches](https://www.phoronix.com/news/Fairphone-6-Linux),
+[forum: postmarketOS on Fairphone 6](https://forum.fairphone.com/t/postmarketos-on-fairphone-6/121763).
+(The earlier plan, auditing Catcrafts' `fp6-img`, is replaced by postmarketOS's maintained port.)
 
 Do not relock the bootloader with an unsupported custom image.
 

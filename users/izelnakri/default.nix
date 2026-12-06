@@ -106,6 +106,7 @@ in rec {
     ../../home/git.nix # git + delta, shared with the Pi
     ../../home/notifications.nix # mako + notify-send, shared with the Pi (imports ../../home/colors.nix: colorScheme)
     ../../home/ironbar.nix # the top bar + wlogout, shared with the Pi
+    ../../home/claude-code.nix # Claude Code from its own installer, kept current (shared with the Pi)
     inputs.ragenix.homeManagerModules.default
     {
       age = {
@@ -1201,6 +1202,17 @@ in rec {
   dconf = {
     enable = true;
 
+    # GNOME (the Pi's GNOME entry, any GNOME session): the same keys and mouse as Hyprland
+    # (hyprland.lua input): repeat after 200 ms held, then 50/s; every mouse/touchpad the fastest.
+    settings = {
+      "org/gnome/desktop/peripherals/keyboard" = {
+        repeat = true;
+        delay = lib.hm.gvariant.mkUint32 200;
+        repeat-interval = lib.hm.gvariant.mkUint32 20; # ms between repeats: 50/s
+      };
+      "org/gnome/desktop/peripherals/mouse".speed = 1.0;
+      "org/gnome/desktop/peripherals/touchpad".speed = 1.0;
+    };
     # settings = {}
   };
 

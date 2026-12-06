@@ -25,7 +25,9 @@ in
     description = "Bluetooth addresses (upper case) to pair, trust and keep connected.";
   };
 
-  config = lib.mkIf (cfg.autoPair != [ ]) {
+  # Also with bt-access's open pairing (the unlock system), list or not: any keyboard in pairing
+  # mode pairs there.
+  config = lib.mkIf (cfg.autoPair != [ ] || lib.attrByPath [ "access" "openPairing" ] false cfg) {
     hardware.bluetooth.enable = true;
     hardware.bluetooth.settings.Policy.AutoEnable = true;
     boot.kernelModules = [ "uhid" ]; # BlueZ HID devices (keyboards) go through /dev/uhid
@@ -69,6 +71,7 @@ in
         bonded() { if grep -q "Bonded:" <<<"$1"; then grep -q "Bonded: yes" <<<"$1"; else grep -q "Paired: yes" <<<"$1"; fi; }
         scanner=""
         declare -A last_try # mac -> $SECONDS of the last reconnect attempt
+        declare -A wait_for # mac -> seconds until the next one (60, doubling while it stays down, 600 at most)
         # Pairing window: discovery runs all the time in the background and the loop below
         # checks every 3 s, so a keyboard in pairing mode is picked up within seconds.
         background_scan() {
@@ -106,16 +109,35 @@ in
             done
           fi
           # 3. Paired keyboards/mice and listed devices: trusted, and connected when in range.
+          # A phone on the Pi's Bluetooth network (a bnep port on pan0): no paging meanwhile. The
+          # Pi 4's one radio serves Wi-Fi and Bluetooth; each attempt to reach a device that's off
+          # takes it for seconds, and the phone's link dropped during them (round 8).
+          phone_on=""
+          if [ -n "$(ls /sys/class/net/pan0/brif 2>/dev/null)" ]; then phone_on=1; fi
           for mac in $(${btctl} devices Paired | awk '$1 == "Device" { print $2 }'); do
             info=$(${btctl} info "$mac" 2>&1)
+            ${if config.services.pipewire.enable then ''
             is_input "$info" || listed "$mac" || continue
+            '' else ''
+            # No audio here (the unlock system): headphones would only fail ("Protocol not
+            # available"); keyboards and mice only.
+            is_input "$info" || continue
+            ''}
             grep -q "Trusted: yes" <<<"$info" || ${btctl} trust "$mac"
             # Asleep/out of range: keyboards and mice reconnect by themselves when they wake;
-            # nudge at most once a minute, and log only a real connection (bluetoothctl exits
-            # 0 even when the device is down, which used to log "connected" every 20 s).
-            if ! grep -q "Connected: yes" <<<"$info" && [ $(( SECONDS - ''${last_try[$mac]:--60} )) -ge 60 ]; then
+            # nudge after a minute, then less and less often while it stays down (2, 4, ... 10 min),
+            # and log only a real connection (bluetoothctl exits 0 even when the device is down,
+            # which used to log "connected" every 20 s). (Was: every minute, forever.)
+            if grep -q "Connected: yes" <<<"$info"; then wait_for[$mac]=60; continue; fi
+            [ -z "$phone_on" ] || continue
+            w=''${wait_for[$mac]:-60}
+            if [ $(( SECONDS - ''${last_try[$mac]:--600} )) -ge "$w" ]; then
               last_try[$mac]=$SECONDS
-              ${btctl} --timeout 10 connect "$mac" 2>&1 | grep -q "Connection successful" && echo "connected $mac"
+              if ${btctl} --timeout 10 connect "$mac" 2>&1 | grep "Connection successful" >/dev/null; then
+                echo "connected $mac"; wait_for[$mac]=60
+              else
+                w=$((w * 2)); [ "$w" -le 600 ] || w=600; wait_for[$mac]=$w
+              fi
             fi
           done
           if [ -n "$scanner" ]; then sleep 3; else sleep 10; fi

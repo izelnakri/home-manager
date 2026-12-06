@@ -71,10 +71,12 @@ pkgs.testers.runNixOSTest {
   name = "bt-access";
 
   nodes.machine = { ... }: {
-    imports = [ ../../modules/raspberry-pi/bt-access.nix ../../modules/raspberry-pi/remote.nix ];
+    imports = [ ../../modules/raspberry-pi/bt-access.nix ../../modules/raspberry-pi/remote.nix ../../modules/raspberry-pi/bt-autopair.nix ];
     _module.args.inputs = inputs;
     networking.networkmanager.enable = true; # sos-tether's (remote.nix: sos-tether, sos-netd)
     sos.bluetooth.access.enable = true;
+    # The unlock system's setting (hosts/izels-pi4/unlock.nix): the last subtest switches to it.
+    specialisation.open-pairing.configuration.sos.bluetooth.access.openPairing = true;
     users.users.izelnakri = {
       isNormalUser = true;
       password = "testing";
@@ -91,7 +93,9 @@ pkgs.testers.runNixOSTest {
     };
   };
 
+  globalTimeout = 1200; # the whole test, about twice a passing run (round 11; the default: 1 h)
   testScript = ''
+    ${builtins.readFile ../../tests/lib/limits.py}
     import re
 
     machine.wait_for_unit("bt-access.service")
@@ -170,5 +174,37 @@ pkgs.testers.runNixOSTest {
         # The Pi asks a human (bt-pair-prompt) and, unanswered, refuses after 25 s.
         print(machine.execute(f"timeout 60 btmgmt --index 1 pair -c 3 -t 0 {pi} 2>&1")[1])
         machine.fail(f"bluetoothctl info {ph} | grep -q 'Paired: yes'")
+
+    # The unlock system: nobody can accept on a Pi whose disk is locked (round 5: the Fairphone
+    # couldn't pair). There any phone pairs and is trusted, no window to open, nobody accepting.
+    with subtest("openPairing: any phone pairs, nobody accepting"):
+        machine.succeed("/run/booted-system/specialisation/open-pairing/bin/switch-to-configuration test")
+        machine.wait_until_succeeds("test -e /run/bt-access/window", timeout=60)
+        machine.succeed("systemctl is-active bt-access")
+        # (The refused try above left the phone side half-paired: "Already Paired". Forget it.)
+        for hci, addr in [("hci0", ph), ("hci1", pi)]:
+            dev = f"/org/bluez/{hci}/dev_" + addr.replace(":", "_")
+            machine.execute(f"busctl call org.bluez /org/bluez/{hci} org.bluez.Adapter1 RemoveDevice o {dev}")
+        machine.execute(f"btmgmt --index 1 unpair {pi}; btmgmt --index 0 unpair {ph}")
+        print(machine.execute(f"timeout 60 btmgmt --index 1 pair -c 3 -t 0 {pi} 2>&1")[1])
+        machine.wait_until_succeeds(f"bluetoothctl info {ph} | grep -q 'Paired: yes'", timeout=30)
+        machine.wait_until_succeeds(f"bluetoothctl info {ph} | grep -q 'Trusted: yes'", timeout=30)
+
+    # Any keyboard in pairing mode, on a machine that lists none (sos.bluetooth.autoPair = [ ]):
+    # bt-autopair runs with open pairing and pairs it by itself. hci1 plays the keyboard now.
+    with subtest("openPairing: a keyboard in pairing mode is paired by itself, none listed"):
+        machine.succeed("systemctl is-active bt-autopair")
+        for hci, addr in [("hci0", ph), ("hci1", pi)]:
+            dev = f"/org/bluez/{hci}/dev_" + addr.replace(":", "_")
+            machine.execute(f"busctl call org.bluez /org/bluez/{hci} org.bluez.Adapter1 RemoveDevice o {dev}")
+        machine.execute(f"btmgmt --index 1 unpair {pi}; btmgmt --index 0 unpair {ph}")
+        machine.wait_until_fails(f"bluetoothctl info {ph} | grep -q 'Paired: yes'", timeout=30)
+        # Peripheral/keyboard (class 0x0540), findable and bondable: "pairing mode".
+        machine.succeed("btmgmt --index 1 class 5 64", "btmgmt --index 1 connectable on",
+                        "btmgmt --index 1 bondable on", "btmgmt --index 1 discov on")
+        machine.wait_until_succeeds(f"bluetoothctl info {ph} | grep -q 'Paired: yes'", timeout=120)
+        machine.wait_until_succeeds(f"bluetoothctl info {ph} | grep -q 'Trusted: yes'", timeout=30)
+        # (logged once bluetoothctl's pair returns: up to its 30 s timeout)
+        machine.wait_until_succeeds(f"journalctl -u bt-autopair | grep -q 'paired {ph}'", timeout=90)
   '';
 }

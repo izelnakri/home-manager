@@ -21,6 +21,7 @@
 # State for sos-access / the dashboard: $STATE_DIR/state ("mode channel detail").
 # Env (tests): IFC (wifi device), AP_IF (uap0), INTERVAL, FALLBACK, ALLOW_24, STATE_DIR,
 # SSID, ADDR (10.42.4.1/24), PSK_CMD (prints the hotspot password), HOTSPOT_CMD (sos-hotspot),
+# DNSMASQ_CONF, ADDR6 (router.nix: its DNS cache, the ad list, IPv6),
 # TETHER_CMD (sos-tether).
 set -u
 interval=${INTERVAL:-10}
@@ -41,6 +42,10 @@ setstate() { echo "$*" > "$state_dir/state.tmp" && mv "$state_dir/state.tmp" "$s
 fallback_on() { nmcli -t -f NAME connection show --active | grep -qx sos-hotspot; }
 eth_up() { nmcli -t -f TYPE,STATE dev | grep -q '^ethernet:connected$'; }
 tether_up() { nmcli -t -f TYPE,STATE dev | grep -q '^bt:connected$'; } # a phone's internet (sos-tether)
+# A phone on the Pi's own Bluetooth network (bt-access: its bnep link in the pan0 bridge). Asking
+# a phone for its internet tears that link down (one Bluetooth link, two networks racing: seen
+# on the unlock system, where the phone's SSH over Bluetooth dropped every ~16 s).
+pan_client() { [ -n "$(ls /sys/class/net/pan0/brif 2>/dev/null)" ]; }
 wifi_connecting() { nmcli -t -f DEVICE,STATE dev | grep -q "^$1:connecting"; }
 # The Wi-Fi uplink's frequency (MHz), empty when the Wi-Fi isn't a connected client.
 uplink_freq() { iw dev "$1" link 2>/dev/null | awk '/freq:/ { print int($2); exit }'; }
@@ -101,6 +106,8 @@ vht_oper_centr_freq_seg0_idx=$(( (c - 5000) / 5 ))"
     fi
   fi
   ip addr replace "$addr" dev "$ap_if"
+  # IPv6 too (router.nix: ADDR6, its dnsmasq conf announces it; NAT66 out of the uplink).
+  [ -z "${ADDR6:-}" ] || ip -6 addr replace "$ADDR6" dev "$ap_if"
   for tier in "$wide" "# plain 802.11n 20 MHz (what it always ran)"; do
     cat > "$state_dir/hostapd.conf" <<EOF
 interface=$ap_if
@@ -134,7 +141,7 @@ EOF
   ip link set "$ap_if" up
   # DHCP + DNS for devices on it; --address: they reach the Pi as `mosh <hostname>` (--no-hosts:
   # /etc/hosts has it as 127.0.0.2).
-  dnsmasq --pid-file="$state_dir/dnsmasq.pid" --conf-file=/dev/null --interface="$ap_if" --bind-dynamic \
+  dnsmasq --pid-file="$state_dir/dnsmasq.pid" --conf-file="${DNSMASQ_CONF:-/dev/null}" --interface="$ap_if" --bind-dynamic \
     --except-interface=lo --dhcp-range="$prefix.10,$prefix.200,255.255.255.0,12h" \
     --dhcp-option=option:router,"$ip_addr" --dhcp-option=option:dns-server,"$ip_addr" \
     --dhcp-leasefile="$state_dir/leases" --no-hosts --no-resolv --server=9.9.9.9 --server=1.1.1.1 \
@@ -188,7 +195,7 @@ while true; do
       # Meanwhile a phone's internet, if one shares it; the radio stays free for NetworkManager
       # to find known Wi-Fi (preferred, see above) until the hotspot takes it. Timed by the clock:
       # a round can wait on the phones.
-      tether_up || { "$tether" auto >/dev/null 2>&1 && say "no Wi-Fi: on the phone's internet (Bluetooth)"; } || true
+      tether_up || pan_client || { "$tether" auto >/dev/null 2>&1 && say "no Wi-Fi: on the phone's internet (Bluetooth)"; } || true
       now=$(date +%s); since=${since:-$now}; waited=$((now - since))
       if tether_up; then how="on the phone's internet (Bluetooth), no Wi-Fi"; else how="no network"; fi
       setstate "searching - $how for ${waited}s (hotspot at ${fallback}s)"

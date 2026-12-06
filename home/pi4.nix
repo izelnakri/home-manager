@@ -119,7 +119,16 @@ in
     ./git.nix # git + delta: the omnibook's, shared
     ./notifications.nix # mako + notify-send: the omnibook's, shared (started in hyprland.lua)
     ./ironbar.nix # the top bar + wlogout: the omnibook's, shared (started in hyprland.lua)
+    ./claude-code.nix # Claude Code from its own installer, kept current (not the nixpkgs pin)
   ];
+
+  # gh: GitHub from the command line (PRs, reviews; also git's https credentials for github.com).
+  # The login is ~/.config/gh/hosts.yml (`gh auth login` once; kept in /home).
+  programs.gh = {
+    enable = true;
+    package = cached.gh;
+    settings.git_protocol = "ssh";
+  };
 
   # ironbar from nixpkgs (0.19, prebuilt for aarch64), not the omnibook's pinned flake input (0.16.1:
   # Rust + GTK4 would compile on the Pi for an hour). Same config files, checked on the Pi with 0.19.
@@ -296,6 +305,22 @@ in
           ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE="fg=#${palette.base03},bold"
           source ${pkgs.zsh-autosuggestions}/share/zsh-autosuggestions/zsh-autosuggestions.zsh
           source ${pkgs.zsh-syntax-highlighting}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+          # Vim's keys, as on the omnibook: zsh-vi-mode (text objects ci" daw, surround, the
+          # cursor's shape per mode, visual mode, yank to the clipboard). Initialized right here
+          # (sourcing), so the keys bound below (fzf's, the suggestion's) stay bound; it would
+          # otherwise set its keymaps later, over them. (Was: zsh's own viins only, round 7:
+          # none of the above, which the omnibook's hands expect.)
+          ZVM_INIT_MODE=sourcing
+          # Each new command line in insert mode (round 11). The plugin's default keeps the last one:
+          # after a command run from normal mode (Esc ... Enter) the next prompt was in normal mode,
+          # so typing `echo` ran e (end of word) and ch (change left): the line began "o".
+          ZVM_LINE_INIT_MODE=i # ($ZVM_MODE_INSERT; set before the plugin, which reads it)
+          source ${pkgs.zsh-vi-mode}/share/zsh-vi-mode/zsh-vi-mode.plugin.zsh
+          zvm_vi_yank() { zvm_yank; printf '%s' "$CUTBUFFER" | wl-copy -n 2>/dev/null; zvm_exit_visual_mode; }
+          for m in viins vicmd; do
+            bindkey -M $m '^R' fzf-history-widget
+            bindkey -M $m '^T' fzf-file-widget
+          done
           autoload edit-command-line; zle -N edit-command-line; bindkey '^e' edit-command-line
           # Ctrl+F takes the grey suggestion, as on the omnibook (zsh-vi-mode keeps emacs'
           # forward-char there; plain viins has nothing on ^F). Ctrl+K/J: history search by
@@ -304,6 +329,8 @@ in
           bindkey -M vicmd '^F' autosuggest-accept
           bindkey -M viins '^K' up-line-or-search
           bindkey -M viins '^J' down-line-or-search
+          bindkey -M vicmd '^K' up-line-or-search
+          bindkey -M vicmd '^J' down-line-or-search
         fi
       '';
     };

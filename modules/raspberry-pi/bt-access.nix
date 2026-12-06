@@ -22,6 +22,9 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.sos.bluetooth.access;
+  # IPv6 too (router.nix: sos.router.ipv6; absent in tests without it). The Pi: <ula>:3::1.
+  v6 = config.sos.router.ipv6 or false;
+  ula = config.sos.router.ula or "";
   tools = pkgs.callPackage ../../pkgs/sos-rust { };
   sos-notify = pkgs.callPackage ./sos-notify.nix { };
   # No sudo: a polkit rule (below) lets wheel users signal bt-access, and nothing else.
@@ -69,6 +72,16 @@ in
       description = ''
         The same window right after boot (and after bt-access restarts): for a Pi nobody can log
         in to yet. Off: anyone in radio range could pair during it.
+      '';
+    };
+    openPairing = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        The window always open: any phone pairs without anyone accepting on the Pi, and any
+        keyboard or mouse in pairing mode is paired and connected (bt-autopair). For the unlock
+        system: nobody can accept on a Pi whose disk is still locked, and nothing there is worth
+        more than the disk password, which is still asked.
       '';
     };
     serialChannel = lib.mkOption {
@@ -119,8 +132,9 @@ in
           ExecStart = lib.escapeShellArgs ([
             "${tools}/bin/bt-access"
             "--name" cfg.name
-            "--window" (toString cfg.window)
-            "--boot-window" (toString cfg.bootWindow)
+            # openPairing: a window of 100 years.
+            "--window" (if cfg.openPairing then "3153600000" else toString cfg.window)
+            "--boot-window" (if cfg.openPairing then "3153600000" else toString cfg.bootWindow)
             "--serial-channel" (toString cfg.serialChannel)
             "--login" "${pkgs.shadow}/bin/login"
             "--state-dir" "/run/bt-access"
@@ -148,10 +162,11 @@ in
         preStart = ''
           ip link show pan0 >/dev/null 2>&1 || ip link add pan0 type bridge
           ip addr replace ${cfg.network.address}/24 dev pan0
+          ${lib.optionalString v6 "ip -6 addr replace ${ula}:3::1/64 dev pan0"}
           ip link set pan0 up
         '';
         serviceConfig = {
-          ExecStart = lib.escapeShellArgs [
+          ExecStart = lib.escapeShellArgs ([
             "${pkgs.dnsmasq}/bin/dnsmasq" "--keep-in-foreground" "--conf-file=/dev/null"
             "--interface=pan0" "--bind-dynamic" "--except-interface=lo"
             # "mosh <hostname>" from the phone, no address to remember; other names go on as before.
@@ -164,7 +179,7 @@ in
             "--dhcp-option=option:dns-server,${cfg.network.address}"
             # "--dhcp-option=option:dns-server,9.9.9.9,1.1.1.1"
             "--dhcp-leasefile=/run/bt-pan/leases"
-          ];
+          ] ++ lib.optionals v6 (config.sos.router.raArgs "pan0"));
           RuntimeDirectory = "bt-pan";
           Restart = "always";
           RestartSec = 3;

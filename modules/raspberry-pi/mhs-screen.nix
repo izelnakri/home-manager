@@ -151,6 +151,10 @@ in
     # The DRM driver for the same chip also matches the panel's SPI id: keep it from binding
     # (it would make the panel a DRM card that Hyprland's launcher picks up). fbtft drives it.
     boot.blacklistedKernelModules = [ "ili9486" ];
+    # Its driver in the initrd: the panel is set up ~3 s after the kernel starts (it showed the
+    # boot's progress then, the console) instead of staying white until the system's own module
+    # loading at ~16 s. Both chips' drivers: only the one for this panel binds.
+    boot.initrd.kernelModules = [ "spi_bcm2835" "fb_ili9486" "fb_ili9340" ];
 
     services.udev.extraRules = ''
       # SPI panel framebuffer appears -> start the dashboard on it.
