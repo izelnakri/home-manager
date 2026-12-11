@@ -378,7 +378,12 @@ ${builtins.readFile ./sos-menu.bash}
       # exactly that (round 13b, its saved log), and generation 10 here hung the same way after
       # "Starting on ...". Failing anyway: a full restart, never a half-handed-over system.
       # Was: exec systemctl soft-reboot)
-      systemctl soft-reboot --check-inhibitors=no || { echo "  The hand-over failed: restarting."; sleep 2; exec systemctl reboot --check-inhibitors=no --force; }
+      # Straight to systemd itself (PID 1), not through logind: with systemd 262, logind refuses
+      # root's --check-inhibitors=no without polkit, which the unlock system doesn't run ("Call to
+      # Reboot failed: Access denied", the sos-unlock VM test, round 14): the full restart below
+      # every time, likely generation 10's hang too. Units still stop in order; no inhibitors asked.
+      # (Was: systemctl soft-reboot --check-inhibitors=no || { echo "  The hand-over failed: restarting."; sleep 2; exec systemctl reboot --check-inhibitors=no --force; })
+      systemctl start soft-reboot.target --job-mode=replace-irreversibly --no-block || { echo "  The hand-over failed: restarting."; sleep 2; exec systemctl reboot --check-inhibitors=no --force; }
     '';
   };
 

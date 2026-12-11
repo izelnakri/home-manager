@@ -448,7 +448,7 @@ pkgs.testers.runNixOSTest {
         # (round 13b: the Fairphone's screen; generation 10's hang on the Pi). Piped, without a
         # terminal, it never checks: this test passed while the screen hung.
         # (Was: printf 'right\\n' | SOS_UNLOCK_CONF=... sos-unlock '...' > /tmp/xchg/unlock.log 2>&1 &)
-        machine.succeed("systemd-run --unit=sos-test-inhibit systemd-inhibit --what=shutdown --who=test --why='a session holding off shutdown' sleep infinity")
+        machine.succeed("systemd-run --unit=sos-test-inhibit systemd-inhibit --what=shutdown --who=test --why='a session holding off shutdown' /run/current-system/sw/bin/sleep infinity")
         machine.wait_until_succeeds("systemd-inhibit --list --no-legend | grep -q test")
         machine.execute("(sleep 3; printf 'right\\r') | SOS_UNLOCK_MENU_TIMEOUT=2 SOS_UNLOCK_CONF=/boot/main/extlinux/extlinux.conf script -qfec \"sos-unlock '10.42.4.184 44130 10.42.4.1 2222'\" /dev/null > /tmp/xchg/unlock.log 2>&1 &")
         machine.connected = False  # (the same VM and kernel, a new system: reconnect)
