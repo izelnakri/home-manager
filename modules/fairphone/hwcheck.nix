@@ -61,7 +61,12 @@ let
 
       # Wi-Fi: the interface and networks around (2.4 GHz works; 5 GHz: known).
       if iw dev wlan0 info >/dev/null 2>&1; then
-        scan=$(iw dev wlan0 scan 2>/dev/null || true)
+        # (a scan fails while another one runs, e.g. NetworkManager's right after a deploy: retry)
+        scan=""
+        for _ in 1 2 3 4 5; do
+          scan=$(iw dev wlan0 scan 2>/dev/null || true)
+          grep -q 'freq:' <<<"$scan" && break; sleep 3
+        done
         n24=$(awk '/freq:/ { if ($2 < 3000) n++ } END { print n + 0 }' <<<"$scan")
         n5=$(awk '/freq:/ { if ($2 >= 5000) n++ } END { print n + 0 }' <<<"$scan")
         expect wifi "wlan0, $n24 networks on 2.4 GHz" '[ "$n24" -gt 0 ]'
@@ -77,8 +82,16 @@ let
       # Modem: the DSP running, ModemManager sees it, the SIM, the network, data.
       mstate=$(for r in /sys/class/remoteproc/*; do [ "$(sysfs "$r/name")" = modem ] && sysfs "$r/state"; done | head -1)
       expect modem-dsp "remoteproc modem: ''${mstate:-absent}" '[ "$mstate" = running ]'
-      mm=$(mmcli -L 2>/dev/null | grep -o '/Modem/[0-9]*' | head -1 || true)
-      expect modem "ModemManager: ''${mm:-no modem}" '[ -n "$mm" ]'
+      # (ModemManager takes ~30 s to probe the QRTR modem after it starts: wait up to a minute.)
+      mm=""
+      if systemctl is-active -q ModemManager; then
+        for _ in $(seq 30); do
+          mm=$(mmcli -L 2>/dev/null | grep -o '/Modem/[0-9]*' | head -1 || true)
+          [ -n "$mm" ] && break; sleep 2
+        done
+        why="no modem after 60 s"
+      else why="ModemManager isn't running"; fi
+      expect modem "ModemManager: ''${mm:-$why}" '[ -n "$mm" ]'
       if [ -n "$mm" ]; then
         m=$(mmcli -m "''${mm##*/}" -K 2>/dev/null || true)
         sim=$(awk -F': ' '/modem.generic.sim / { print $2 }' <<<"$m" | head -1)

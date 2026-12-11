@@ -54,6 +54,9 @@ in
       systemd.services.ModemManager = {
         after = [ "rmtfs.service" "sos-fp6-uim.service" ];
         wants = [ "rmtfs.service" "sos-fp6-uim.service" ];
+        # Started at boot, not only on demand (D-Bus/udev): a deploy stopped it as a changed
+        # unit and nothing started it again, so the phone had no modem until a reboot (round 13).
+        wantedBy = [ "multi-user.target" ];
       };
       # The SIM's session. Android's radio layer opens it at boot; nothing on Linux does, so the
       # modem said "SIM missing" with a SIM in it (round 13: "GW primary session index unknown";
