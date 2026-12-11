@@ -26,7 +26,7 @@ let
 
   sos-fp6-unlock = pkgs.writeShellApplication {
     name = "sos-fp6-unlock";
-    runtimeInputs = with pkgs; [ coreutils util-linux cryptsetup gawk gnused gnugrep systemd findutils iproute2 ];
+    runtimeInputs = with pkgs; [ coreutils util-linux cryptsetup gawk gnused gnugrep systemd findutils iproute2 networkmanager ];
     text = ''
       ufs=''${SOS_UNLOCK_UFS:-/dev/disk/by-partlabel/userdata}
       sd=''${SOS_UNLOCK_SD:-/dev/disk/by-partlabel/CRYPT_FP6_SD}
@@ -36,10 +36,18 @@ let
       # The keypad and the menu (shared with the Pi: modules/raspberry-pi/).
 ${builtins.readFile ../raspberry-pi/sos-keypad.bash}
 ${builtins.readFile ../raspberry-pi/sos-menu.bash}
-      # Where else the password can be typed: the cable's address, and Wi-Fi's when it's up.
-      notes=("or: ssh -p 2222 unlock@172.16.42.1 (USB cable)")
+      # What the Pi's prompt says too: the battery and time, where else the password can be typed
+      # (the cable; Wi-Fi with its network's name and the address there), and whether it's online.
+      # (Was: one line, the cable's command.)
+      bat=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null || true)
+      chg=$(cat /sys/class/power_supply/battery/status 2>/dev/null || true)
+      notes=("$(date '+%a %d %b %H:%M')''${bat:+ · battery $bat%}''${chg:+ ($chg)}")
+      notes+=("USB cable: ssh -p 2222 unlock@172.16.42.1")
       addr=$(ip -4 -o addr show scope global 2>/dev/null | awk '{ split($4, a, "/"); if (a[1] != "172.16.42.1") { print a[1]; exit } }' || true)
-      [ -z "$addr" ] || notes+=("or on Wi-Fi: ssh -p 2222 unlock@$addr")
+      ssid=$(nmcli -t -f active,ssid dev wifi 2>/dev/null | awk -F: '$1 == "yes" { print $2; exit }' || true)
+      if [ -n "$addr" ]; then notes+=("Wi-Fi''${ssid:+ $ssid}: ssh -p 2222 unlock@$addr")
+      else notes+=("Wi-Fi: not connected (the networks saved on the phone come here after its first start)"); fi
+      if ip route show default 2>/dev/null | grep -q .; then notes+=("Online"); else notes+=("Offline"); fi
       first=$ufs; [ -b "$first" ] || first=$sd
       [ -b "$first" ] || { echo "  No encrypted system on this phone ($ufs, $sd)."; sleep 30; exit 1; }
       keypad_status="" pw=""
@@ -136,10 +144,11 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
           r_where+=("$1") r_sys+=("$s") items+=("$4 $n · $d") menu_info+=("$info")
         done < <(gens "$2")
       }
-      [ -z "$have_ufs" ] || add ufs "$mnt" "internal storage" "Phone"
-      [ -z "$have_sd" ] || add sd "$peek" "microSD card" "Card"
+      [ -z "$have_ufs" ] || add ufs "$mnt" "UFS (internal)" "UFS"
+      [ -z "$have_sd" ] || add sd "$peek" "microSD card" "microSD"
       r_where+=(off) r_sys+=("") items+=("Power off") menu_info+=("the phone turns off; hold power to start it again")
       menu_back=0 menu_ctrl_c=$(( ''${#items[@]} - 1 ))
+      [ -n "''${SSH_CONNECTION:-}''${1:-}" ] || menu_keypad=1 # (the screen: a touch screen; over SSH, a keyboard)
       if [ -t 0 ] && [ -t 1 ] && [ "$menu_timeout" -gt 0 ] && [ "''${#items[@]}" -gt 2 ]; then
         while :; do
           rc=0; sos_menu "izels-fp6-plus unlocked: start which one?" "$menu_timeout" "$marked" "''${items[@]}" || rc=$?
@@ -177,7 +186,7 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
         if [ -n "$mods" ]; then echo "  Built for another kernel: on this one ($rel), its drivers from $mods."
         else echo "  $(basename "$system") is built for another kernel, and no generation on the disk has this one's drivers: starting it anyway."; fi
       fi
-      echo "  Starting $(basename "$system")$( [ "$where" = sd ] && echo " · microSD card" || echo " · internal storage" )$(c=$(city "$mnt" "$system"); [ -z "$c" ] || echo " · $c") · $(kver "$mnt$system")..."
+      echo "  Starting $(basename "$system")$( [ "$where" = sd ] && echo " · microSD card" || echo " · UFS (internal)" )$(c=$(city "$mnt" "$system"); [ -z "$c" ] || echo " · $c") · $(kver "$mnt$system")..."
       if [ -n "''${SOS_UNLOCK_DRY:-}" ]; then cleanup; exit 0; fi # (tests: up to here)
 
       # The hand-over (as the Pi's): its activation in a chroot of its root, then soft-reboot.
@@ -207,7 +216,11 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
         read -r _ _ a _ <<<"$1"
         echo "  The connection ends now. In about a minute: ssh izelnakri@''${a:-172.16.42.1}"
       fi
-      exec systemctl soft-reboot
+      # (--check-inhibitors=no: from a terminal (the screen's) systemctl refuses while other
+      # sessions are logged in, and exited 1: the first hand-over on the phone stopped right here,
+      # half done, and the screen's prompt restarted every 2 s (round 13b). Failing anyway: a full
+      # restart, never a half-handed-over system.)
+      systemctl soft-reboot --check-inhibitors=no || { echo "  The hand-over failed: restarting."; sleep 2; exec systemctl reboot --check-inhibitors=no --force; }
     '';
   };
 
@@ -336,7 +349,7 @@ in
           Restart = "always";
           RestartSec = 2;
           User = "unlock";
-          ExecStart = "${import ../raspberry-pi/kiosk.nix { inherit pkgs; } { name = "sos-unlock-screen"; fontSize = 10; displayLinkWait = 0; acceptUnknown = true; }}/bin/sos-unlock-screen ${lib.getExe unlock-shell}";
+          ExecStart = "${import ../raspberry-pi/kiosk.nix { inherit pkgs; } { name = "sos-unlock-screen"; fontSize = 30; displayLinkWait = 0; acceptUnknown = true; }}/bin/sos-unlock-screen ${lib.getExe unlock-shell}";
           PAMName = "login";
           TTYPath = "/dev/tty1";
           TTYReset = "yes";

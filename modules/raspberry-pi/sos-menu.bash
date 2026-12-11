@@ -47,6 +47,8 @@
 #                               after all (0: never)
 #                  menu_back    1: Esc/q leave (1)
 #                  menu_ctrl_c  the item Ctrl+C selects (power off), with a note to confirm
+#                  menu_keypad  1: a touch screen: a tap on search opens sos_keypad (sos-keypad.bash,
+#                               inlined before this) to type the search with
 #                  menu_filter  a filter's name (e.g. "all disks"): shown in the title; f, Tab or a
 #                               tap on the title returns 3, for the caller to change it
 #   Out: menu_picked (index), menu_auto (1: by the count, the idle time or the input's end).
@@ -410,7 +412,16 @@ sos_menu() {
                     case $a in
                       item:*) sel=${a#item:} r=${a#item:} ;;
                       filter) sos_menu_end; return 3 ;;
-                      search) searching=1 ;;
+                      search)
+                        # A touch screen (menu_keypad): the keypad (sos-keypad.bash) to type it with,
+                        # then the list filtered by it (round 13b: on the phone nothing could type).
+                        # (Was only: searching=1, for a keyboard.)
+                        if [ -n "${menu_keypad:-}" ] && declare -F sos_keypad >/dev/null; then
+                          keypad_plain=1 keypad_initial=$query keypad_fd=$menu_kfd
+                          sos_keypad "Search" "names, dates, cities, disks" || true
+                          query=$keypad_value keypad_plain="" keypad_initial="" keypad_fd="" searching=0 shown=""
+                          printf '\e[?25l\e[?1000h\e[?1006h' # (the keypad turned these off)
+                        else searching=1; fi ;;
                       back) sos_menu_end; return 1 ;;
                       off) sel=$menu_ctrl_c r=$menu_ctrl_c ;;
                       pick) if [ "$N" -gt 0 ]; then r=$sel; fi ;;

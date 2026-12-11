@@ -11,7 +11,9 @@ pkgs.runCommand "sos-menu-test" {
   cat > harness.sh <<'EOF'
   stty rows ''${ROWS:-24} cols ''${COLS:-80}
   sleep "''${DELAY:-0}" # (EARLY: the keys arrive while this sleeps, the terminal still cooked)
+  source ${../modules/raspberry-pi/sos-keypad.bash}
   source ${../modules/raspberry-pi/sos-menu.bash}
+  menu_keypad=''${KEYPAD:-}
   menu_info=("one" "two" "three" "four" "five" "the usb stick")
   menu_back=''${BACK:-0}
   menu_ctrl_c=5
@@ -62,6 +64,9 @@ pkgs.runCommand "sos-menu-test" {
   # ▼ columns 10-15, ↵ GO 17-25): every action reachable by a thumb.
   ROWS=20 COLS=33 run "phone 33x20: ▼ ▼ GO"   "PICKED=2 RC=0"  '\e[<0;12;12M' '\e[<0;12;12M' '\e[<0;20;12M'
   ROWS=12 COLS=30 run "phone 30x12: ▼ GO"     "PICKED=1 RC=0"  '\e[<0;11;9M' '\e[<0;18;9M'
+  # A touch screen (menu_keypad): SEARCH opens the keypad; what's typed there filters the list.
+  # (80x24: the bar's / SEARCH button on rows 19-21, columns 46-60.)
+  KEYPAD=1 run "touch: SEARCH, the keypad: usb ⏎, Enter" "PICKED=5 RC=0"  '\e[<0;52;20M' 'u' 's' 'b' '\r' '\r'
   run "the wheel down, Enter"       "PICKED=1 RC=0"  '\e[<65;5;3M' '\r'
   run "Ctrl+C: power off, Enter"    "PICKED=5 RC=0"  '\x03' '\r'
   BACK=1 run "h: back"              "RC=1"           'h'
