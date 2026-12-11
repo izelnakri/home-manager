@@ -7,6 +7,27 @@ the phone on its USB cable:
 make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-check)
 ```
 
+## Round 13b (2026-12-11): encrypted storage, gestures, the dashboard
+
+1. **The unlock prompt** at power-on: unl0kr's keyboard on the screen. Type the disk password
+   (the Pi's), then the check mark. Phosh's lock screen follows (`testing`).
+2. **Swipes**, two fingers across the screen:
+   - right to left from Phosh: the dashboard (the Pi's MHS-screen one: clock, CPU, memory, disk,
+     Wi-Fi, Bluetooth, battery). Left to right from it: back to Phosh.
+   - left to right from Phosh: Waydroid (it starts, if it isn't running). Right to left from it:
+     back to Phosh.
+   - one-finger swipes stay Phosh's (the app drawer, the top menu).
+3. **Storage:** `ls ~/Storage ~/Backups/home`. The next morning, a new `YYYY-MM-DD_Day_0300` folder
+   is there. `sos-backup` takes one now; `sos-backup --list` shows them all.
+4. **Two systems:** `sos-boot` says which one runs. `sos-boot sd && systemctl reboot` starts the
+   card's; `sos-boot ufs` returns. Each asks for the password.
+5. **Suspend:** a short press of power (blank screen), wait a few minutes, press again. The modem
+   still shows in `mmcli -L` and Wi-Fi reconnects.
+
+If the phone doesn't start after the move: hold Volume Down + Power (the bootloader), then from the
+Pi `fastboot flash boot_a ~/Backups/fairphone-6/nixos/image-system-boot.img` starts the card system
+as before.
+
 ## Round 13 (2026-12-11): the first daily-driver round
 
 `make fp6-hwtest` on the phone at 04:50, after a reboot into this generation: **0 FAIL**.

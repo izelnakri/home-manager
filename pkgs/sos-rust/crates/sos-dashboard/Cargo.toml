@@ -6,7 +6,13 @@ version.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# The window for Wayland desktops/phones (--wayland): winit + softbuffer, Wayland only (no X11).
+wayland = ["dep:winit", "dep:softbuffer"]
+
 [dependencies]
+winit = { version = "0.30", optional = true, default-features = false, features = ["wayland", "wayland-dlopen", "rwh_06"] }
+softbuffer = { version = "0.4", optional = true, default-features = false, features = ["wayland", "wayland-dlopen"] }
 anyhow = "1"
 fontdue = "0.9"
 libc = "0.2"

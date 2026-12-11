@@ -4,6 +4,7 @@
 //!   sos-dashboard --fb /dev/fb0            any framebuffer
 //!   sos-dashboard --out shot.ppm --once    render one frame to a PPM image (--demo: sample data)
 //!   sos-dashboard --print --once           the same data as text
+//!   sos-dashboard --wayland                a window (the Fairphone's dashboard; feature "wayland")
 //!
 //! Fonts: --font/--font-bold or $SOS_DASHBOARD_FONT/$SOS_DASHBOARD_FONT_BOLD (the Nix package sets them).
 
@@ -14,6 +15,8 @@ mod links;
 mod model;
 mod render;
 mod view;
+#[cfg(feature = "wayland")]
+mod wl;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -31,6 +34,7 @@ struct Args {
     once: bool,
     demo: bool,
     print: bool,
+    wayland: bool,
 }
 
 fn hostname() -> String {
@@ -48,6 +52,7 @@ fn args() -> Result<Args> {
         once: false,
         demo: false,
         print: false,
+        wayland: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(x) = it.next() {
@@ -66,6 +71,7 @@ fn args() -> Result<Args> {
             "--once" => a.once = true,
             "--demo" => a.demo = true,
             "--print" => a.print = true,
+            "--wayland" => a.wayland = true,
             "-h" | "--help" => {
                 println!("see the top of pkgs/sos-rust/crates/sos-dashboard/src/main.rs");
                 std::process::exit(0);
@@ -132,6 +138,13 @@ async fn main() -> Result<()> {
         &std::fs::read(&a.font).with_context(|| format!("font {:?} (set --font or $SOS_DASHBOARD_FONT)", a.font))?,
         &std::fs::read(&a.font_bold).with_context(|| format!("bold font {:?}", a.font_bold))?,
     )?;
+
+    if a.wayland {
+        #[cfg(feature = "wayland")]
+        return wl::run(fonts, a.name, a.demo);
+        #[cfg(not(feature = "wayland"))]
+        bail!("--wayland: built without the \"wayland\" feature");
+    }
 
     let mut screen = match (&a.out, &a.fb) {
         (Some(_), _) => None,

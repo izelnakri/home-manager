@@ -79,9 +79,9 @@ through ccache (`/var/cache/ccache`, `sos.fp6.kernelCcache`), so a change takes 
 
 ```sh
 nix build --option extra-sandbox-paths /var/cache/ccache \
-  .#nixosConfigurations.fairphone-6-plus.config.system.build.sdImage -o result-fp6-sd
+  .#nixosConfigurations.fairphone-6-plus-image.config.system.build.sdImage -o result-fp6-sd
 nix build --option extra-sandbox-paths /var/cache/ccache \
-  .#nixosConfigurations.fairphone-6-plus.config.system.build.bootImage -o result-fp6-boot
+  .#nixosConfigurations.fairphone-6-plus-image.config.system.build.bootImage -o result-fp6-boot
 unpack_bootimg --boot_img result-fp6-boot --out /tmp/fp6 --format mkbootimg   # header v2, Nura's offsets
 # The root, on the microSD card (in a reader on the Pi), then into the phone:
 sudo dd if=result-fp6-sd/sd-image/nixos-fp6.img of=/dev/sdX bs=8M conv=fsync oflag=direct
@@ -147,16 +147,51 @@ Contacts, Calendar, Files, Image Viewer, Music, Text Editor; Android's through W
 
 **Not possible in Waydroid**: calls, SMS, RCS (Android there has no SIM or modem; NixOS has them).
 
-## Step 5 (next): the root on the phone, encrypted, and a menu over UFS / microSD / USB
+## Step 5: the systems on UFS and the card, encrypted (from the step-3 card system)
 
-- `sos.disk` on `userdata` (`table = false`: LUKS2 → btrfs), unlocked in the initrd with unl0kr
-  (an on-screen keyboard; nixpkgs has `boot.initrd.unl0kr`). This replaces Android's data. Its
-  system partitions stay, so the factory image can always restore it.
-- A menu in the initrd, the Pi's `sos-menu.bash` (taps, big buttons, search): pick a root on
-  UFS, the microSD or a USB stick, and a generation on it. ABL loads only one boot image, so
-  the menu is in that image and switches roots, much as the Pi's unlock system does.
-- Audio, camera and sensors arrive with the kernel. Bumping `kernel.nix` to the next
-  milos-mainline tag picks them up.
+`modules/fairphone/storage.nix`. Afterwards:
+
+| where | what |
+|---|---|
+| UFS `userdata` (LUKS2 `CRYPT_FP6` → btrfs) | **the default system** (`fairphone-6-plus`) |
+| card p1 `FP6BOOT` (FAT, 256 MB) | the card system's `boot.img`: `fastboot flash boot_a` it on any FP6 |
+| card p2 `CRYPT_FP6_SD` (50 GB) | the second system (`fairphone-6-plus-sd`): `sos-boot sd`, back with `sos-boot ufs` |
+| card p3 `CRYPT_FP6_DATA` (50 GB) | `/storage` = `~/Storage`, yours, outside NixOS |
+| card p4 `CRYPT_FP6_BACKUP` (the rest) | `/backups` = `~/Backups`: `/` and `/home` every day at 03:00, incremental |
+
+One password at one prompt: unl0kr's on-screen keyboard in the initrd. The card's other
+partitions open after it with a key file kept on both roots. Snapshots look like
+`/backups/home/2026-12-11_Fri_0300/izelnakri/...`, with `latest` pointing at the newest; every day is
+kept for 31 days, then each month's first (`sos-backup --list`; `sos-backup` takes one now).
+
+ABL starts only `boot_a`/`boot_b` on UFS, never a card. So "booting the card" means its boot image
+in `boot_a` (`sos-boot sd`, through `sos-fp6-install`'s checks). On a new FP6: unlock it (step 2),
+then `fastboot flash boot_a FP6BOOT/boot.img` and `fastboot erase dtbo_a`.
+
+**Keep a way back first:** the running system's boot image on the computer
+(`scp izelnakri@172.16.42.1:/boot/fp6/boot.img image-system-boot.img`). If the new system doesn't
+start: Volume Down + Power → `fastboot flash boot_a image-system-boot.img` → the card system again.
+
+On the phone, as root, from the step-3 card system (the password comes in on stdin, never as an
+argument):
+
+```sh
+# Build both systems on the Pi and copy them over: `nix copy --to ssh://izelnakri@172.16.42.1 <path>`.
+sos-fp6-storage ufs-format <<< "$PASSWORD"          # erases userdata (Android's data)
+sos-fp6-storage install ufs /nix/store/...-nixos-system-izels-fp6-plus-...
+sos-fp6-storage copy ufs                            # /home, /var/lib, ssh keys, Wi-Fi, machine-id
+sos-boot ufs && systemctl reboot                    # unl0kr asks for the password
+# From the UFS system, the card is free: (erases the card)
+sos-fp6-storage sd-format /dev/mmcblk0 <<< "$PASSWORD"
+sos-fp6-storage install sd /nix/store/...-nixos-system-izels-fp6-plus-...   # the -sd system
+sos-fp6-storage copy sd
+```
+
+`make fp6-deploy` reads `/etc/sos-fp6-root` (ufs, sd, or none: the image) and builds the matching
+system, so a deploy never switches a system onto another root's disks.
+
+Next: a boot menu in the initrd (the Pi's `sos-menu.bash`) to pick UFS or the card at each boot
+without `sos-boot`, and USB sticks.
 
 ## Waydroid
 

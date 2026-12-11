@@ -9,6 +9,8 @@
 { pkgs }:
 let
   tools = import ../pkgs/fairphone-fp6/tools.nix { inherit pkgs; flash = false; };
+  # As installed on the phone (flashOnRebuild): flashing on unless SOS_FP6_FLASH says otherwise.
+  toolsOn = import ../pkgs/fairphone-fp6/tools.nix { inherit pkgs; flash = true; };
 in
 pkgs.runCommand "fp6-boot-test" {
   nativeBuildInputs = with pkgs; [ tools.sos-fp6-bootimg tools.sos-fp6-install android-tools gzip coreutils gnugrep diffutils ];
@@ -61,6 +63,22 @@ pkgs.runCommand "fp6-boot-test" {
   cmp -n "$(stat -c %s $SOS_FP6_DIR/boot.img)" $SOS_FP6_DIR/boot.img parts/boot_a || fail "boot_a not written"
   [ "$(stat -c %s parts/boot_a)" = $((4*1024*1024)) ] || fail "boot_a's size changed (truncated)"
   cmp parts/boot_b a.orig || fail "the other slot was touched"
+
+  echo "== --image FILE: an image built already (sos-boot's), the same checks and slot"
+  cp a.orig parts/boot_a; cp a.orig other.img; printf 'ANDROID!other' | dd of=other.img conv=notrunc status=none
+  head -c 2048 other.img > other-small.img
+  SOS_FP6_FLASH=1 sos-fp6-install --image other-small.img | tee log
+  grep -q "written to boot_a" log || fail "--image: not flashed"
+  cmp -n 2048 other-small.img parts/boot_a || fail "--image: boot_a isn't that image"
+  cmp parts/boot_b a.orig || fail "--image: the other slot was touched"
+
+  echo "== SOS_FP6_FLASH empty: no flashing, even where flashing is the default (sos-fp6-storage install)"
+  cp a.orig parts/boot_a
+  SOS_FP6_FLASH= ${toolsOn.sos-fp6-install}/bin/sos-fp6-install $sys | tee log
+  cmp parts/boot_a a.orig || fail "SOS_FP6_FLASH= still flashed"
+  ${toolsOn.sos-fp6-install}/bin/sos-fp6-install $sys | tee log
+  grep -q "written to boot_a" log || fail "flash = true: not flashing by default"
+  cp a.orig parts/boot_a
 
   echo "== refused: no slot (not on the command line, none active in the GPT)"
   cp a.orig parts/boot_a; echo "root=x quiet" > cmdline

@@ -82,9 +82,13 @@ in
     hardware.enableAllHardware = lib.mkForce false;
     # No TPM in a phone (and none in this kernel): the systemd initrd would load tpm-crb/tpm-tis.
     boot.initrd.systemd.tpm2.enable = false;
-    boot.initrd.availableKernelModules = [
+    # The whole list (mkForce): other modules add PC drivers this kernel doesn't build (round 13:
+    # unl0kr's i2c-designware/psmouse/usbtouchscreen stopped the initrd build). dm-crypt, the
+    # ciphers and USB HID are built in.
+    boot.initrd.availableKernelModules = lib.mkForce [
       "panel-novatek-nt37705" "spi-geni-qcom" "eswin_eph8621" # screen, touch (unlock keyboard)
-      "evdev" "hid-generic" "usb-storage" "uas" "btrfs"        # a USB keyboard or drive; the root
+      "evdev" "hid-generic" "hid-multitouch"                  # a USB keyboard/touch screen on OTG
+      "usb-storage" "uas" "btrfs"                             # a USB drive; the root
     ];
     boot.kernelParams = [ "console=tty0" ]; # (postmarketOS's kernel-cmdline.conf)
     # Qualcomm's userspace for its remote processors: QRTR naming, the file server they load

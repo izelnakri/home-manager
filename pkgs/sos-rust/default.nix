@@ -5,7 +5,9 @@
 #
 # vitureSdk: directory holding VITURE's libglasses.so (XRLinuxDriver's libs), baked in as the
 # default SDK path; $VITURE_SDK_PATH overrides it at runtime.
-{ lib, rustPlatform, stdenv, makeWrapper, fetchzip, vitureSdk ? null }:
+#
+# withWayland: sos-dashboard --wayland (a window: the Fairphone's dashboard), off for the Pi.
+{ lib, rustPlatform, stdenv, makeWrapper, fetchzip, wayland, libxkbcommon, vitureSdk ? null, withWayland ? false }:
 let
   # sos-dashboard's font: JetBrains Mono's official release (fixed-output download, architecture-
   # independent). nixpkgs builds it from source (fontmake, Qt, gstreamer...), which for the
@@ -24,6 +26,7 @@ rustPlatform.buildRustPackage {
     fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./rustfmt.toml ./crates ];
   };
   cargoLock.lockFile = ./Cargo.lock;
+  buildFeatures = lib.optionals withWayland [ "sos-dashboard/wayland" ];
   nativeBuildInputs = [ makeWrapper ];
 
   env = lib.optionalAttrs (vitureSdk != null) {
@@ -41,7 +44,8 @@ rustPlatform.buildRustPackage {
     install -Dm644 crates/viture-core/include/viture_core.h $out/include/viture_core.h
     wrapProgram $out/bin/sos-dashboard \
       --set-default SOS_DASHBOARD_FONT ${dashFonts}/fonts/ttf/JetBrainsMono-Regular.ttf \
-      --set-default SOS_DASHBOARD_FONT_BOLD ${dashFonts}/fonts/ttf/JetBrainsMono-Bold.ttf
+      --set-default SOS_DASHBOARD_FONT_BOLD ${dashFonts}/fonts/ttf/JetBrainsMono-Bold.ttf${lib.optionalString withWayland " \\
+      --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ wayland libxkbcommon ]}"}
     # buildRustPackage installs cdylibs/staticlibs from the release dir into lib/.
     ls $out/lib
   '';

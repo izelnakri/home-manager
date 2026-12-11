@@ -220,6 +220,17 @@
         fp6-host = import ./tests/fp6-host.nix { inherit pkgs inputs overlay-unstable; };
         fp6-host-phone-kernel = import ./tests/fp6-host.nix { inherit pkgs inputs overlay-unstable; phoneKernel = true; };
       };
+      # The Fairphone 6+ (hosts/fairphone-6-plus): its configuration + what makes each root differ.
+      fp6 = extra: nixpkgs.lib.nixosSystem {
+        system = "aarch64-linux";
+        modules = [
+          ({ config, pkgs, ... }: {
+            nixpkgs.overlays = [ overlay-unstable ];
+          })
+          ./hosts/fairphone-6-plus/configuration.nix
+        ] ++ extra;
+        specialArgs = { inherit inputs; };
+      };
     in {
       apps = nixinate.nixinate.${system} self;
 
@@ -300,6 +311,8 @@
       checks.aarch64-linux = let armPkgs = import nixpkgs { system = "aarch64-linux"; config.allowUnfree = true; }; in pi4Checks armPkgs // {
         # (aarch64 only: it checks the real phone system, which builds natively on the Pi)
         fp6-firmware = import ./tests/fp6-firmware.nix { pkgs = armPkgs; system = self.nixosConfigurations.fairphone-6-plus; };
+        # The phone's storage scripts on virtual disks (formats, keys, copy, backups, sos-boot).
+        fp6-storage = import ./tests/fp6-storage.nix { pkgs = armPkgs; };
       };
       checks.x86_64-linux = pi4Checks (import nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; }) // {
         # NixOS VM: virtual VITURE One on USB -> Monado's VITURE builder opens it
@@ -372,16 +385,12 @@
         # phase 1 (hosts/fairphone-6-plus/INSTALL.md): `fastboot boot` from RAM, root on microSD/USB.
         # (Was: "NOT yet a flashable device image: device kernel, DTBs, firmware, boot image
         # integration and installer are tracked in hosts/fairphone-6-plus/.")
-        fairphone-6-plus = nixpkgs.lib.nixosSystem {
-          system = "aarch64-linux";
-          modules = [
-            ({ config, pkgs, ... }: {
-              nixpkgs.overlays = [ overlay-unstable ];
-            })
-            ./hosts/fairphone-6-plus/configuration.nix
-          ];
-          specialArgs = { inherit inputs; };
-        };
+        # Three roots, one configuration (modules/fairphone/storage.nix): UFS (the default
+        # system, `make fp6-deploy`), the microSD's second system, and the first-install image.
+        fairphone-6-plus = fp6 [ { sos.fp6.storage.root = "ufs"; } ];
+        fairphone-6-plus-sd = fp6 [ { sos.fp6.storage.root = "sd"; } ];
+        fairphone-6-plus-image = fp6 [ ./hosts/fairphone-6-plus/image.nix ];
+        # (Was: fairphone-6-plus = nixpkgs.lib.nixosSystem { ...configuration.nix }: the image.)
       };
 
       homeConfigurations = {

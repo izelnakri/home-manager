@@ -268,9 +268,16 @@ pi4-test-changed:
 FP6 ?= izelnakri@172.16.42.1
 FP6_PASSWORD ?= testing
 FP6_SSH = nix shell nixpkgs\#sshpass -c sshpass -p '$(FP6_PASSWORD)' ssh -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$(HOME)/.cache/sos-fp6-known_hosts
+# The system to build is the one the phone runs (its /etc/sos-fp6-root: ufs, sd; none: the
+# first-install image), so a deploy never switches a system onto another root's disks.
+# FP6_CONFIG=<nixosConfigurations name> overrides it.
 fp6-deploy:
+	root=$$($(FP6_SSH) $(FP6) 'cat /etc/sos-fp6-root 2>/dev/null || echo image') && \
+	case "$$root" in ufs) cfg=fairphone-6-plus;; sd) cfg=fairphone-6-plus-sd;; image) cfg=fairphone-6-plus-image;; \
+	  *) echo "the phone's root is '$$root'?" >&2; exit 1;; esac && cfg=$${FP6_CONFIG:-$$cfg} && \
+	echo "the phone runs the $$root system: deploying $$cfg" && \
 	sys=$$(nix build --no-link --print-out-paths --option extra-sandbox-paths /var/cache/ccache $(PI4_TEST_JOBS) \
-	  .#nixosConfigurations.fairphone-6-plus.config.system.build.toplevel) && echo "system: $$sys" && \
+	  .#nixosConfigurations.$$cfg.config.system.build.toplevel) && echo "system: $$sys" && \
 	NIX_SSHOPTS="-o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$(HOME)/.cache/sos-fp6-known_hosts" \
 	  nix shell nixpkgs\#sshpass -c sshpass -p '$(FP6_PASSWORD)' nix copy --to ssh://$(FP6) "$$sys" && \
 	$(FP6_SSH) $(FP6) "echo '$(FP6_PASSWORD)' | sudo -S -p '' sh -c 'nix-env -p /nix/var/nix/profiles/system --set $$sys && $$sys/bin/switch-to-configuration switch'"

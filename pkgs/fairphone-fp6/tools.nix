@@ -25,16 +25,18 @@ let
     '';
   };
 
-  # sos-fp6-install SYSTEM: its boot image into /boot/fp6 (the one before kept), and with
+  # sos-fp6-install SYSTEM | --image FILE: its boot image into /boot/fp6 (the one before kept), and with
   # flashOnRebuild into the running slot's boot partition, after every check that can fail.
   # (SOS_FP6_CMDLINE / SOS_FP6_PARTS: the tests' stand-ins for /proc/cmdline and by-partlabel.)
   sos-fp6-install = pkgs.writeShellApplication {
     name = "sos-fp6-install";
     runtimeInputs = with pkgs; [ coreutils util-linux gnugrep gnused diffutils sos-fp6-bootimg ];
     text = ''
-      sys=$1 dir=''${SOS_FP6_DIR:-/boot/fp6} flash=''${SOS_FP6_FLASH:-${if flash then "1" else ""}}
+      sys=$1 dir=''${SOS_FP6_DIR:-/boot/fp6} flash=''${SOS_FP6_FLASH-${if flash then "1" else ""}}
       mkdir -p "$dir"
-      sos-fp6-bootimg "$sys" "$dir/boot.img.new"
+      # --image FILE: an image built already (sos-boot: the other system's), same checks after.
+      if [ "$sys" = --image ]; then cp "''${2:?--image FILE}" "$dir/boot.img.new"
+      else sos-fp6-bootimg "$sys" "$dir/boot.img.new"; fi
       if [ -e "$dir/boot.img" ] && ! cmp -s "$dir/boot.img" "$dir/boot.img.new"; then mv "$dir/boot.img" "$dir/previous.img"; fi
       mv "$dir/boot.img.new" "$dir/boot.img"
       echo "sos-fp6: $dir/boot.img ($(du -h "$dir/boot.img" | cut -f1)); from a computer: fastboot boot / fastboot flash boot it"

@@ -13,7 +13,10 @@
 # (Was its own copy of the password, "testing" hashed here: now the Pi's sos.password, below.)
 {
   imports = [
-    "${modulesPath}/installer/sd-card/sd-image.nix" # the root image (microSD or USB stick)
+    # (The first-install card image moved to ./image.nix: fairphone-6-plus-image. Was:
+    #   "${modulesPath}/installer/sd-card/sd-image.nix" # the root image (microSD or USB stick))
+    ../../modules/fairphone/storage.nix # UFS + microSD: two systems, ~/Storage, daily backups, sos-boot
+    ../../modules/fairphone/gestures.nix # two-finger swipes: dashboard ← Phosh → Waydroid
     ../../modules/fairphone/fp6.nix
     ../../modules/android.nix # scrcpy + adb (shared with the Pi)
     ../../modules/disk.nix # sos.disk: phase 2's encrypted userdata, the Pi's declaration
@@ -42,22 +45,24 @@
   sos.fp6.flashOnRebuild = true;
   # (Was: "NOT a flashable image yet": no kernel, DTB, firmware or boot image. Those are here now.)
 
-  # The root: ext4 labelled NIXOS_FP6, found by its label on the microSD card or a USB stick (OTG).
-  # Its first partition (FAT) carries this generation's boot.img too, for `fastboot boot` from
-  # any computer the card is read on.
-  image.baseName = "nixos-fp6";
-  sdImage = {
-    rootVolumeLabel = "NIXOS_FP6";
-    firmwarePartitionName = "FP6BOOT";
-    # Room for boot.img (35 MB: the kernel and a 23 MB initrd) and the next one; the default
-    # 30 MB stopped the first image build ("Disk full").
-    firmwareSize = 128;
-    compressImage = false;
-    populateFirmwareCommands = ''
-      cp ${config.system.build.bootImage} firmware/boot.img
-    '';
-    populateRootCommands = "";
-  };
+  # The root: modules/fairphone/storage.nix (sos.fp6.storage.root, set per system in flake.nix);
+  # the first-install card image (ext4 NIXOS_FP6 + FP6BOOT): ./image.nix. Was here:
+  # # The root: ext4 labelled NIXOS_FP6, found by its label on the microSD card or a USB stick (OTG).
+  # # Its first partition (FAT) carries this generation's boot.img too, for `fastboot boot` from
+  # # any computer the card is read on.
+  # image.baseName = "nixos-fp6";
+  # sdImage = {
+  #   rootVolumeLabel = "NIXOS_FP6";
+  #   firmwarePartitionName = "FP6BOOT";
+  #   # Room for boot.img (35 MB: the kernel and a 23 MB initrd) and the next one; the default
+  #   # 30 MB stopped the first image build ("Disk full").
+  #   firmwareSize = 128;
+  #   compressImage = false;
+  #   populateFirmwareCommands = ''
+  #     cp ${config.system.build.bootImage} firmware/boot.img
+  #   '';
+  #   populateRootCommands = "";
+  # };
 
   # One name everywhere, as the Pi's: Tailscale (`mosh izelnakri@izels-fp6-plus`), the LAN
   # (izels-fp6-plus.local), the prompt. Was: "fairphone-6-plus".

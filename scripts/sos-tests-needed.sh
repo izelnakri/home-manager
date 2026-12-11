@@ -13,7 +13,7 @@ set -euo pipefail
 system=${1:-$(nix eval --raw --impure --expr builtins.currentSystem)}
 flake=${FLAKE:-git+file://$PWD}
 # The usual order: no-VM checks, then VMs from shortest to longest (minutes on the Pi).
-order=(sos-menu fp6-boot fp6-firmware sos-bt-keepalive sos-headset sos-rust sos-route bt-access sos-dashboard
+order=(sos-menu fp6-boot fp6-firmware fp6-storage sos-bt-keepalive sos-headset sos-rust sos-route bt-access sos-dashboard
   sos-usb-access sos-usb-tether sos-printing sos-share tailnet-sites pi4-services sos-hotspot
   sos-netd sos-sync sos-uboot-once pi4-boot-menu fp6-host sos-unlock pi4-host fp6-host-phone-kernel)
 # "name outPath" per line, straight from Nix (no jq on the Pi).
