@@ -128,7 +128,8 @@ pkgs.testers.runNixOSTest {
         phone.succeed("su - izelnakri -c 'command -v nvim herdr fzf gh direnv >/dev/null'")
         phone.fail("su - izelnakri -c 'systemctl --user cat ironbar.service' >/dev/null 2>&1")  # (Phosh's bar, not ironbar)
         phone.wait_until_succeeds("systemctl is-active syncthing.service || systemctl --user -M izelnakri@ is-active syncthing.service", timeout=120)
-        phone.succeed("command -v bt-pair", "command -v xremap || systemctl cat xremap.service >/dev/null")
+        # (xremap: a user service. Was: "command -v xremap || systemctl cat xremap.service", a system lookup.)
+        phone.succeed("command -v bt-pair", "test -e /etc/systemd/user/xremap.service")
 
     with subtest("the phone's modem stack: ModemManager answers, Calls and Chatty are there"):
         # (No modem in a VM: rmtfs belongs to the real phone. ModemManager runs and lists none.)
