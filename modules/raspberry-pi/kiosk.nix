@@ -10,11 +10,13 @@
 { pkgs }:
 # acceptUnknown: a screen whose connector says "unknown" counts too, when none says "connected"
 # (a phone's built-in panel may; the Pi's composite output would, so it's off by default).
-{ name, displayLinkWait ? 30, fontSize ? 16, acceptUnknown ? false }:
+# pad: foot's padding, "XxY" pixels (left/right, top/bottom), e.g. a phone's rounded corners and
+# camera clear of the text. null: none (the Pi).
+{ name, displayLinkWait ? 30, fontSize ? 16, acceptUnknown ? false, pad ? null }:
 let
   footIni = pkgs.writeText "${name}-foot.ini" ''
     font=monospace:size=${toString fontSize}
-    [colors-dark]
+${if pad == null then "" else "    pad=${pad} center\n"}    [colors-dark]
     background=1a1b26
     foreground=c0caf5
     # A kiosk: nothing but the program (no new terminals, no opening links).

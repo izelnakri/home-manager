@@ -46,17 +46,19 @@ sos_keypad() {
   local kfd=${keypad_fd:-0} # (where keys come from: the menu reads its own, through a pipe)
   local plain=${keypad_plain:-} layer=abc show=0 val=${keypad_initial:-} lit="" lit_until=0 last_key="" last_t=0
   [ -z "$plain" ] || show=1
-  local rows cols buf c s seq b x y i j t kh top used wsum x0 x1 lab fg bg key w y0
+  local have rows cols buf c s seq b x y i j t kh top used wsum x0 x1 lab fg bg key w y0
   local zy0=() zy1=() zx0=() zx1=() zk=() REPLY_LINES=()
   keypad_value=""
-  # The keys of each layer, a row per line, keys split on spaces. PAD: half a key of ground.
-  local L_abc=$'q w e r t y u i o p\nPAD a s d f g h j k l PAD\n⇧ z x c v b n m ⌫\n123 , space . ⏎'
+  # The keys of each layer, a row per line, keys split on spaces. KEY~: half a key wider (the
+  # second row's ends: the indent is theirs, a bigger target for a thumb at the edge).
+  # (Was: PAD a s d f g h j k l PAD, half a key of ground either side, as Gboard draws it.)
+  local L_abc=$'q w e r t y u i o p\na~ s d f g h j k l~\n⇧ z x c v b n m ⌫\n123 , space . ⏎'
   local L_sym1=$'1 2 3 4 5 6 7 8 9 0\n@ # $ _ & - + ( ) /\n#+= * " \' : ; ! ? ⌫\nabc , space . ⏎'
   local L_sym2=$'~ ` | \\ ^ [ ] { } %\n< = > € £ ¥ ° • § ¶\n123 « » ¿ ¡ × ÷ ¬ ⌫\nabc , space . ⏎'
   # (hundredths of a second since boot: the lit key's time, a bounce's)
   kp_now() { local u; if read -r u _ < /proc/uptime 2>/dev/null; then REPLY=$((10#${u/./})); else REPLY=$((SECONDS * 100)); fi; }
   # A key's width in half-keys (a row is 20).
-  kp_weight() { case $1 in space) REPLY=10 ;; PAD) REPLY=1 ;; ⇧|⌫|123|abc|'#+='|⏎) REPLY=3 ;; *) REPLY=2 ;; esac; }
+  kp_weight() { case $1 in space) REPLY=10 ;; PAD) REPLY=1 ;; *~|⇧|⌫|123|abc|'#+='|⏎) REPLY=3 ;; *) REPLY=2 ;; esac; }
   kp_label() {
     case $1 in
       ⇧) if [ "$layer" = CAPS ]; then REPLY="⇪"; else REPLY="⇧"; fi ;;
@@ -146,7 +148,7 @@ sos_keypad() {
       wsum=0; for key in "${ks[@]}"; do kp_weight "$key"; wsum=$((wsum + REPLY)); done
       used=0 x0=1
       for ((j = 0; j < ${#ks[@]}; j++)); do
-        key=${ks[$j]}; kp_weight "$key"; used=$((used + REPLY))
+        key=${ks[$j]}; kp_weight "$key"; used=$((used + REPLY)); key=${key%\~} # (its width taken: the key itself)
         x1=$(( used * cols / wsum )); [ "$j" -lt $(( ${#ks[@]} - 1 )) ] || x1=$cols
         if [ "$key" != PAD ]; then
           w=$(( x1 - x0 )); [ "$w" -ge 1 ] || w=1 # (a column of ground after each key)
@@ -193,12 +195,18 @@ sos_keypad() {
   printf '%s' "${e}[?1049h${e}[?25l${e}[?1000h${e}[?1006h"
   local rc=""
   while [ -z "$rc" ]; do
-    # Drawn once what's already typed is read: taps come in faster than a frame on the Pi, and a
-    # bounce is told by how soon the same key comes again, not by how long the frame took.
-    read -r -t 0 -u "$kfd" || kp_draw
-    # Read: a lit key goes dark after 0.2 s; otherwise a redraw every second (the size may change).
-    kp_now; if [ "$REPLY" -lt "$lit_until" ]; then t=0.2; else t=1; fi
-    IFS= read -rsn1 -d "" -t "$t" -u "$kfd" c || { [ -z "$c" ] && continue; }
+    # Drawn once what's already typed is read, and not within 80 ms of a tap: a bounce is told by
+    # how soon the same key comes again, not by how long a frame takes (on the Pi, under load,
+    # longer than the bounce: it typed twice).
+    c="" have=""
+    kp_now
+    if [ $((REPLY - last_t)) -lt 8 ] && IFS= read -rsn1 -d "" -t 0.08 -u "$kfd" c; then have=1; fi
+    if [ -z "$have" ]; then
+      read -r -t 0 -u "$kfd" || kp_draw
+      # Read: a lit key goes dark after 0.2 s; otherwise a redraw every second (the size may change).
+      kp_now; if [ "$REPLY" -lt "$lit_until" ]; then t=0.2; else t=1; fi
+      IFS= read -rsn1 -d "" -t "$t" -u "$kfd" c || { [ -z "$c" ] && continue; }
+    fi
     case $c in
       "$e")
         seq=""; c=""; IFS= read -rsn1 -d "" -t 0.05 -u "$kfd" c || true

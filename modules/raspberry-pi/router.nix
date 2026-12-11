@@ -21,7 +21,8 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.sos.router;
-  ula = "fd42:5049:3400"; # (fd: private; 42 5049 34: "B", "PI", "4")
+  # (fd: private; 42 5049 34: "B", "PI", "4"; per machine: sos.router.ula, the Fairphone its own)
+  ula = config.sos.router.ula;
   common = ''
     cache-size=10000
   '' + lib.optionalString cfg.blockAds ''
@@ -43,9 +44,8 @@ in
   };
   options.sos.router.ula = lib.mkOption {
     type = lib.types.str;
-    default = ula;
-    readOnly = true;
-    description = "The /48 the Pi's networks number IPv6 from (usb-access.nix, bt-access.nix, remote.nix).";
+    default = "fd42:5049:3400"; # (was readOnly: two machines, one network each, must differ)
+    description = "The /48 the machine's networks number IPv6 from (usb-access.nix, bt-access.nix, remote.nix).";
   };
   options.sos.router.raArgs = lib.mkOption {
     type = lib.types.functionTo (lib.types.listOf lib.types.str);
@@ -68,13 +68,23 @@ in
     boot.kernel.sysctl."net.ipv4.tcp_congestion_control" = "bbr";
 
     # (-C first: the firewall reloads its own chains, not mangle's, so -A alone would pile up.)
-    networking.firewall.extraCommands = ''
+    # The iptables firewall (the Pi); nftables (the Fairphone, whose kernel lacks old xt_* matches): its own table.
+    networking.firewall.extraCommands = lib.mkIf (!config.networking.nftables.enable) ''
       iptables -t mangle -C FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null ||
         iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
     '';
-    networking.firewall.extraStopCommands = ''
+    networking.firewall.extraStopCommands = lib.mkIf (!config.networking.nftables.enable) ''
       iptables -t mangle -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || true
     '';
+    networking.nftables.tables.sos-mss = lib.mkIf config.networking.nftables.enable {
+      family = "inet";
+      content = ''
+        chain forward {
+          type filter hook forward priority mangle; policy accept;
+          tcp flags syn / syn,rst tcp option maxseg size set rt mtu
+        }
+      '';
+    };
 
     services.udev.extraRules = ''
       ACTION=="add", SUBSYSTEM=="net", KERNEL=="end*|eth*|wl*|uap*|usb*|enx*|bnep*|pan*", ATTR{queues/rx-0/rps_cpus}="f"

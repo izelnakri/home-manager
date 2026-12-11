@@ -8,6 +8,10 @@
     ../../modules/fairphone/fp6.nix
     ../../modules/fairphone/usb-net.nix # ssh -p 2222 unlock@172.16.42.1 over the cable
     ../../modules/fairphone/unlock.nix
+    # The main system's ways in, before the disk is open (round 13b: the Pi's unlock system had
+    # them, this one only the cable): its hotspot, Bluetooth (open pairing: any phone, a keyboard),
+    # sharing; the Wi-Fi networks come from the main system (sos-unlock-wifi).
+    ../../modules/fairphone/net.nix
   ];
   sos.fp6.enable = true;
   sos.fp6.unlock.role = "unlock";
@@ -34,4 +38,6 @@
 
   nixpkgs.config.allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) [ "firmware-fairphone-fp6" ];
   system.stateVersion = "26.05";
+  # Pairing open here, as on the Pi's unlock system (encryption.nix): nobody has a desktop to accept.
+  sos.bluetooth.access.openPairing = true;
 }

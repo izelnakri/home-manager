@@ -54,7 +54,8 @@ in
     enable = lib.mkEnableOption "zero-setup Bluetooth access (pairing window, serial console, SSH over PAN)";
     name = lib.mkOption {
       type = lib.types.str;
-      default = "izels-pi4";
+      default = config.networking.hostName; # (was "izels-pi4")
+      defaultText = lib.literalExpression "config.networking.hostName";
       description = "Bluetooth name the phone sees.";
     };
     window = lib.mkOption {

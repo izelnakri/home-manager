@@ -35,6 +35,7 @@
     ../../modules/printing.nix # sos.printing: any printer, by cable or wirelessly
     ../../modules/raspberry-pi/audio.nix # PipeWire + Bluetooth headsets (A2DP + HFP mic), bt-pair
     ../../modules/raspberry-pi/xremap.nix # sos.xremap: the omnibook's key remaps, for a keyboard on a dock
+    ../../modules/fairphone/net.nix # the Pi's ways in: hotspot, Bluetooth, sharing both ways (round 13b)
   ];
 
   sos.fp6.enable = true;

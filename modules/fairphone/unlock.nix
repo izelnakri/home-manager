@@ -43,6 +43,9 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
       chg=$(cat /sys/class/power_supply/battery/status 2>/dev/null || true)
       notes=("$(date '+%a %d %b %H:%M')''${bat:+ · battery $bat%}''${chg:+ ($chg)}")
       notes+=("USB cable: ssh -p 2222 unlock@172.16.42.1")
+      # Its own Wi-Fi network and Bluetooth (modules/fairphone/net.nix), as the Pi's prompt says.
+      notes+=("Hotspot ${config.sos.hotspot.ssid or "izels-fp6-plus"} (password ${config.sos.hotspot.password or "izelnakri"}): ssh -p 2222 unlock@${lib.head (lib.splitString "/" (config.sos.hotspot.address or "10.42.6.1/24"))}")
+      notes+=("Bluetooth ${config.sos.bluetooth.access.name or "izels-fp6-plus"} (pair, then): ssh -p 2222 unlock@${config.sos.bluetooth.access.network.address or "10.44.6.1"}")
       addr=$(ip -4 -o addr show scope global 2>/dev/null | awk '{ split($4, a, "/"); if (a[1] != "172.16.42.1") { print a[1]; exit } }' || true)
       ssid=$(nmcli -t -f active,ssid dev wifi 2>/dev/null | awk -F: '$1 == "yes" { print $2; exit }' || true)
       if [ -n "$addr" ]; then notes+=("Wi-Fi''${ssid:+ $ssid}: ssh -p 2222 unlock@$addr")
@@ -349,7 +352,7 @@ in
           Restart = "always";
           RestartSec = 2;
           User = "unlock";
-          ExecStart = "${import ../raspberry-pi/kiosk.nix { inherit pkgs; } { name = "sos-unlock-screen"; fontSize = 30; displayLinkWait = 0; acceptUnknown = true; }}/bin/sos-unlock-screen ${lib.getExe unlock-shell}";
+          ExecStart = "${import ../raspberry-pi/kiosk.nix { inherit pkgs; } { name = "sos-unlock-screen"; fontSize = 30; displayLinkWait = 0; acceptUnknown = true; pad = "28x150"; }}/bin/sos-unlock-screen ${lib.getExe unlock-shell}";
           PAMName = "login";
           TTYPath = "/dev/tty1";
           TTYReset = "yes";

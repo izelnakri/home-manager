@@ -30,6 +30,17 @@ let
 in
 {
   config = lib.mkIf phosh.enable {
+    # The on-screen keyboard, started when Phosh first asks for it (round 13b: after the unlock's
+    # hand-over Phosh asked 1.5 s before Stevia was up, "sm.puri.OSK0 ... is not activatable", and
+    # the lock screen had no keyboard: no password could be typed). D-Bus now starts its unit.
+    services.dbus.packages = [
+      (pkgs.writeTextDir "share/dbus-1/services/sm.puri.OSK0.service" ''
+        [D-BUS Service]
+        Name=sm.puri.OSK0
+        Exec=${pkgs.coreutils}/bin/false
+        SystemdService=mobi.phosh.OSK.service
+      '')
+    ];
     programs.hyprland.enable = true;
     environment.systemPackages = [ sos-session pkgs.kitty ]; # (Hyprland's default config opens kitty)
 
