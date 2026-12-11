@@ -23,6 +23,14 @@ in
       default = ../../static/.config/xremap/izels-pi4/config.yml;
       description = "xremap config.yml.";
     };
+    ignore = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      # xremap takes every device that reports keys, and a touchscreen does (BTN_TOUCH): it then
+      # re-sends it through its own keyboard/mouse, which can't carry multi-touch, and the touch
+      # UI gets nothing (round 13b: Phosh's lock screen and keyboard dead on the Fairphone).
+      default = [ "Touchscreen" "touchscreen" "ADS7846" ];
+      description = "Input device names (or parts of them) xremap never takes.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -34,7 +42,8 @@ in
       unitConfig.ConditionUser = cfg.user;
       path = [ pkgs.wireplumber ]; # the F-key launchers (wpctl)
       serviceConfig = {
-        ExecStart = "${pkgs.xremap}/bin/xremap --watch=device ${cfg.config}";
+        # ExecStart = "${pkgs.xremap}/bin/xremap --watch=device ${cfg.config}";
+        ExecStart = "${pkgs.xremap}/bin/xremap --watch=device ${lib.concatMapStringsSep " " (d: "--ignore ${lib.escapeShellArg d}") cfg.ignore} ${cfg.config}";
         Restart = "always";
         RestartSec = 2;
       };
