@@ -10,21 +10,25 @@
 # Phase 2 (INSTALL.md): the root on `userdata`, encrypted (sos.disk, unl0kr's on-screen keyboard
 # in the initrd), and a boot menu over UFS, microSD and USB, as the Pi's.
 { config, lib, pkgs, modulesPath, ... }:
-let
-  # The same password as the Pi's (sos.password there: "testing"), hashed at build time.
-  hash = pkgs.runCommand "fp6-password-hash" { nativeBuildInputs = [ pkgs.mkpasswd ]; } ''
-    printf '%s' testing | mkpasswd --stdin -m sha-512 -S Fp6nasSaltFixed1 > $out
-  '';
-in
+# (Was its own copy of the password, "testing" hashed here: now the Pi's sos.password, below.)
 {
   imports = [
     "${modulesPath}/installer/sd-card/sd-image.nix" # the root image (microSD or USB stick)
     ../../modules/fairphone/fp6.nix
     ../../modules/android.nix # scrcpy + adb (shared with the Pi)
     ../../modules/disk.nix # sos.disk: phase 2's encrypted userdata, the Pi's declaration
+    ../../modules/raspberry-pi/passwords.nix # sos.password: the Pi's one password (login, sudo, lock screen)
+    ../../modules/raspberry-pi/tailscale-join.nix # Tailscale, as izels-fp6-plus
+    ../../modules/fairphone/sessions.nix # Phosh or Hyprland (sos-session)
+    ../../modules/fairphone/modem.nix # mobile data, SMS, calls (rmtfs read-only, ModemManager)
+    ../../modules/fairphone/hwcheck.nix # sos-fp6-check: the hardware, on the phone (make fp6-hwtest)
+    ../../modules/fairphone/waydroid-gapps.nix # Waydroid's image with Google's apps, fetched once
   ];
 
   sos.fp6.enable = true;
+  # Installed (round 13: boot_a holds NixOS): a rebuild on the phone writes its boot image to the
+  # running slot's boot partition too, through sos-fp6-install's checks (pkgs/fairphone-fp6/tools.nix).
+  sos.fp6.flashOnRebuild = true;
   # (Was: "NOT a flashable image yet": no kernel, DTB, firmware or boot image. Those are here now.)
 
   # The root: ext4 labelled NIXOS_FP6, found by its label on the microSD card or a USB stick (OTG).
@@ -44,13 +48,45 @@ in
     populateRootCommands = "";
   };
 
-  networking.hostName = "fairphone-6-plus";
+  # One name everywhere, as the Pi's: Tailscale (`mosh izelnakri@izels-fp6-plus`), the LAN
+  # (izels-fp6-plus.local), the prompt. Was: "fairphone-6-plus".
+  networking.hostName = "izels-fp6-plus";
+  services.avahi = {
+    enable = true;
+    nssmdns4 = true; # (and izels-pi4.local, omnibook.local from here)
+    settings.publish = { disable-publishing = false; publish-addresses = true; };
+  };
+  # As on the Pi (remote.nix): tailnet devices are yours, everything is open to them; other
+  # networks see SSH + mosh.
+  networking.firewall.trustedInterfaces = [ "tailscale0" ];
+  programs.mosh.enable = true;
   networking.networkmanager.enable = true;
   networking.firewall.enable = true;
+  # The firewall on nftables (round 13, the first boot on the phone): the iptables one failed,
+  # "Extension pkttype revision 0 not supported, missing kernel module?" (this kernel has nf_tables
+  # but not every old xt_* match); nftables matches packet types natively.
+  networking.nftables.enable = true;
+
+  # NixOS's "grow the root to fill the card" failed on the first boot: `lsblk -o MAJ:MIN` pads its
+  # output ("179:2  "), and sfdisk refused "-N2  ". (It also takes the minor number for the
+  # partition's: equal on an SD card only by luck.) The partition number itself, trimmed. It only
+  # runs on a card's first boot (its condition file is gone after that): a card whose first boot
+  # failed to grow is grown by hand (`sfdisk -N2` + `resize2fs`, done for the first card in round 13).
+  systemd.services.expand-root-partition.script = lib.mkForce ''
+    rootPart=$(${lib.getExe' pkgs.util-linux "findmnt"} -n -o SOURCE /)
+    bootDevice=$(${lib.getExe' pkgs.util-linux "lsblk"} -npo PKNAME "$rootPart")
+    partNum=$(${lib.getExe' pkgs.util-linux "lsblk"} -npo PARTN "$rootPart" | tr -d '[:space:]')
+    echo ",+," | ${lib.getExe' pkgs.util-linux "sfdisk"} -N"$partNum" --no-reread "$bootDevice"
+    ${lib.getExe' pkgs.parted "partprobe"}
+    ${lib.getExe' pkgs.e2fsprogs "resize2fs"} "$rootPart"
+  '';
 
   # The time zone follows the phone, as on the Pi (tzupdate: by its address).
   time.timeZone = null;
   services.tzupdate.enable = true;
+  # Offline (no default route): skipped, not failed (round 13: a failed unit on every boot and
+  # every rebuild until the phone first went online).
+  systemd.services.tzupdate.serviceConfig.ExecCondition = "${pkgs.bash}/bin/sh -c '${pkgs.iproute2}/bin/ip route show default | ${pkgs.gnugrep}/bin/grep -q .'";
   i18n.defaultLocale = "en_US.UTF-8";
 
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
@@ -61,16 +97,38 @@ in
     isNormalUser = true;
     extraGroups = [ "wheel" "networkmanager" "video" "render" "input" "feedbackd" "dialout" ];
     shell = pkgs.zsh;
-    hashedPasswordFile = "${hash}";
+    # (password: sos.password, modules/raspberry-pi/passwords.nix; was hashedPasswordFile = "${hash}")
     openssh.authorizedKeys.keys = import ../../modules/ssh-keys.nix;
   };
-  users.users.root.hashedPasswordFile = "${hash}";
+  # (root's too: passwords.nix; was users.users.root.hashedPasswordFile = "${hash}")
 
   programs.zsh.enable = true;
   security.sudo.wheelNeedsPassword = true;
   security.polkit.enable = true;
 
   # The phone's shell: Phosh (touch first, squeekboard's on-screen keyboard, the lock screen).
+  # The on-screen keyboard at Phosh's own version (round 13, the first boot on the phone): nixpkgs
+  # has Stevia 0.59 with phoc and phosh 0.54, and 0.59 waits for a clipboard protocol phoc 0.54
+  # doesn't have (ext_data_control_manager_v1): "Failed to find all Wayland globals, giving up",
+  # 48 restarts, and the lock screen's keyboard button did nothing. The three are released together;
+  # back to nixpkgs' own once phoc catches up.
+  nixpkgs.overlays = [
+    (final: prev: {
+      stevia = if prev.phoc.version != "0.54.0" || prev.stevia.version != "0.59.0" then prev.stevia else prev.stevia.overrideAttrs (old: {
+        version = "0.54.0";
+        src = final.fetchFromGitLab {
+          domain = "gitlab.gnome.org";
+          owner = "World/Phosh";
+          repo = "stevia";
+          tag = "v0.54.0";
+          hash = "sha256-eCM2PSn0sDnL7iDbgt6phQsGmdeBfkVjOkxt42WxyXo=";
+        };
+        # 0.54 predates the govarnam option nixpkgs' 0.59 recipe turns off ("Unknown option").
+        mesonFlags = builtins.filter (f: !(lib.hasPrefix "-Dgovarnam" f)) old.mesonFlags;
+      });
+    })
+  ];
+
   services.desktopManager.phosh = {
     enable = true;
     user = "izelnakri";
@@ -98,6 +156,10 @@ in
         echo Fairphone > $g/strings/0x409/manufacturer
         echo "fairphone-6-plus (NixOS)" > $g/strings/0x409/product
         echo NCM > $g/configs/c.1/strings/0x409/configuration
+        # The same MAC addresses every boot (round 13: random ones each boot, and the computer's old
+        # lease held the one address: "no address available").
+        echo 02:f6:00:00:00:01 > $g/functions/ncm.usb0/dev_addr  # the phone's side
+        echo 02:f6:00:00:00:02 > $g/functions/ncm.usb0/host_addr # the computer's side
         ln -s $g/functions/ncm.usb0 $g/configs/c.1/
       fi
       udc=$(ls /sys/class/udc | head -1)
@@ -114,13 +176,25 @@ in
     settings = {
       interface = "usb0";
       bind-dynamic = true;
-      dhcp-range = [ "172.16.42.2,172.16.42.2,255.255.255.0,1h" ];
+      # The computer gets .2; a second one (another cable, a stale lease) up to .9.
+      # Was: [ "172.16.42.2,172.16.42.2,255.255.255.0,1h" ]
+      dhcp-range = [ "172.16.42.2,172.16.42.9,255.255.255.0,1h" ];
+      dhcp-host = [ "02:f6:00:00:00:02,172.16.42.2" ];
+      dhcp-authoritative = true; # (a lease from a previous boot doesn't block a new one)
       dhcp-option = [ "3" "6" ]; # (no gateway or DNS: the computer keeps its own internet)
       port = 0; # (DHCP only)
     };
   };
   networking.networkmanager.unmanaged = [ "usb0" ];
   networking.firewall.interfaces.usb0.allowedUDPPorts = [ 67 ];
+
+  # The power button is Phosh's: a short press blanks or wakes the screen. Round 13: Phosh didn't
+  # start (no GPU firmware), so systemd's default took the key: every press to wake the screen
+  # powered the phone off. Without Phosh, a short press now does nothing; holding it still powers off.
+  services.logind.settings.Login = {
+    HandlePowerKey = "ignore";
+    HandlePowerKeyLongPress = "poweroff";
+  };
 
   services.openssh = {
     enable = true;
@@ -129,6 +203,18 @@ in
 
   environment.systemPackages = with pkgs; [
     git vim htop fastfetch usbutils pciutils
+    wl-clipboard # wl-copy / wl-paste: the clipboard from a terminal (Waydroid carries its own)
+    # The everyday apps: GNOME's adaptive ones (they fit a phone screen under Phosh), all prebuilt
+    # on cache.nixos.org (round 13: nothing here may take long to build on the Pi).
+    epiphany          # Web (GNOME's browser: touch-friendly, adaptive)
+    gnome-console     # a terminal (Stevia's terminal layout: Ctrl, Esc, arrows)
+    snapshot          # Camera (libcamera: the front and wide cameras work upstream)
+    gnome-maps gnome-clocks gnome-weather gnome-calculator
+    gnome-contacts gnome-calendar # (Calls and Chatty find names in Contacts)
+    nautilus          # Files
+    loupe             # Image Viewer
+    amberol           # Music
+    gnome-text-editor
   ];
 
   nixpkgs.config.allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) [ "firmware-fairphone-fp6" ];

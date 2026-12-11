@@ -30,7 +30,7 @@ let
   # (SOS_FP6_CMDLINE / SOS_FP6_PARTS: the tests' stand-ins for /proc/cmdline and by-partlabel.)
   sos-fp6-install = pkgs.writeShellApplication {
     name = "sos-fp6-install";
-    runtimeInputs = with pkgs; [ coreutils util-linux gnugrep diffutils sos-fp6-bootimg ];
+    runtimeInputs = with pkgs; [ coreutils util-linux gnugrep gnused diffutils sos-fp6-bootimg ];
     text = ''
       sys=$1 dir=''${SOS_FP6_DIR:-/boot/fp6} flash=''${SOS_FP6_FLASH:-${if flash then "1" else ""}}
       mkdir -p "$dir"
@@ -39,10 +39,27 @@ let
       mv "$dir/boot.img.new" "$dir/boot.img"
       echo "sos-fp6: $dir/boot.img ($(du -h "$dir/boot.img" | cut -f1)); from a computer: fastboot boot / fastboot flash boot it"
       [ -n "$flash" ] || exit 0
-      # The running slot, as ABL told the kernel. None: not started by ABL (fastboot boot from a
-      # computer still passes it), so nothing to flash.
+      # The running slot: as ABL told the kernel, when it does. The FP6's doesn't (round 13: no
+      # androidboot.slot_suffix with a header-2 image), so else from the GPT: Qualcomm's A/B
+      # attribute bit 50 ("active") on boot_a / boot_b, which must be on exactly one of them.
+      # Only read: nothing here ever changes a slot. Neither way: not flashing.
+      # (SOS_FP6_ATTRS: the tests' stand-in, "a:<bits> b:<bits>", as sfdisk --part-attrs prints.)
       slot=$(grep -o 'androidboot.slot_suffix=_[ab]' "''${SOS_FP6_CMDLINE:-/proc/cmdline}" | cut -d= -f2 || true)
-      [ -n "$slot" ] || { echo "sos-fp6: no slot on the kernel command line: not flashing (fastboot flash boot $dir/boot.img)"; exit 0; }
+      if [ -z "$slot" ]; then
+        active=""
+        for s in a b; do
+          if [ -n "''${SOS_FP6_ATTRS:-}" ]; then
+            attrs=$(tr ' ' '\n' <<<"$SOS_FP6_ATTRS" | sed -n "s/^$s://p")
+          else
+            dev=$(readlink -f "/dev/disk/by-partlabel/boot_$s" 2>/dev/null) || continue
+            attrs=$(sfdisk --part-attrs "/dev/$(lsblk -no PKNAME "$dev")" "$(lsblk -no PARTN "$dev" | tr -d ' ')" 2>/dev/null || true)
+          fi
+          if tr -s ',:' '\n' <<<"$attrs" | grep -qx 50; then active="$active _$s"; fi
+        done
+        if [ "$(wc -w <<<"$active")" = 1 ]; then slot=''${active# }; fi
+        [ -n "$slot" ] && echo "sos-fp6: running slot ''${slot#_} (from the GPT: boot''${slot} is the active one)"
+      fi
+      [ -n "$slot" ] || { echo "sos-fp6: the running slot is unclear (kernel command line, GPT): not flashing (fastboot flash boot $dir/boot.img)"; exit 0; }
       part=''${SOS_FP6_PARTS:-/dev/disk/by-partlabel}/boot$slot
       [ -b "$part" ] || [ -f "$part" ] || { echo "sos-fp6: no $part: not flashing" >&2; exit 1; }
       size=$(stat -c %s "$dir/boot.img")

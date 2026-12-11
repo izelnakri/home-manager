@@ -9,6 +9,7 @@
 #   nix build .#checks.x86_64-linux.sos-usb-access -L      (part of make pi4-test-fast)
 { pkgs }:
 pkgs.testers.runNixOSTest {
+  imports = [ ./lib/test-defaults.nix ]; # (no documentation in the test VMs: faster, same checks)
   name = "sos-usb-access";
 
   nodes.machine = { lib, ... }: {

@@ -7,6 +7,26 @@ isn't that, the "if not" column of README "Peripheral checklist" has the first c
 
 ## This round, in this order
 
+**Round 13** (2026-12-10): the phone on the Pi's USB-A port, the menu's buttons on a phone, the
+Fairphone's config in a VM. Both disks written again; restart into either. Then:
+
+- **Phone on USB-A, "USB tethering" on** (Android: USB Preferences → "This device" controls USB,
+  which is right: the Pi's USB-A port is a host only, it can't take that role):
+  - The Pi's internet stays on its Wi-Fi: `ip route | grep default` lists wlan0 (600) first and
+    the phone (700) after it. A phone without internet of its own sinks further (+20000).
+  - **SSH from the phone to the Pi:** `sos-uplink` (or `ip -4 addr`) shows the Pi's address on
+    the phone's network (`10.x.y.z`); in Termux `ssh izelnakri@10.x.y.z` with the password
+    works (and mosh). Unplugged, that network no longer takes passwords.
+  - **The Pi's internet on the phone** over USB-A takes USB debugging (Developer options):
+    gnirehtet starts by itself (`systemctl status sos-phone-internet`); Termux then also
+    reaches the Pi at `ssh -p 2222 izelnakri@localhost`. Without USB debugging: Wi-Fi
+    (the `izels-pi4` hotspot) or Bluetooth.
+- **Boot menu on a phone** (over SSH, or any small terminal): the buttons are always there now:
+  ▲ ▼ ↵ GO / on one row under 40 columns (FIND, DISKS, OFF on a second row when there's room),
+  each stretched to the width for a thumb.
+- **Fairphone config in a VM:** `make pi4-test T=fp6-host` (~15 min): boots the phone's real
+  config, Phosh, Waydroid, and SSH over a virtual USB cable.
+
 **Round 12** (2026-12-10): router, IPv6, never asleep. Both disks written again; restart into
 either. Then, before Round 11's list:
 

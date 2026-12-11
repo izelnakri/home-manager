@@ -1,6 +1,11 @@
 # Tailscale with joining by itself (moved out of hosts/izels-pi4/configuration.nix so the fast
 # VM test, tests/pi4-services.nix, imports exactly this). See the README, "Stable SSH address".
 { config, lib, pkgs, ... }:
+let
+  # This host's name on the tailnet (izels-pi4, izels-fp6-plus). Its tag stays tag:izels-pi4: the one
+  # the tailnet's policy already owns (a new tag needs adding to it first).
+  name = config.networking.hostName;
+in
 {
   # Stable address on your tailnet, from any network (no LAN/mDNS needed): `mosh izelnakri@izels-pi4`
   # from every tailnet device. Joins by itself on first boot when `make pi4-flash` put a key on
@@ -50,10 +55,10 @@
       if [ "$(state)" = NeedsLogin ] || [ "$(state)" = NeedsMachineAuth ]; then
         case "$key" in
           tskey-client-*)
-            tailscale up --timeout=120s --hostname=izels-pi4 --advertise-tags=tag:izels-pi4 \
+            tailscale up --timeout=120s --hostname=${name} --advertise-tags=tag:izels-pi4 \
               --auth-key "$key?ephemeral=false&preauthorized=true" ;;
           *)
-            tailscale up --timeout=120s --hostname=izels-pi4 --auth-key "$key" ;;
+            tailscale up --timeout=120s --hostname=${name} --auth-key "$key" ;;
         esac
       fi
       if [ "$(state)" != Running ]; then
@@ -62,7 +67,7 @@
       fi
       rm -f /boot/tailscale-authkey
       sync
-      echo "joined the tailnet as izels-pi4; deleted the one-time key from the card"
+      echo "joined the tailnet as ${name}; deleted the one-time key from the card"
     '';
   };
 }

@@ -27,19 +27,31 @@ in
       description = "sos-dashboard in the browser (http://izels-pi4:${toString cfg.port}/, tailnet only)";
       after = [ "network.target" "dbus.service" ];
       wantedBy = [ "multi-user.target" ];
-      path = [ tools pkgs.netpbm pkgs.darkhttpd pkgs.coreutils ];
+      path = [ tools pkgs.netpbm pkgs.darkhttpd pkgs.coreutils pkgs.findutils ];
       script = ''
         d=$RUNTIME_DIRECTORY
         install -m 0644 ${./dashboard-web.html} "$d/index.html"
-        darkhttpd "$d" --port ${toString cfg.port} --no-listing --no-server-id &
+        log=/tmp/requests # (darkhttpd's request log: outside what it serves; this service's own /tmp)
+        : > "$log"
+        darkhttpd "$d" --port ${toString cfg.port} --no-listing --no-server-id --log "$log" &
         frame() { # size name
           sos-dashboard --once --size "$1" --out "$d/$2.ppm" 2>/dev/null &&
             pnmtopng "$d/$2.ppm" > "$d/$2.png.tmp" 2>/dev/null && mv "$d/$2.png.tmp" "$d/$2.png"
           rm -f "$d/$2.ppm"
         }
+        # A first frame of each, for whoever opens the page first.
+        frame 1440x960 landscape
+        frame 720x1280 portrait
+        # Then only while someone looks, and only the shape they look at (round 13: two full frames
+        # every 3 s, day and night, with nobody watching: part of a load of 40 on the Pi). The page
+        # asks for its frame every few seconds; none asked for in the last minute: nobody's there.
         while true; do
-          frame 1440x960 landscape
-          frame 720x1280 portrait
+          if [ -n "$(find "$log" -newermt '60 seconds ago' 2>/dev/null)" ]; then
+            recent=$(tail -n 40 "$log")
+            case $recent in *landscape.png*) frame 1440x960 landscape ;; esac
+            case $recent in *portrait.png*) frame 720x1280 portrait ;; esac
+            [ "$(stat -c %s "$log")" -lt 1000000 ] || : > "$log" # (kept small: RAM)
+          fi
           sleep ${toString cfg.interval}
         done
       '';

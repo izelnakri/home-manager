@@ -19,6 +19,16 @@
 let
   cfg = config.sos.usb.phoneSsh;
   port = builtins.head config.services.openssh.ports;
+  # gnirehtet with the Pi's own adb (round 13). nixpkgs' wraps it with the Android SDK's
+  # platform-tools adb, an x86_64 binary: on the Pi every `gnirehtet install` failed ("Exec format
+  # error"), silently (its output went to /dev/null), so a phone never got the Pi's internet. And
+  # one adb (android-tools) for everything: two versions kill each other's server.
+  gnirehtet = pkgs.runCommand "gnirehtet-${pkgs.gnirehtet.version}" { meta.mainProgram = "gnirehtet"; } ''
+    mkdir -p $out/bin
+    sed "s|^export ADB=.*|export ADB='${pkgs.android-tools}/bin/adb'|" ${pkgs.gnirehtet}/bin/gnirehtet > $out/bin/gnirehtet
+    chmod +x $out/bin/gnirehtet
+    grep -q "ADB='${pkgs.android-tools}/bin/adb'" $out/bin/gnirehtet # (the wrapper's form changed: fail here)
+  '';
   sos-phone-ssh = pkgs.writeShellApplication {
     name = "sos-phone-ssh";
     runtimeInputs = with pkgs; [ coreutils gawk gnugrep android-tools ] ++ lib.optional cfg.internet gnirehtet;
@@ -76,7 +86,8 @@ let
               if [ "''${INTERNET:-${if cfg.internet then "1" else "0"}}" = 1 ] && [ -z "''${online[$serial]:-}" ]; then
                 if ! "$adb" -s "$serial" shell pm list packages com.genymobile.gnirehtet 2>/dev/null | grep gnirehtet >/dev/null; then
                   tell "$serial" "phone $serial: installing gnirehtet (internet through the Pi)"
-                  "$gn" install "$serial" >/dev/null 2>&1 || true
+                  # (Was: >/dev/null 2>&1, which hid round 13's failing adb: the journal shows why now.)
+                  "$gn" install "$serial" 2>&1 | tail -n 3 || true
                 fi
                 if "$gn" start "$serial" >/dev/null 2>&1; then
                   online[$serial]=1
@@ -157,11 +168,66 @@ in
       description = "Internet for a phone on a USB cable (gnirehtet relay)";
       wantedBy = [ "multi-user.target" ];
       serviceConfig = {
-        ExecStart = "${lib.getExe pkgs.gnirehtet} relay";
+        ExecStart = "${lib.getExe gnirehtet} relay";
         DynamicUser = true;
         Restart = "always";
         RestartSec = 5;
       };
     };
+
+    # A phone's own USB tethering (its "USB tethering" switch: the phone is the router, RNDIS on
+    # Android, ipheth on an iPhone), round 12. Two things went wrong with it:
+    #  - it took the Pi's internet: its link came up at metric 100, ahead of the Wi-Fi (600),
+    #    with no internet behind it (the phone's own was off): the Pi, its tailnet and everyone
+    #    on its hotspot went dark. Now it ranks after Wi-Fi (a phone with internet is a fallback,
+    #    not your mobile data while home Wi-Fi works), and a link without internet sinks further
+    #    by itself (router.nix: NetworkManager's connectivity check).
+    #  - SSH with a password from the phone was refused: passwords only come from your own
+    #    links, and Android numbers its tethering network anew each time (10.248.47.0/24 that
+    #    day), so no fixed list has it. While the link is up its network counts as yours (a cable
+    #    in your hand, like the USB-C and Bluetooth ones): `ssh izelnakri@<the Pi's address
+    #    there>` (sos-uplink shows it), mosh too.
+    networking.networkmanager.settings."connection-phone-tethering" = {
+      match-device = "driver:rndis_host,driver:ipheth";
+      "ipv4.route-metric" = 700;
+      "ipv6.route-metric" = 700;
+      "connection.autoconnect-retries" = 0; # (forever: below)
+    };
+    # A Linux phone's USB network (the Fairphone on NixOS: NCM, its DHCP gives 172.16.42.2) and
+    # phones' tethering: retried forever. Round 13: NetworkManager's default (4 tries, then the
+    # connection is blocked) gave up while the phone restarted, and the cable stayed dead after.
+    networking.networkmanager.settings."connection-phone-usb" = {
+      match-device = "driver:cdc_ncm";
+      "connection.autoconnect-retries" = 0;
+    };
+    networking.networkmanager.dispatcherScripts = [ {
+      type = "basic";
+      source = pkgs.writeShellScript "sos-phone-tether-ssh" ''
+        PATH=${lib.makeBinPath (with pkgs; [ coreutils iproute2 gawk systemd ])}
+        dev=$1 action=$2 dir=/run/sos-phone-tether
+        # (SOS_TETHER_DRIVER: tests/pi4-host.nix, whose "phone" is a veth)
+        drv=''${SOS_TETHER_DRIVER:-$(basename "$(readlink -f "/sys/class/net/$dev/device/driver" 2>/dev/null)" 2>/dev/null || true)}
+        case $action in
+          up | dhcp4-change)
+            case $drv in rndis_host | ipheth) ;; *) exit 0 ;; esac
+            # The network itself (10.248.47.0/24), not the Pi's address on it.
+            net=$(ip -4 route show dev "$dev" scope link proto kernel | awk '{ print $1; exit }')
+            [ -n "$net" ] || exit 0
+            mkdir -p "$dir"
+            printf 'Match Address %s\n  PasswordAuthentication yes\n  KbdInteractiveAuthentication yes\n' "$net" > "$dir/$dev.conf.new"
+            mv "$dir/$dev.conf.new" "$dir/$dev.conf" ;;
+          down) [ -e "$dir/$dev.conf" ] || exit 0; rm -f "$dir/$dev.conf" ;;
+          *) exit 0 ;;
+        esac
+        systemctl reload sshd.service 2>/dev/null || true
+      '';
+    } ];
+    # After every other Match (a Match ends only at the next one): "Match all" first, so the
+    # Include isn't itself conditional on the block before it.
+    systemd.tmpfiles.rules = [ "d /run/sos-phone-tether 0755 root root -" ];
+    services.openssh.extraConfig = lib.mkAfter ''
+      Match all
+        Include /run/sos-phone-tether/*.conf
+    '';
   };
 }

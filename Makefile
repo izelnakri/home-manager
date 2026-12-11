@@ -254,6 +254,29 @@ pi4-test:
 	@test -n "$(T)" || { echo 'usage: make pi4-test T="<check> [<check>...]"'; exit 2; }
 	$(PI4_TEST_LOCK) nix build $(foreach c,$(T),.#checks.$(PI4_SYSTEM).$(c)) --no-link -L --keep-going $(PI4_TEST_JOBS)
 
+# Only the checks this code hasn't passed yet (a check's result exists only once it passed, and
+# changes with anything it depends on: exactly what a change affects), fastest first, stopping at
+# the first failure. SKIP= to include the phone-kernel VM test (hours the first time).
+pi4-test-changed:
+	$(PI4_TEST_LOCK) scripts/sos-test-changed.sh $(PI4_SYSTEM)
+
+# The Fairphone 6+ over its USB cable (it is 172.16.42.1 there; Tailscale: izels-fp6-plus).
+#   make fp6-deploy     build its system here, copy it over, switch to it there (a rebuild writes its
+#                       boot image to the running slot's boot partition: sos-fp6-install's checks)
+#   make fp6-hwtest     sos-fp6-check on the phone: every part of its hardware, pass/FAIL/known
+# Its password is sos.password (public, like the Pi's: modules/raspberry-pi/passwords.nix).
+FP6 ?= izelnakri@172.16.42.1
+FP6_PASSWORD ?= testing
+FP6_SSH = nix shell nixpkgs\#sshpass -c sshpass -p '$(FP6_PASSWORD)' ssh -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$(HOME)/.cache/sos-fp6-known_hosts
+fp6-deploy:
+	sys=$$(nix build --no-link --print-out-paths --option extra-sandbox-paths /var/cache/ccache $(PI4_TEST_JOBS) \
+	  .#nixosConfigurations.fairphone-6-plus.config.system.build.toplevel) && echo "system: $$sys" && \
+	NIX_SSHOPTS="-o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$(HOME)/.cache/sos-fp6-known_hosts" \
+	  nix shell nixpkgs\#sshpass -c sshpass -p '$(FP6_PASSWORD)' nix copy --to ssh://$(FP6) "$$sys" && \
+	$(FP6_SSH) $(FP6) "echo '$(FP6_PASSWORD)' | sudo -S -p '' sh -c 'nix-env -p /nix/var/nix/profiles/system --set $$sys && $$sys/bin/switch-to-configuration switch'"
+fp6-hwtest:
+	$(FP6_SSH) $(FP6) "echo '$(FP6_PASSWORD)' | sudo -S -p '' sos-fp6-check"
+
 pi4-test-vm:
 	@test -n "$(T)" || { echo 'usage: make pi4-test-vm T=<check>'; exit 2; }
 	nix run .#checks.$(PI4_SYSTEM).$(T).driverInteractive

@@ -10,6 +10,7 @@
 # (make run-pi4) is then only needed for the boot chain, kernel, DTB and image layout.
 { pkgs, inputs }:
 pkgs.testers.runNixOSTest {
+  imports = [ ./lib/test-defaults.nix ]; # (no documentation in the test VMs: faster, same checks)
   name = "pi4-services";
 
   nodes.machine = { lib, ... }: {

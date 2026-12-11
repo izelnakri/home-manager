@@ -40,7 +40,22 @@ wifi_if() { [ -n "${IFC:-}" ] && { echo "$IFC"; return; }; nmcli -t -f DEVICE,TY
 say() { echo "$*"; }
 setstate() { echo "$*" > "$state_dir/state.tmp" && mv "$state_dir/state.tmp" "$state_dir/state"; }
 fallback_on() { nmcli -t -f NAME connection show --active | grep -qx sos-hotspot; }
-eth_up() { nmcli -t -f TYPE,STATE dev | grep -q '^ethernet:connected$'; }
+# An Ethernet UPLINK: a wired device with the default route through it, not a phone's USB link.
+# Round 13: "any connected ethernet device" counted the Fairphone on USB (cdc_ncm, 172.16.42.x, no
+# gateway), so at boot the whole radio went to the hotspot and the Pi never joined its home Wi-Fi
+# (tests/sos-netd.nix, "a phone's USB network"). A phone's USB tethering (rndis_host, ipheth) is
+# a phone's internet: like Bluetooth tethering, known Wi-Fi still comes first. Was:
+#   eth_up() { nmcli -t -f TYPE,STATE dev | grep -q '^ethernet:connected$'; }
+eth_up() {
+  local d drv
+  for d in $(ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1) }'); do
+    [ "$(nmcli -g GENERAL.TYPE dev show "$d" 2>/dev/null)" = ethernet ] || continue
+    drv=$(basename "$(readlink -f "/sys/class/net/$d/device/driver" 2>/dev/null)" 2>/dev/null)
+    case $drv in rndis_host|ipheth|cdc_ncm) continue ;; esac
+    return 0
+  done
+  return 1
+}
 tether_up() { nmcli -t -f TYPE,STATE dev | grep -q '^bt:connected$'; } # a phone's internet (sos-tether)
 # A phone on the Pi's own Bluetooth network (bt-access: its bnep link in the pan0 bridge). Asking
 # a phone for its internet tears that link down (one Bluetooth link, two networks racing: seen

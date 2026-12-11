@@ -6,6 +6,7 @@
 #   nix build .#checks.<system>.tailnet-sites -L
 { pkgs }:
 pkgs.testers.runNixOSTest {
+  imports = [ ./lib/test-defaults.nix ]; # (no documentation in the test VMs: faster, same checks)
   name = "tailnet-sites";
 
   nodes.server = { pkgs, ... }: {

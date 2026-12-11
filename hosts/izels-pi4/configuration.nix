@@ -670,6 +670,11 @@
     HandleSuspendKey = "ignore";
     HandleHibernateKey = "ignore";
     HandleLidSwitch = "ignore";
+    # A keyboard's power key does nothing either (round 13: the Bluetooth keyboard's F12 sends
+    # it, and each slip powered the Pi off at once). The Pi has no power button of its own; off:
+    # the boot menu's Power off, or `systemctl poweroff`.
+    HandlePowerKey = "ignore";
+    HandlePowerKeyLongPress = "ignore";
   };
 
   # Local HDMI text console.

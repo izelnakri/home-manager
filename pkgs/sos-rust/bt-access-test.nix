@@ -68,6 +68,7 @@ let
   '';
 in
 pkgs.testers.runNixOSTest {
+  imports = [ ../../tests/lib/test-defaults.nix ]; # (no documentation in the test VMs: faster, same checks)
   name = "bt-access";
 
   nodes.machine = { ... }: {

@@ -8,6 +8,7 @@
 # user's command file private and refuse a file someone else planted.
 { pkgs }:
 pkgs.testers.runNixOSTest {
+  imports = [ ../../tests/lib/test-defaults.nix ]; # (no documentation in the test VMs: faster, same checks)
   name = "sos-dashboard";
   enableOCR = true;
 

@@ -356,6 +356,13 @@ ${builtins.readFile ./sos-menu.bash}
       # For the main system's first step (sos-unlock-leftovers): this start came from here.
       # And its devices (sos-unlock-devices): added again, as at a cold boot.
       touch /run/sos-unlock/handed-over /run/sos-unlock/devices
+      # This start's log, onto the main disk: the unlock system's journal is in RAM only, so a
+      # hand-over that hangs left nothing to read (round 13: generation 10 stopped after
+      # "Starting ..." with text on the screen, and no log anywhere). The last 10 are kept:
+      # /var/log/sos-unlock/<time>.log, `sos-unlock-log` on the main system prints the newest.
+      ( umask 077; d="$mnt/var/log/sos-unlock"; mkdir -p "$d" &&
+        journalctl -b -o short-monotonic --no-pager > "$d/$(date +%Y-%m-%d_%H%M%S).log" 2>&1 &&
+        find "$d" -maxdepth 1 -name "*.log" -printf "%T@ %p\n" | sort -rn | tail -n +11 | cut -d" " -f2- | xargs -r rm -f; sync ) || true
       # An SSH session ends with this system: where to find the next one.
       if [ -n "''${1:-}" ]; then
         read -r _ _ addr _ <<<"$1" # SSH_CONNECTION: "<client> <port> <this address> <port>"
@@ -486,6 +493,15 @@ in
     }
 
     (lib.mkIf (cfg.role == "main") {
+      # The unlock system's log of each start (saved by it just before the hand-over, above).
+      environment.systemPackages = [
+        (pkgs.writeShellScriptBin "sos-unlock-log" ''
+          # The unlock system's log of the newest start (or of `sos-unlock-log N`: N starts ago).
+          f=$(sudo ls -1t /var/log/sos-unlock/*.log 2>/dev/null | sed -n "$(( ''${1:-0} + 1 ))p")
+          [ -n "$f" ] || { echo "no saved unlock logs yet (/var/log/sos-unlock)"; exit 1; }
+          echo "== $f"; sudo cat "$f"
+        '')
+      ];
       # (Was: fileSystems."/".device = lib.mkForce "/dev/mapper/${mapper}"; now from sos.disk.)
       boot.initrd.luks.devices.${mapper} = {
         device = "/dev/disk/by-partlabel/${labels.crypt}";
@@ -640,6 +656,24 @@ in
         serviceConfig.Type = "oneshot";
         script = ''
           mkdir -p ${state}
+          ${lib.optionalString (config.programs.hyprland.enable or false) ''
+            # Good means the desktop came up, not only the system (round 13: generation 10 never
+            # showed Hyprland, yet nothing told the rollback). With a GPU to draw with (the Pi's
+            # v3d: not in a VM), Hyprland or GNOME within 5 minutes, or not good: two such
+            # starts and the unlock system goes back to the last good generation.
+            if [ -e /dev/dri/renderD128 ]; then
+              up=""
+              for _ in $(seq 1 10); do
+                if ${pkgs.procps}/bin/pgrep -f '(^|/)\.?(Hyprland|gnome-shell)(-wrapped)?( |$)' >/dev/null; then up=1; break; fi
+                sleep 30
+              done
+              if [ -z "$up" ]; then
+                ${lib.getExe' pkgs.coreutils "env"} PATH=/run/current-system/sw/bin sos-notify --urgency=critical \
+                  "No desktop" "$(basename "$(readlink -f /run/booted-system)") started without its desktop: not marked good (two such starts roll back)." || true
+                exit 0
+              fi
+            fi
+          ''}
           readlink -f /run/booted-system > ${state}/good
           # (Was, with the kexec hand-over's safe mode: one CPU after a start that hung.
           #    if grep -qw sos.safe /proc/cmdline; then echo safe > ${state}/good-mode

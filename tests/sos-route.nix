@@ -20,6 +20,7 @@ let
   };
 in
 pkgs.testers.runNixOSTest {
+  imports = [ ./lib/test-defaults.nix ]; # (no documentation in the test VMs: faster, same checks)
   name = "sos-route";
 
   nodes.pi = node 1 {

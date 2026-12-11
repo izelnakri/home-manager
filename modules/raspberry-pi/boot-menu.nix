@@ -289,6 +289,10 @@ let
       # shellcheck disable=SC2329
       drawn() { [ -n "$remote" ] || : > "$dir/drawn"; }
       menu_drawn=drawn
+      # (on the screen) its first key arrived: $dir/key (the test's proof the keyboard reaches it)
+      # shellcheck disable=SC2329
+      keyed() { [ -n "$remote" ] || : > "$dir/key"; }
+      menu_key=keyed
       # Walked away after the count: the running one after all (over SSH: 10 min, then the
       # screen's count goes on).
       menu_idle=$([ -n "$remote" ] && echo 600 || echo 60)

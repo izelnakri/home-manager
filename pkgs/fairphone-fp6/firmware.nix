@@ -25,11 +25,14 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     fw=$out/lib/firmware/qcom/milos/fairphone/fp6
-    mkdir -p "$fw" $out/lib/firmware/qca $out/lib/firmware/postmarketos
-    # GPU: the zap shader per device; GMU + SQE where postmarketOS's kernel config looks for them
-    # (until they're in linux-firmware).
+    mkdir -p "$fw" $out/lib/firmware/qca
+    # GPU: the zap shader per device; GMU + SQE in qcom/, where the kernel's Adreno driver asks for
+    # them (until they're in linux-firmware). Round 13, the first boot: postmarketOS puts them in
+    # postmarketos/, which only its kernel searches (a patch ours doesn't carry): "failed to load
+    # gen80300_sqe.fw", no GPU, no Phosh. Was:
+    #   install -m644 gen80300_gmu.bin gen80300_sqe.fw $out/lib/firmware/postmarketos/
     install -m644 gen80300_zap.mbn "$fw"/
-    install -m644 gen80300_gmu.bin gen80300_sqe.fw $out/lib/firmware/postmarketos/
+    install -m644 gen80300_gmu.bin gen80300_sqe.fw $out/lib/firmware/qcom/
     install -m644 adsp*.mbn adsp*.jsn battmgr.jsn "$fw"/        # audio DSP, battery manager
     install -m644 aw882xx_acf.bin "$fw"/aw88261_acf.bin           # speaker amplifier
     install -m644 msbtfw12.mbn msnv12.bin $out/lib/firmware/qca/  # Bluetooth

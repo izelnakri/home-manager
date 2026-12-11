@@ -10,6 +10,7 @@
 #   nix build .#checks.x86_64-linux.pi4-host -L      on an x86 machine
 { pkgs, inputs, pi4Modules, pi4FullModule, overlay-unstable }:
 pkgs.testers.runNixOSTest {
+  imports = [ ./lib/test-defaults.nix ]; # (no documentation in the test VMs: faster, same checks)
   name = "pi4-host";
   # The host config sets its own nixpkgs overlays (Hyprland, ...): let the node build its pkgs.
   node.pkgsReadOnly = false;
@@ -26,6 +27,10 @@ pkgs.testers.runNixOSTest {
     boot.kernelParams = lib.mkOverride 10 [ "console=ttyS0" ]; # the Pi's are for its UARTs
     services.timesyncd.enable = lib.mkForce false; # (the host enables it; test VMs keep the host clock)
     environment.systemPackages = [ pkgs.evtest pkgs.tmux ]; # (test only) read xremap's virtual keyboard; a terminal for zsh
+    # (test only) Hyprland needs OpenGL ES; this VM's GPU has no 3D (virtio-gpu without virgl), so
+    # Mesa's software renderer (llvmpipe) draws instead, and the desktop runs here as on the Pi.
+    # Round 13: without it Hyprland exited at once and the tty1 login restarted it forever.
+    environment.variables.LIBGL_ALWAYS_SOFTWARE = "1";
     virtualisation.memorySize = 4096;
     virtualisation.cores = 4;
     virtualisation.diskSize = 8192;
@@ -49,9 +54,51 @@ pkgs.testers.runNixOSTest {
             "systemctl show -p ActiveState --value NetworkManager-wait-online network-online.target").split()
         assert states == ["inactive", "inactive"], states
 
+    # Hyprland up on tty1 and STAYING up (the same process 15 s later), behind its lock screen.
+    # (Was only: a tty1 session exists; that passed with no desktop at all.)
+    # (By command line: NixOS wraps both, their process names are .Hyprland-wrapp, .hyprlock-wrapp.)
+    # The compositor itself: start-hyprland runs it with --watchdog-fd (round 13: the short
+    # `Hyprland --version-json` probe it runs first matched too, and was gone 15 s later).
+    hypr = "pgrep -u izelnakri -of '(^|/)\\.?Hyprland(-wrapped)? --watchdog-fd'"
+    def desktop_up(when):
+        machine.wait_until_succeeds("loginctl list-sessions --no-legend | grep -q tty1", timeout=180)
+        # The tty1 login starts Hyprland (start-hyprland, its watchdog) with the real config, and
+        # Hyprland's own validator accepts that config (a config error: no desktop on the Pi).
+        machine.wait_until_succeeds("pgrep -u izelnakri -f start-hyprland", timeout=240)
+        out = machine.succeed("su - izelnakri -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) Hyprland --verify-config --config /etc/hypr/hyprland.lua' 2>&1 | tail -n 5")
+        assert "config ok" in out, f"Hyprland's config ({when}): {out}"
+        # Up and STAYING up: the same process 15 s later (the software renderer above, in the VM).
+        machine.wait_until_succeeds(hypr, timeout=240)
+        pid = machine.succeed(hypr).strip()
+        before = machine.succeed("ps -eo pid,ppid,lstart,args | grep -iE 'hypr|login|agetty' | grep -v grep")
+        machine.sleep(15)
+        if machine.execute(hypr)[1].strip() != pid:  # (gone, or another one: both a failure)
+            print("== before\n" + before + "\n== after\n" + machine.succeed("ps -eo pid,ppid,lstart,args | grep -iE 'hypr|login|agetty' | grep -v grep; loginctl list-sessions --no-pager; for f in /run/user/1000/hypr/*/hyprland.log; do echo \"== $f\"; tail -n 25 $f; done; echo == ~/.hyprland.log; tail -n 30 ~izelnakri/.hyprland.log; journalctl -b --no-pager -o cat | grep -iE 'hyprland|aquamarine|tty1|drm' | tail -25"))
+            # Why: Hyprland's own log (the tty1 login writes it), crashes, who waits for it.
+            print(machine.execute("tail -n 60 ~izelnakri/.hyprland.log; for f in /run/user/1000/hypr/*/hyprland.log; do echo \"== $f\"; grep -iE \"err|crit|fail|egl|gles|render|backend|drm|abort\" $f | tail -n 40; done; ls -la ~izelnakri/.cache/hyprland 2>&1 | tail -3; "
+                                  "tail -n 40 ~izelnakri/.cache/hyprland/hyprlandCrashReport*.txt 2>/dev/null; coredumpctl list --no-pager 2>&1 | tail -5; "
+                                  "journalctl -b --no-pager -o cat | grep -B2 -A2 'waiting for Hyprland' | tail -12")[1])
+            raise AssertionError(f"Hyprland restarted ({when})")
+        machine.wait_until_succeeds("pgrep -u izelnakri -f '(^|/)\\.?hyprlock(-wrapped)?( |$)'", timeout=120)
+
     with subtest("tty1 autologin into the locked desktop; Home Manager activated"):
-        machine.wait_until_succeeds("loginctl list-sessions --no-legend | grep -q tty1", timeout=120)
+        desktop_up("cold boot")
         machine.wait_for_unit("home-manager-izelnakri.service")
+
+    # Early (round 13, fail fast): the riskiest check of a new generation, before the long tail.
+    with subtest("started as the unlock system starts it (soft-reboot): the desktop comes back"):
+        # Round 13: generation 10 hung after the unlock system's "Starting ...", on the Pi only;
+        # this test had only ever booted it cold. The same hand-over here: soft-reboot into this
+        # very system with the unlock system's markers (modules/raspberry-pi/encryption.nix).
+        machine.succeed("mkdir -p /run/sos-unlock && touch /run/sos-unlock/handed-over /run/sos-unlock/devices /run/sos-unlock-started")
+        machine.execute("systemctl soft-reboot >/dev/null 2>&1 &")
+        machine.connected = False  # (the same VM and kernel, a new userspace: reconnect)
+        machine.connect()
+        machine.wait_for_unit("multi-user.target", timeout=300)
+        assert machine.succeed("systemctl show -P SoftRebootsCount").strip() == "1"
+        failed = machine.succeed("systemctl --failed --no-legend --plain | awk '{print $1}'").split()
+        assert failed == [], f"failed after the soft-reboot: {failed}"
+        desktop_up("after a soft-reboot")
 
     with subtest("Bluetooth: autopair runs with the host's device list"):
         machine.succeed("systemctl is-active bt-autopair bt-access")
@@ -82,16 +129,20 @@ pkgs.testers.runNixOSTest {
         assert 'prefix = "ctrl+a"' in herdr_cfg, herdr_cfg
         alac = machine.succeed("cat /home/izelnakri/.config/alacritty/alacritty.toml")
         assert "herdr" in alac and "tmux" not in alac, alac
-        for tool in ["lazygit", "systemctl-tui", "bluetui", "wifui", "alacritty"]:
-            machine.succeed(f"su -l izelnakri -c 'command -v {tool}'")
+        # All in one login shell (each login ~13 s here). (Was: one `su -l` per tool.)
+        tools = ["lazygit", "systemctl-tui", "bluetui", "wifui", "alacritty"]
+        machine.succeed("su -l izelnakri -c '" + "; ".join(f"command -v {t} >/dev/null || {{ echo missing: {t}; exit 1; }}" for t in tools) + "'")
 
     with subtest("zsh: vim's keys (zsh-vi-mode), each new line in insert mode"):
         # The user's own zsh (their .zshrc) in a terminal (tmux: test only), keys typed one by one.
         # Round 11: after a command run from normal mode, the next prompt was in normal mode too
         # (the plugin's default), so `echo` typed there became e + ch: the line began "o".
         import time
-        tm = "su -l izelnakri -c 'TERM=xterm-256color tmux -L t {}'"
-        machine.succeed(tm.format("new-session -d -s z -x 120 -y 20 zsh -i"))
+        # The session from a real login (its zsh gets the user's login environment); the rest
+        # through the same tmux socket without a login each time (each `su -l` took ~13 s here:
+        # the zsh polls below were minutes). (Was: tm = "su -l izelnakri -c '... tmux -L t {}'")
+        machine.succeed("su -l izelnakri -c 'TERM=xterm-256color tmux -L t new-session -d -s z -x 120 -y 20 zsh -i'")
+        tm = "runuser -u izelnakri -- env TERM=xterm-256color TMUX_TMPDIR=/tmp tmux -L t {}"
         # Its prompt (user@host); if it never comes, what the terminal shows instead.
         for _ in range(120):
             if "izelnakri@" in machine.succeed(tm.format("capture-pane -p -t z")):
@@ -191,15 +242,48 @@ pkgs.testers.runNixOSTest {
         assert "NO internet" in out, out
         assert machine.succeed(f"{up} --line").startswith("Not online"), out
 
+    with subtest("a phone on USB: its tools run on this CPU, its tethering after Wi-Fi, SSH from it"):
+        # Round 13: gnirehtet's nixpkgs wrapper called an x86_64 adb: on the Pi every install
+        # failed and no phone ever got the Pi's internet (sos-unlock's phone is an adb stand-in,
+        # so only the real tools, run here on the real CPU, catch that).
+        machine.succeed("adb version")
+        gn = machine.succeed("systemctl show -p ExecStart --value sos-phone-internet | grep -o '/nix/store/[^ ;]*/bin/gnirehtet' | head -1").strip()
+        machine.succeed(f"adb=$(sed -n \"s/^export ADB='\\(.*\\)'$/\\1/p\" {gn}); [ -n \"$adb\" ] && $adb version")
+        # The phone's own tethering ranks after Wi-Fi (700 > 600), and NetworkManager checks links
+        # for internet, so a phone without any never takes the Pi's (round 13: metric 100 did).
+        conf = machine.succeed("NetworkManager --print-config")
+        assert "match-device=driver:rndis_host,driver:ipheth" in conf and "ipv4.route-metric=700" in conf, conf
+        assert "uri=http://nmcheck.gnome.org/check_network_status.txt" in conf, conf
+        # SSH with a password from the phone's network while its link is up (Android numbers it
+        # anew each time): the dispatcher's file for usb0 (the "phone" above), sshd's answer.
+        script = machine.succeed("grep -l sos-phone-tether -r /etc/NetworkManager/dispatcher.d/ | head -1").strip()
+        sshd_t = "sshd -T -C addr={},user=izelnakri,host=phone,laddr=192.168.42.10,lport=22 | grep -i '^passwordauthentication'"
+        assert machine.succeed(sshd_t.format("192.168.42.129")).split()[1] == "no"
+        machine.succeed(f"SOS_TETHER_DRIVER=rndis_host {script} usb0 up")
+        machine.succeed("grep -q 'Match Address 192.168.42.0/24' /run/sos-phone-tether/usb0.conf")
+        assert machine.succeed(sshd_t.format("192.168.42.129")).split()[1] == "yes"
+        assert machine.succeed(sshd_t.format("192.0.2.9")).split()[1] == "no"
+        machine.succeed(f"SOS_TETHER_DRIVER=rndis_host {script} usb0 down")
+        assert machine.succeed(sshd_t.format("192.168.42.129")).split()[1] == "no"
+        machine.succeed(f"SOS_TETHER_DRIVER=veth {script} usb0 up")  # another driver: untouched
+        machine.fail("test -e /run/sos-phone-tether/usb0.conf")
+        machine.succeed("systemctl is-active sshd")
+
     with subtest("host commands are installed and run"):
         # Installed and answering: the VM has no Wi-Fi/Bluetooth hardware, so a command may say so
         # and exit non-zero (sos-hotspot: "no Wi-Fi device"); it must not be missing or crash.
-        for cmd in ["sos-hotspot status", "sos-links", "sos-wifi </dev/null", "mosh-server --help",
-                    "sos-headset status", "bt-pair --help", "sos-tether status", "scrcpy --version",
-                    "adb version"]:
-            code, out = machine.execute(f"su -l izelnakri -c '{cmd}' 2>&1 | head -3")
+        # All in one login shell (each login ~13 s here), each one's first lines after a marker.
+        # (Was: one `su -l izelnakri -c '<cmd>'` per command.)
+        cmds = ["sos-hotspot status", "sos-links", "sos-wifi </dev/null", "mosh-server --help",
+                "sos-headset status", "bt-pair --help", "sos-tether status", "scrcpy --version", "adb version"]
+        import shlex
+        script = "; ".join(f"echo '@@ {c}'; ({c}) 2>&1 | head -3" for c in cmds)
+        _, all_out = machine.execute("su -l izelnakri -c " + shlex.quote(script))
+        for part in all_out.split("@@ ")[1:]:
+            cmd, _, out = part.partition("\n")
             print(cmd, "->", out.strip())
             assert out.strip() and "not found" not in out and "No such file" not in out, f"{cmd}: {out}"
+        assert all_out.count("@@ ") == len(cmds), all_out
 
     with subtest("the browser desktop asks for a login over an encrypted connection"):
         machine.wait_until_succeeds("ss -ltn | grep -q 127.0.0.1:5901", timeout=120)

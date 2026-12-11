@@ -190,8 +190,11 @@
       #   sos-bt-keepalive, sos-headset   sandboxed script tests (no VM)
       #   sos-menu          the boot menu alone in a terminal: every key, a tap, search, the count (seconds, no VM)
       #   fp6-boot          the Fairphone 6's boot image and its flash guard, on stand-ins (no phone, no VM)
+      #   fp6-firmware      the Fairphone 6+ firmware is where its kernel asks for it (device tree, GPU driver): seconds
       #   pi4-host          the real host config (what `nixos-rebuild switch --flake .#izels-pi4`
       #                     deploys) in a VM, only the Pi platform swapped: run it before switching
+      #   fp6-host          the Fairphone 6+ config in a VM (its platform swapped): boot, Phosh, Waydroid, SSH over USB
+      #   fp6-host-phone-kernel   the same on the phone's own kernel (+ QEMU's devices): hours the first build
       pi4Checks = pkgs: {
         sos-rust = pkgs.callPackage ./pkgs/sos-rust { };
         bt-access = import ./pkgs/sos-rust/bt-access-test.nix { inherit pkgs inputs; };
@@ -214,6 +217,8 @@
         fp6-boot = import ./tests/fp6-boot.nix { inherit pkgs; };
         sos-menu = import ./tests/sos-menu.nix { inherit pkgs; };
         pi4-host = import ./tests/pi4-host.nix { inherit pkgs inputs pi4Modules pi4FullModule overlay-unstable; };
+        fp6-host = import ./tests/fp6-host.nix { inherit pkgs inputs overlay-unstable; };
+        fp6-host-phone-kernel = import ./tests/fp6-host.nix { inherit pkgs inputs overlay-unstable; phoneKernel = true; };
       };
     in {
       apps = nixinate.nixinate.${system} self;
@@ -292,7 +297,10 @@
 
       # Unfree allowed in the tests as on the machines (Android platform-tools: gnirehtet's adb).
       # (Was: pi4Checks armPkgs / x86Pkgs, which refuse unfree packages.)
-      checks.aarch64-linux = pi4Checks (import nixpkgs { system = "aarch64-linux"; config.allowUnfree = true; });
+      checks.aarch64-linux = let armPkgs = import nixpkgs { system = "aarch64-linux"; config.allowUnfree = true; }; in pi4Checks armPkgs // {
+        # (aarch64 only: it checks the real phone system, which builds natively on the Pi)
+        fp6-firmware = import ./tests/fp6-firmware.nix { pkgs = armPkgs; system = self.nixosConfigurations.fairphone-6-plus; };
+      };
       checks.x86_64-linux = pi4Checks (import nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; }) // {
         # NixOS VM: virtual VITURE One on USB -> Monado's VITURE builder opens it
         monado-viture = import ./pkgs/monado-viture/test.nix {

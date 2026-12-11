@@ -9,6 +9,7 @@
 #   nix build .#checks.aarch64-linux.sos-unlock -L      (part of make pi4-test-fast)
 { pkgs, inputs }:
 pkgs.testers.runNixOSTest {
+  imports = [ ./lib/test-defaults.nix ]; # (no documentation in the test VMs: faster, same checks)
   name = "sos-unlock";
   node.specialArgs = { inherit inputs; };
   # What both systems share: the layout on the VM's second disk (smaller), and what the Pi's
@@ -209,7 +210,7 @@ pkgs.testers.runNixOSTest {
         assert "Istanbul" in out and "New York" in out, out
         assert "Starting new-system · Istanbul" in out, out  # untouched: the marked one, after the count
         state("grep -x '/nix/store/new-system 1' /mnt/var/lib/sos-boot/tries; rm -f /mnt/var/lib/sos-boot/tries")
-        for keys, how in [("\\e[B\\r", "Down, Enter"), ("2", "its number"), ("\\e[<0;5;9M", "a tap on its row (row 9: each item a 5-row button: padding, it, its details, padding, a spare row)"), ("\\e[<0;5;8M", "a tap on its top padding"), ("\\e[<0;5;10M", "a tap on its details"), ("\\e[<0;5;11M", "a tap on its bottom padding"), ("\\e[<65;5;3M\\r", "the wheel down, Enter"), ("\\e[H\\e[B\\x20", "Home, Down, Space")]:
+        for keys, how in [("\\e[B\\r", "Down, Enter"), ("2", "its number"), ("\\e[<0;5;10M", "a tap on its row (row 10: each item a 5-row button: padding, it, its details, padding, a spare row; row 3 the list window's \"▲ more\" row since the buttons show on every screen, round 13; was row 9)"), ("\\e[<0;5;9M", "a tap on its top padding"), ("\\e[<0;5;11M", "a tap on its details"), ("\\e[<0;5;12M", "a tap on its bottom padding"), ("\\e[<65;5;3M\\r", "the wheel down, Enter"), ("\\e[H\\e[B\\x20", "Home, Down, Space")]:
             out = menu(keys)
             assert "Starting old-system" in out, (how, out)
             # A pick for this start only: not counted against the default (rollback), nor made it.
@@ -370,49 +371,52 @@ pkgs.testers.runNixOSTest {
         # Its adb server (which can drive an allowed phone): root only, no other account.
         machine.wait_until_succeeds("bash -c 'exec 3<>/dev/tcp/127.0.0.1/5037'")
         machine.fail("runuser -u nobody -- bash -c 'exec 3<>/dev/tcp/127.0.0.1/5037'")
+        # The phone: its end of adb emulated (tests/lib/adb-phone.py, over TCP); the Pi's adb and
+        # gnirehtet are the real ones, as installed (round 13: the shell-script adb and gnirehtet
+        # that stood in here hid that gnirehtet ran an x86_64 adb on the Pi). The service is
+        # driven by hand below (its output read), so stopped meanwhile.
+        machine.succeed("systemctl stop sos-phone-ssh.service")
         machine.succeed(
-          "mkdir -p /tmp/fa && cat > /tmp/fa/adb <<'EOS'\n"
-          "#!/bin/sh\n"
-          "echo \"$*\" >> /tmp/fa/calls\n"
-          "case \"$*\" in\n"
-          "  devices) echo 'List of devices attached'; cat /tmp/fa/devices ;;\n"
-          "  *'reverse --list') cat /tmp/fa/reverse 2>/dev/null ;;\n"
-          "  *'reverse tcp:'*) echo \"UsbFfs $4 $5\" >> /tmp/fa/reverse; echo $4 ;;\n"
-          "esac\n"
-          "EOS\n"
-          "chmod +x /tmp/fa/adb",
+            "mkdir -p /tmp/ph && touch /tmp/ph/unauthorized",
+            "(${pkgs.python3.interpreter} -I ${./lib/adb-phone.py} 15555 /tmp/ph > /tmp/ph/out 2>&1 &)",
         )
-        machine.succeed("printf 'R5CW30\\tunauthorized\\n' > /tmp/fa/devices")
-        out = machine.succeed("ADB=/tmp/fa/adb timeout 5 sos-phone-ssh 2>&1 || true")
+        machine.wait_for_open_port(15555)
+        # Not allowed yet ("Allow USB debugging?" not tapped): told so once, nothing forwarded.
+        machine.succeed("adb connect 127.0.0.1:15555 || true")
+        machine.wait_until_succeeds("adb devices | grep -q '^127.0.0.1:15555.unauthorized'", timeout=30)
+        out = machine.succeed("timeout 5 sos-phone-ssh 2>&1 || true")
         assert "tap Allow" in out and out.count("tap Allow") == 1, out
-        machine.fail("test -e /tmp/fa/reverse")
-        machine.succeed("printf 'R5CW30\\tdevice\\n' > /tmp/fa/devices")
-        # Its internet through the Pi: gnirehtet's app installed (not there yet), then started,
-        # once while it stays plugged in (a fake gnirehtet records it).
-        machine.succeed("printf '#!/bin/sh\\necho \"$*\" >> /tmp/fa/gn\\n' > /tmp/fa/gnirehtet && chmod +x /tmp/fa/gnirehtet")
-        out = machine.succeed("ADB=/tmp/fa/adb GNIREHTET=/tmp/fa/gnirehtet INTERNET=1 timeout 7 sos-phone-ssh 2>&1 || true")
+        machine.fail("grep -q '^reverse:' /tmp/ph/calls")
+        # Allowed: its localhost:2222 forwarded to this system's SSH (once, kept), and its internet
+        # through the Pi: gnirehtet's app installed (the APK's bytes over adb), its VPN started.
+        machine.succeed("rm /tmp/ph/unauthorized", "adb disconnect 127.0.0.1:15555", "adb connect 127.0.0.1:15555")
+        machine.wait_until_succeeds("adb devices | grep -q '^127.0.0.1:15555.device'", timeout=30)
+        out = machine.succeed("INTERNET=1 timeout 15 sos-phone-ssh 2>&1 || true")
         assert "ssh -p 2222" in out and "online through the Pi" in out, out
-        assert machine.succeed("cat /tmp/fa/gn").split("\n")[:2] == ["install R5CW30", "start R5CW30"], machine.succeed("cat /tmp/fa/gn")
-        assert machine.succeed("grep -c '^start' /tmp/fa/gn").strip() == "1"
-        machine.succeed("grep -x 'UsbFfs tcp:2222 tcp:2222' /tmp/fa/reverse")  # → the prompt's sshd
-        assert machine.succeed("grep -c 'reverse tcp:' /tmp/fa/calls").strip() == "1"  # kept, not redone
-        # What the Pi's USB sees, below adb (a fake /sys/bus/usb/devices): each device once, the
+        calls = machine.succeed("cat /tmp/ph/calls")
+        print(calls)
+        assert "installed com.genymobile.gnirehtet" in calls, calls
+        assert "reverse:forward:localabstract:gnirehtet;tcp:31416" in calls, calls
+        assert calls.count("shell:am start -a com.genymobile.gnirehtet.START") == 1, calls  # once while plugged in
+        assert calls.count("reverse:forward:tcp:2222;tcp:2222") == 1, calls  # → the prompt's sshd; kept, not redone
+        machine.succeed("adb -s 127.0.0.1:15555 reverse --list | grep -x 'UsbFfs tcp:2222 tcp:2222'")
+        machine.succeed("adb disconnect 127.0.0.1:15555", "systemctl start sos-phone-ssh.service")
+        # What the Pi's USB sees, below adb (the real adb: no phone now; a fake /sys/bus/usb/devices tree): each device once, the
         # phone's USB debugging; and when no phone shows up at all, that the cable is the suspect.
         machine.succeed(
           "mkdir -p /tmp/fs/1-1 /tmp/fs/1-1.3/1-1.3:1.0 /tmp/fs/1-1.4/1-1.4:1.0",
           "cd /tmp/fs/1-1 && echo 2109 > idVendor && echo 3431 > idProduct && echo 09 > bDeviceClass",
           "cd /tmp/fs/1-1.4 && echo 046d > idVendor && echo c077 > idProduct && echo 00 > bDeviceClass && echo Logitech > manufacturer && echo Mouse > product",
           "cd /tmp/fs/1-1.4/1-1.4:1.0 && echo 03 > bInterfaceClass && echo 01 > bInterfaceSubClass && echo 02 > bInterfaceProtocol",
-          ": > /tmp/fa/devices",
         )
-        out = machine.succeed("ADB=/tmp/fa/adb SYS_USB=/tmp/fs QUIET_AFTER=0 timeout 5 sos-phone-ssh 2>&1 || true")
+        out = machine.succeed("SYS_USB=/tmp/fs QUIET_AFTER=0 timeout 5 sos-phone-ssh 2>&1 || true")
         assert "USB 1-1.4: Logitech Mouse (046d:c077)" in out and "USB 1-1:" not in out, out
         assert out.count("Logitech") == 1 and "carries no data" in out, out
         machine.succeed(
           "cd /tmp/fs/1-1.3 && echo 04e8 > idVendor && echo 6860 > idProduct && echo 00 > bDeviceClass && echo SAMSUNG > manufacturer && echo SAMSUNG_Android > product",
           "cd /tmp/fs/1-1.3/1-1.3:1.0 && echo ff > bInterfaceClass && echo 42 > bInterfaceSubClass && echo 01 > bInterfaceProtocol",
         )
-        out = machine.succeed("ADB=/tmp/fa/adb SYS_USB=/tmp/fs QUIET_AFTER=0 timeout 5 sos-phone-ssh 2>&1 || true")
+        out = machine.succeed("SYS_USB=/tmp/fs QUIET_AFTER=0 timeout 5 sos-phone-ssh 2>&1 || true")
         assert "USB 1-1.3: SAMSUNG SAMSUNG_Android (04e8:6860), USB debugging on" in out, out
         assert "carries no data" not in out, out
 
@@ -450,6 +454,9 @@ pkgs.testers.runNixOSTest {
         assert machine.succeed("systemctl show -P SoftRebootsCount").strip() == "1"
         assert machine.succeed("findmnt -no SOURCE /").strip() == "/dev/mapper/sos-root"
         machine.succeed("cryptsetup status sos-root | grep -q 'is active'")
+        # The unlock system's log of this start, kept on the disk (round 13: a hand-over that hung
+        # left no log anywhere).
+        machine.succeed("ls /var/log/sos-unlock/*.log && grep -q 'Starting ' /var/log/sos-unlock/*.log")
         machine.succeed("test -d /var/lib/sos-phone-ssh && systemctl is-active sos-phone-ssh")  # its key: on the disk
         # Gone before the main system started; root's own state kept.
         machine.succeed("systemctl is-active sos-unlock-leftovers")

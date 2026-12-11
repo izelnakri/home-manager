@@ -6,6 +6,7 @@
 #   nix build .#checks.<system>.pi4-boot-menu -L
 { pkgs, inputs }:
 pkgs.testers.runNixOSTest {
+  imports = [ ./lib/test-defaults.nix ]; # (no documentation in the test VMs: faster, same checks)
   name = "pi4-boot-menu";
   enableOCR = true;
   # Four boots and an OCR pass: past the default hour on a busy Pi.
@@ -44,14 +45,25 @@ pkgs.testers.runNixOSTest {
     def default():
         return machine.succeed("sed -n 's/^DEFAULT //p' /var/lib/boot/extlinux/extlinux.conf").strip()
 
-    def menu_start():
+    def menu_start(keys=False):
         # (at boot it comes before getty, which holds tty1 otherwise)
         machine.succeed("systemctl stop getty@tty1 && systemctl start --no-block pi4-boot-menu")
         # The menu's first frame is up (it writes /run/pi4-boot-menu/drawn; the directory is new
-        # each start), then a moment for foot's window to have the keyboard. (Was: foot's first
-        # warning, then 2 s: on a slow VM the keys came before foot had the keyboard, and were lost.)
+        # each start).
         machine.wait_until_succeeds("test -e /run/pi4-boot-menu/drawn", timeout=180)
         machine.sleep(2)
+        if keys:
+            # Then proof the keyboard reaches it: `g` (the first item: where the cursor already is,
+            # nothing moves) until the menu writes /run/pi4-boot-menu/key. Round 13: Down, Down,
+            # Enter 2 s after the first frame were lost twice (foot's window didn't have the
+            # keyboard yet), the count ran out, nothing restarted. (Was: those 2 s, and hope.)
+            for _ in range(60):
+                machine.send_chars("g")
+                if machine.execute("test -e /run/pi4-boot-menu/key")[0] == 0:
+                    break
+                machine.sleep(1)
+            else:
+                raise Exception("the menu never got a key (its window never had the keyboard)")
 
     def restarts(why, within=300):
         # The menu's pick restarts the VM (its reboot: QEMU ends). Bounded: wait_for_shutdown()
@@ -61,7 +73,10 @@ pkgs.testers.runNixOSTest {
                 break
             time.sleep(1)
         else:
-            print(machine.execute("journalctl -b -u pi4-boot-menu --no-pager | tail -40")[1])
+            # What the menu showed and decided (round 13: a pick that didn't take, under load, left
+            # only "Deactivated successfully" to go on): the screen, its run state, pi4-boot's log.
+            machine.screenshot("no-restart")
+            print(machine.execute("ls -la /run/pi4-boot-menu; head -c 2000 /run/pi4-boot-menu/* 2>/dev/null; journalctl -b -u pi4-boot-menu -t pi4-boot --no-pager | tail -40")[1])
             raise Exception(f"{why}: no restart within {within} s (the menu didn't take the pick?)")
         machine.wait_for_shutdown()
 
@@ -96,7 +111,7 @@ pkgs.testers.runNixOSTest {
     with subtest("on the screen; Down + Enter: GNOME, this boot only"):
         menu_start()
         menu_seen()
-        menu_start()
+        menu_start(keys=True)
         machine.send_key("down")
         machine.sleep(1)
         machine.send_key("ret")
@@ -107,8 +122,26 @@ pkgs.testers.runNixOSTest {
         machine.succeed("journalctl -b -1 -u pi4-boot-menu | grep -q 'Rebooting into nixos-3-gnome'")
         assert default() == "nixos-default", default()
 
+    with subtest("CapsLock is Ctrl in the menu: Down, Down, CapsLock+U ×3 (half a page up), Enter: the running one"):
+        # (kiosk.nix: XKB_DEFAULT_OPTIONS=ctrl:nocaps.) Without it CapsLock+U is a capital U,
+        # Enter takes the third item, and the VM restarts.
+        menu_start(keys=True)
+        machine.send_key("down")
+        machine.send_key("down")
+        machine.sleep(1)
+        # Three times: "half a page" is half the items on screen (one step when 2-3 show, as here
+        # with the buttons); each press moves at least one, so three always reach the top.
+        for _ in range(3):
+            machine.send_key("caps_lock-u")
+            time.sleep(0.5)  # (machine.sleep takes whole seconds)
+        machine.sleep(1)
+        machine.send_key("ret")
+        machine.wait_until_succeeds("systemctl show -p ActiveState --value pi4-boot-menu | grep -qx inactive", timeout=90)
+        machine.fail("journalctl -b -u pi4-boot-menu | grep -q Rebooting")
+        assert default() == "nixos-default", default()
+
     with subtest("an older generation stays the default (a rollback)"):
-        menu_start()
+        menu_start(keys=True)
         machine.send_key("down")
         machine.send_key("down")
         machine.sleep(1)

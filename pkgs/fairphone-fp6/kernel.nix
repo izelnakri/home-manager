@@ -8,6 +8,7 @@
 # (The boot image gzips its Image: modules/fairphone/fp6.nix, sos-fp6-bootimg.)
 { linuxManualConfig, fetchFromGitHub, llvmPackages, buildPackages, writeShellScript, ccache
 , useCcache ? false # (modules/fairphone/fp6.nix: sos.fp6.kernelCcache)
+, extraConfig ? "" # (sos.fp6.kernelExtraConfig: tests/fp6-host.nix adds QEMU's devices)
 }:
 let
   llvm = llvmPackages;
@@ -33,7 +34,10 @@ linuxManualConfig {
     rev = "v7.3.7-milos";
     hash = "sha256-3TEUbjctFC53cEjLRmDfAJ/+Jq84BmURiSh5vwKsDWc=";
   };
-  configfile = ./kernel.config;
+  # The phone's config; a test VM's appends lines (the last of a symbol wins; `make oldconfig`
+  # gives the rest of what they enable its default).
+  configfile = if extraConfig == "" then ./kernel.config
+    else builtins.toFile "kernel-vm.config" (builtins.readFile ./kernel.config + extraConfig);
   # The config read at evaluation (NixOS's kernel option checks): a file in this repo, so a plain
   # read, nothing built to evaluate.
   allowImportFromDerivation = true;

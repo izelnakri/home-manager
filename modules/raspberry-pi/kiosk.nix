@@ -54,6 +54,9 @@ pkgs.writeShellApplication {
     done
     # No keyboard yet is fine: a Bluetooth one connects seconds later and is picked up then.
     export WLR_DRM_DEVICES=$card WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+    # CapsLock is Ctrl here, as on the desktop (xremap there): Ctrl+U / Ctrl+D (half a page),
+    # Ctrl+J / Ctrl+K from the home row in the menus (round 13). (cage takes its keymap from these.)
+    export XKB_DEFAULT_OPTIONS=ctrl:nocaps
     exec cage -s -m last -- foot --config=${footIni} -- "$@"
   '';
 }

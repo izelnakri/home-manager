@@ -62,10 +62,27 @@ pkgs.runCommand "fp6-boot-test" {
   [ "$(stat -c %s parts/boot_a)" = $((4*1024*1024)) ] || fail "boot_a's size changed (truncated)"
   cmp parts/boot_b a.orig || fail "the other slot was touched"
 
-  echo "== refused: no slot (not started by ABL)"
+  echo "== refused: no slot (not on the command line, none active in the GPT)"
   cp a.orig parts/boot_a; echo "root=x quiet" > cmdline
   SOS_FP6_FLASH=1 sos-fp6-install $sys | tee log
-  grep -q "no slot" log || fail "no-slot message"; cmp parts/boot_a a.orig || fail "flashed without a slot"
+  grep -q "running slot is unclear" log || fail "no-slot message"; cmp parts/boot_a a.orig || fail "flashed without a slot"
+
+  # The FP6's own ABL passes no slot (round 13): the GPT's A/B attributes say it (bit 50 active).
+  echo "== the slot from the GPT: a active (the FP6 as installed: a 48,49,50,52,53 / b ...,55)"
+  SOS_FP6_ATTRS="a:GUID:48,49,50,52,53 b:GUID:48,49,52,53,54,55" SOS_FP6_FLASH=1 sos-fp6-install $sys | tee log
+  grep -q "from the GPT" log || fail "GPT slot message"
+  cmp -n "$(stat -c %s $SOS_FP6_DIR/boot.img)" $SOS_FP6_DIR/boot.img parts/boot_a || fail "boot_a not written (GPT: a)"
+  cmp parts/boot_b a.orig || fail "boot_b touched (GPT: a)"
+  echo "== the slot from the GPT: b active, only boot_b"
+  cp a.orig parts/boot_a; cp a.orig parts/boot_b
+  SOS_FP6_ATTRS="a:GUID:48,52,55 b:GUID:48,49,50,52" SOS_FP6_FLASH=1 sos-fp6-install $sys | tee log
+  cmp parts/boot_a a.orig || fail "boot_a touched (GPT: b)"
+  cmp -n "$(stat -c %s $SOS_FP6_DIR/boot.img)" $SOS_FP6_DIR/boot.img parts/boot_b || fail "boot_b not written (GPT: b)"
+  cp a.orig parts/boot_b
+  echo "== refused: both claim to be active (unclear)"
+  SOS_FP6_ATTRS="a:GUID:50 b:GUID:50" SOS_FP6_FLASH=1 sos-fp6-install $sys | tee log
+  grep -q "running slot is unclear" log || fail "both-active message"
+  cmp parts/boot_a a.orig && cmp parts/boot_b a.orig || fail "flashed with both slots active"
 
   echo "== refused: a partition holding no boot image"
   echo "androidboot.slot_suffix=_a" > cmdline

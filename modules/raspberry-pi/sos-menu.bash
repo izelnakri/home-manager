@@ -9,8 +9,10 @@
 #             Esc clears it). Ctrl+C: to the menu's power-off item (menu_ctrl_c), Enter there
 #             powers off.
 #   Touch and mouse: a tap/click on an item picks it; the wheel moves; the big ▲/▼ buttons page.
-#             On a wide screen (tablet, monitor: 100+ columns) a row of buttons at the bottom:
-#             up, down, start, search, the disk filter, back, power off. (Mouse reporting, SGR:
+#             At the bottom, on every screen down to a small phone's, rows of buttons for a
+#             thumb (3 rows tall, stretched to the width): up, down, start, then search, the
+#             disk filter, back, power off as the width and height allow (round 12: the bar
+#             was for 100+ columns only, so a phone had no buttons at all). (Mouse reporting, SGR:
 #             foot turns taps into clicks, Termux sends taps.) Where each tap lands is recorded
 #             as the frame is drawn, so it always hits what it shows.
 #   Sized to the terminal, again whenever it changes: lines cut to its width (never wrapped).
@@ -39,6 +41,8 @@
 #                  menu_tick    a command run every second: its failure ends the menu (2)
 #                  menu_drawn   a command run once, when the first frame is on the screen
 #                  menu_drawn   a command run once, after the first frame is on the screen
+#                  menu_key     a command run once, when the first key arrives (the keyboard
+#                               reaches the menu: its window has the focus)
 #                  menu_idle    after the count, seconds without a key before the marked one
 #                               after all (0: never)
 #                  menu_back    1: Esc/q leave (1)
@@ -61,6 +65,7 @@ sos_menu() {
   local query="" searching=0 qdone=$'\001' idx=() N=0 p=0
   local rows cols avail h vis i j q r k rest due c m b x y digits w line status held buf center bar sr
   local padded spare scroll sb base t t2 chip deco info pre nm num mk bgc fn fd fm row0 sp lab a z ql
+  local cand=() bl=() bline=() bh=0 maxl lines lw used xs extra share
   local tz_y0=() tz_y1=() tz_x0=() tz_x1=() tz_a=()
   # Parrots of Paradise: base00 ground, base01 cards, base02 the big buttons; the text colours.
   local e=$'\e'
@@ -138,10 +143,37 @@ sos_menu() {
     [ "${cols:-0}" -gt 0 ] || cols=80
     w=$((cols - 1)) center=0 bar=0 sr=0
     if [ "$cols" -lt 64 ]; then center=1; fi
-    # A wide screen: the row of buttons at the bottom (3 rows and a gap).
-    if [ "$cols" -ge 100 ] && [ "$rows" -ge 24 ]; then bar=1; fi
     if [ "$searching" = 1 ] || [ -n "$query" ]; then sr=1; fi # the search's own row
-    avail=$((rows - 5 - sr - 4 * bar)) # title, rule, (search); blank, status, hint; (buttons)
+    # The buttons: packed in order into up to 2 rows (each 3 tall and a gap), the fewest that
+    # still leave the list 3 rows; none on a screen shorter than that. Was: wide screens only:
+    # if [ "$cols" -ge 100 ] && [ "$rows" -ge 24 ]; then bar=1; fi
+    if [ "$cols" -lt 40 ]; then # (a small phone: the three that matter fit one row)
+      cand=("▲:up" "▼:down" "↵ GO:pick" "/:search" "${menu_filter:+⇄:filter}"
+        "$([ "${menu_back:-0}" = 1 ] && echo "◀:back")" "${menu_ctrl_c:+■ OFF:off}")
+    elif [ "$cols" -lt 64 ]; then
+      cand=("▲ UP:up" "▼ DOWN:down" "↵ START:pick" "/ FIND:search" "${menu_filter:+⇄ DISKS:filter}"
+        "$([ "${menu_back:-0}" = 1 ] && echo "◀ BACK:back")" "${menu_ctrl_c:+■ OFF:off}")
+    else
+      cand=("▲ UP:up" "▼ DOWN:down" "↵ START:pick" "/ SEARCH:search" "${menu_filter:+⇄ DISKS:filter}"
+        "$([ "${menu_back:-0}" = 1 ] && echo "◀ BACK:back")" "${menu_ctrl_c:+■ POWER OFF:off}")
+    fi
+    bh=0 bl=() bline=()
+    for maxl in 2 1; do
+      bl=() bline=() lines=1 lw=0
+      for lab in "${cand[@]}"; do
+        [ -n "$lab" ] || continue
+        t=${lab%:*}; z=$((${#t} + 4))
+        if [ "$lw" -gt 0 ] && [ $((lw + 1 + z)) -gt $((w - 1)) ]; then lines=$((lines + 1)) lw=0; fi
+        [ "$lines" -le "$maxl" ] || break
+        if [ "$lw" -gt 0 ]; then lw=$((lw + 1)); fi
+        lw=$((lw + z)); bl+=("$lab"); bline+=("$lines")
+      done
+      used=${bline[${#bline[@]}-1]:-0}
+      if [ $((rows - 5 - sr - 4 * used)) -ge 3 ]; then bh=$((4 * used)); break; fi
+      bl=() bline=()
+    done
+    bar=0; [ "$bh" -gt 0 ] && bar=1
+    avail=$((rows - 5 - sr - bh)) # title, rule, (search); blank, status, hint; (buttons)
     [ "$avail" -ge 1 ] || avail=1
     # Rows per item, as many as fit: a button for a thumb when there's room, a padding row above
     # and below its line and details (all lit when it's the selection), and a spare row between
@@ -268,23 +300,28 @@ sos_menu() {
         if [ $((top + vis)) -lt "$N" ]; then tap "$row0" $((row0 + sb - 1)) 1 "$cols" pgdn; fi
       fi
       buf+=$'\e[J' # (the rest: the ground)
-      # Wide: the buttons, 3 rows tall, above the status.
+      # The buttons, 3 rows tall, above the status: each row's stretched to the full width.
       if [ "$bar" = 1 ]; then
-        y=$((rows - 5)) x=3
-        for lab in "▲ UP:up" "▼ DOWN:down" "↵ START:pick" "/ SEARCH:search" \
-          "${menu_filter:+⇄ DISKS:filter}" "$([ "${menu_back:-0}" = 1 ] && echo "◀ BACK:back")" \
-          "${menu_ctrl_c:+■ POWER OFF:off}"; do
-          [ -n "$lab" ] || continue
-          a=${lab##*:} t=${lab%:*}
-          z=$((${#t} + 6))
-          if [ $((x + z)) -gt "$w" ]; then break; fi
-          bgc=$c_btn fn="$c_b$f_yellow"
-          if [ "$a" = pick ]; then bgc=$c_go fn="$c_b$f_dark"; fi
-          if [ "$a" = off ]; then fn="$c_b$f_red"; fi
-          printf -v t2 '%*s' "$z" ""; padto "$t" "$z" c
-          buf+="${e}[$y;${x}H$bgc$t2${e}[$((y + 1));${x}H$bgc$fn$REPLY${e}[$((y + 2));${x}H$bgc$t2$c_off"
-          tap "$y" $((y + 2)) "$x" $((x + z - 1)) "$a"
-          x=$((x + z + 2))
+        for ((lines = 1; lines <= bh / 4; lines++)); do
+          y=$((rows - 1 - bh + 4 * (lines - 1))) xs=() lw=0
+          for i in "${!bl[@]}"; do
+            [ "${bline[$i]}" = "$lines" ] || continue
+            lab=${bl[$i]}; t=${lab%:*}; z=$((${#t} + 4)); xs+=("$i"); lw=$((lw + z))
+          done
+          extra=$((w - 1 - lw - (${#xs[@]} - 1))) x=2
+          for j in "${!xs[@]}"; do
+            lab=${bl[${xs[$j]}]}; a=${lab##*:} t=${lab%:*}
+            z=$((${#t} + 4))
+            share=$((extra / ${#xs[@]})); if [ "$j" -lt $((extra % ${#xs[@]})) ]; then share=$((share + 1)); fi
+            z=$((z + share))
+            bgc=$c_btn fn="$c_b$f_yellow"
+            if [ "$a" = pick ]; then bgc=$c_go fn="$c_b$f_dark"; fi
+            if [ "$a" = off ]; then fn="$c_b$f_red"; fi
+            printf -v t2 '%*s' "$z" ""; padto "$t" "$z" c
+            buf+="${e}[$y;${x}H$bgc$t2${e}[$((y + 1));${x}H$bgc$fn$REPLY${e}[$((y + 2));${x}H$bgc$t2$c_off"
+            tap "$y" $((y + 2)) "$x" $((x + z - 1)) "$a"
+            x=$((x + z + 1))
+          done
         done
       fi
       line=${menu_hint:-Up/Down + Enter, its number, or tap it. / or a letter: search.}
@@ -308,6 +345,7 @@ sos_menu() {
       if [ "$k" = $'\x03' ] || [ "$got" != 0 ]; then continue; fi
     fi
     if [ "$got" = 0 ]; then
+      if [ -n "${menu_key:-}" ]; then $menu_key || true; menu_key=""; fi
       uptime_s; counting=0 idle_since=$REPLY note=""
       if [ "$searching" = 1 ] && [[ $k == [[:print:]] || $k == $'\x7f' || $k == $'\b' ]]; then
         # Typing into the search: every printable key, Backspace edits (empty: the list again).
@@ -338,7 +376,7 @@ sos_menu() {
         $'\x7f' | $'\b') if [ -n "$query" ]; then searching=1 query=${query%?}; fi ;;
         [a-zA-Z]) searching=1 query+=$k ;; # (a letter with no key of its own: the search, with it)
         $'\e')
-          rest=""; IFS= read -rn2 -d "" -t 0.1 -u "$menu_kfd" rest || true
+          rest=""; IFS= read -rn2 -d "" -t 0.3 -u "$menu_kfd" rest || true # (0.3 s: on a loaded machine a key's bytes can arrive apart; was 0.1)
           case $rest in
             "") # Esc alone: the search off (and cleared), else back
               if [ "$searching" = 1 ] || [ -n "$query" ]; then searching=0 query=""
@@ -348,7 +386,7 @@ sos_menu() {
             "[H" | "OH") go 0 0 ;;
             "[F" | "OF") go 0 $((N - 1)) ;;
             "[1" | "[4" | "[5" | "[6")
-              IFS= read -rn1 -d "" -t 0.1 -u "$menu_kfd" c || true
+              IFS= read -rn1 -d "" -t 0.3 -u "$menu_kfd" c || true
               case $rest in
                 "[1") go 0 0 ;;
                 "[4") go 0 $((N - 1)) ;;

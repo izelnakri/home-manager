@@ -15,6 +15,8 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.sos;
+  # The Pi's desktop user (sos.desktop.user); hosts without that module (the Fairphone): izelnakri.
+  user = config.sos.desktop.user or "izelnakri";
   # SHA-512 crypt with a fixed salt: the same hash on every build (no rebuild churn).
   hash = pkgs.runCommand "sos-password-hash" { nativeBuildInputs = [ pkgs.mkpasswd ]; } ''
     printf '%s' ${lib.escapeShellArg cfg.password} | mkpasswd --stdin -m sha-512 -S Pi4nasSaltFixed1 > $out
@@ -29,7 +31,7 @@ in
 
   config = {
     users.mutableUsers = false;
-    users.users.${cfg.desktop.user}.hashedPasswordFile = "${hash}";
+    users.users.${user}.hashedPasswordFile = "${hash}"; # (was: users.users.${cfg.desktop.user})
     # Root too, so the console's emergency shell is usable (an empty one gave "System error").
     # mkForce: the image's installer profile sets an empty one.
     users.users.root.hashedPasswordFile = lib.mkForce "${hash}";

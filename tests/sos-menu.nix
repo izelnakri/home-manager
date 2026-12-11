@@ -9,7 +9,7 @@ pkgs.runCommand "sos-menu-test" {
 } ''
   set -euo pipefail
   cat > harness.sh <<'EOF'
-  stty rows 24 cols 80
+  stty rows ''${ROWS:-24} cols ''${COLS:-80}
   sleep "''${DELAY:-0}" # (EARLY: the keys arrive while this sleeps, the terminal still cooked)
   source ${../modules/raspberry-pi/sos-menu.bash}
   menu_info=("one" "two" "three" "four" "five" "the usb stick")
@@ -52,8 +52,16 @@ pkgs.runCommand "sos-menu-test" {
   # (six items don't fit 24 rows: two cards of 5 rows, 6-10 and 11-15, then the ▼ page button,
   # 16-18; the ▲ one above them, rows 3-5, once there's something above)
   run "a tap on the second card"    "PICKED=1 RC=0"  '\e[<0;5;13M'
-  run "a tap on ▼: the next page"    "PICKED=2 RC=0"  '\e[<0;40;17M' '\r'
-  run "▼ then ▲: back to the top"    "PICKED=0 RC=0"  '\e[<0;40;17M' '\e[<0;40;4M' '\r'
+  # (Round 12: the bar of buttons at the bottom now on every screen, so the list is shorter: ▼ on
+  # row 14, not 17. Was: '\e[<0;40;17M', and ▲ on row 4.)
+  run "a tap on ▼: the next page"    "PICKED=2 RC=0"  '\e[<0;40;14M' '\r'
+  run "▼ then ▲: back to the top"    "PICKED=0 RC=0"  '\e[<0;40;14M' '\e[<0;40;3M' '\r'
+  # The bar: ▼ DOWN twice, then START (80x24: rows 19-21; ▼ DOWN columns 15-28, START 30-44).
+  run "the bar: ▼ DOWN ▼ DOWN START" "PICKED=2 RC=0"  '\e[<0;20;20M' '\e[<0;20;20M' '\e[<0;36;20M'
+  # A small phone (33x20): the bar's short labels on two rows, ▲ ▼ ↵ GO / first (rows 11-13;
+  # ▼ columns 10-15, ↵ GO 17-25): every action reachable by a thumb.
+  ROWS=20 COLS=33 run "phone 33x20: ▼ ▼ GO"   "PICKED=2 RC=0"  '\e[<0;12;12M' '\e[<0;12;12M' '\e[<0;20;12M'
+  ROWS=12 COLS=30 run "phone 30x12: ▼ GO"     "PICKED=1 RC=0"  '\e[<0;11;9M' '\e[<0;18;9M'
   run "the wheel down, Enter"       "PICKED=1 RC=0"  '\e[<65;5;3M' '\r'
   run "Ctrl+C: power off, Enter"    "PICKED=5 RC=0"  '\x03' '\r'
   BACK=1 run "h: back"              "RC=1"           'h'

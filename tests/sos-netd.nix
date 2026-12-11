@@ -11,6 +11,7 @@
 #   nix build .#checks.<system>.sos-netd -L     (aarch64: runs on the Pi itself, KVM)
 { pkgs, inputs }:
 pkgs.testers.runNixOSTest {
+  imports = [ ./lib/test-defaults.nix ]; # (no documentation in the test VMs: faster, same checks)
   name = "sos-netd";
 
   nodes.machine = { lib, ... }: {
@@ -63,6 +64,36 @@ pkgs.testers.runNixOSTest {
 
     def state():
         return machine.succeed("cat /run/sos-netd/state").strip()
+
+    with subtest("a phone's USB network (no internet through it) isn't Ethernet: the radio stays free"):
+        # Round 13, on the Pi: the Fairphone on USB-A (NCM, 172.16.42.x, no gateway) counted as an
+        # Ethernet uplink, sos-netd gave the whole radio to the hotspot at boot, and the Pi never
+        # joined its home Wi-Fi. The same link here: a USB gadget on dummy_hcd (its end, the phone,
+        # in a namespace with a DHCP server and no router), the Pi's end on the real cdc_ncm driver.
+        # (The Pi's end needs cdc_ncm loaded: udev's autoload missed it here the first time.)
+        machine.succeed("modprobe dummy_hcd && modprobe libcomposite && modprobe usb_f_ncm && modprobe cdc_ncm")
+        # As the phone's own gadget (hosts/fairphone-6-plus, sos-fp6-usb-net).
+        machine.succeed(
+            "g=/sys/kernel/config/usb_gadget/fp6; mkdir -p $g/strings/0x409 $g/configs/c.1/strings/0x409 $g/functions/ncm.usb0 && "
+            "echo 0x1d6b > $g/idVendor && echo 0x0104 > $g/idProduct && echo Fairphone > $g/strings/0x409/manufacturer && "
+            "echo 'fairphone-6-plus (NixOS)' > $g/strings/0x409/product && echo NCM > $g/configs/c.1/strings/0x409/configuration && "
+            "echo 02:f6:00:00:00:01 > $g/functions/ncm.usb0/dev_addr && echo 02:f6:00:00:00:02 > $g/functions/ncm.usb0/host_addr && "
+            "ln -s $g/functions/ncm.usb0 $g/configs/c.1/ && ls /sys/class/udc | head -1 > $g/UDC")
+        gadget = machine.succeed("cat /sys/kernel/config/usb_gadget/fp6/functions/ncm.usb0/ifname").strip()
+        machine.succeed(f"ip netns add fp6 && ip link set {gadget} netns fp6 && ip -n fp6 link set {gadget} up && ip -n fp6 link set lo up",
+                        f"ip -n fp6 addr add 172.16.42.1/24 dev {gadget}",
+                        f"ip netns exec fp6 dnsmasq --conf-file=/dev/null --interface={gadget} --bind-interfaces --port=0 "
+                        "--dhcp-range=172.16.42.2,172.16.42.9,1h --dhcp-option=3 --dhcp-option=6 "
+                        "--dhcp-leasefile=/tmp/fp6.leases --pid-file=/tmp/fp6-dnsmasq.pid")
+        # The Pi's end, by the MAC the phone gives it (as the real phone does).
+        usb = machine.wait_until_succeeds("ip -o link | awk -F': ' '/02:f6:00:00:00:02/ { print $2; exit }' | grep .", timeout=120).strip().split("@")[0]
+        machine.succeed(f"readlink -f /sys/class/net/{usb}/device/driver | grep -q cdc_ncm") # (the real driver, as with the phone)
+        machine.wait_until_succeeds(f"nmcli -t -f DEVICE,TYPE,STATE dev | grep -qx '{usb}:ethernet:connected' && ip -4 addr show {usb} | grep -q 172.16.42.", timeout=90)
+        machine.fail("ip -4 route show default | grep -q .") # (no internet anywhere yet)
+        machine.sleep(15) # (sos-netd's rounds: a few)
+        machine.fail("grep -q '^radio' /run/sos-netd/state")
+        machine.fail("journalctl -u sos-netd -o cat | grep -q 'Ethernet and no Wi-Fi uplink'")
+        # It stays plugged in for the rest: the home Wi-Fi below is joined with the phone on USB.
 
     with subtest("the Pi joins a 5 GHz home network (channel 36)"):
         router_up("a", 36)

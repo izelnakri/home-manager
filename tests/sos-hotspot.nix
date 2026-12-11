@@ -7,6 +7,7 @@
 #   nix build .#checks.x86_64-linux.sos-hotspot -L      (part of make pi4-test-fast)
 { pkgs, inputs }:
 pkgs.testers.runNixOSTest {
+  imports = [ ./lib/test-defaults.nix ]; # (no documentation in the test VMs: faster, same checks)
   name = "sos-hotspot";
 
   nodes.machine = { lib, ... }: {

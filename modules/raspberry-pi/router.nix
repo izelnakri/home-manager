@@ -8,6 +8,7 @@
 #   RPS               packets spread over all 4 cores (each NIC has one queue: one core did it all)
 #   DNS cache         10,000 names, not dnsmasq's 150 (the hotspot's and NetworkManager's shares)
 #   vnstat            traffic per interface, kept (vnstat -d / -m / -h); the bar's live rate too
+#   connectivity      a link without internet never carries the Pi's traffic while another works
 #   blockAds          (off) ads and trackers answered 0.0.0.0 for devices on the Pi's networks
 #                     (StevenBlack's list, updated with nixpkgs)
 #   ipv6              IPv6 alongside IPv4 for the devices on the Pi's networks: their own
@@ -84,6 +85,17 @@ in
     systemd.services.sos-netd.environment.DNSMASQ_CONF = "${netdConf}";
 
     services.vnstat.enable = true;
+
+    # NetworkManager checks each link really reaches the internet (every 60 s; GNOME's check
+    # page, as GNOME uses): a link without it gets +20000 on its route metric, so the Pi never
+    # routes into a dead end while another link works (round 12: a phone's tethering without
+    # internet took over, metric 100). A hotel Wi-Fi behind a login page counts as no internet
+    # too, until you log in.
+    networking.networkmanager.settings.connectivity = {
+      uri = "http://nmcheck.gnome.org/check_network_status.txt";
+      response = "NetworkManager is online";
+      interval = 60;
+    };
   }
   (lib.mkIf cfg.ipv6 {
     # Forwarding on (and the Pi's own uplinks still take router advertisements: accept_ra 2).

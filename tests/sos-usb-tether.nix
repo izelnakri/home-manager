@@ -9,6 +9,7 @@
 #   nix build .#checks.aarch64-linux.sos-usb-tether -L      (part of make pi4-test-fast)
 { pkgs }:
 pkgs.testers.runNixOSTest {
+  imports = [ ./lib/test-defaults.nix ]; # (no documentation in the test VMs: faster, same checks)
   name = "sos-usb-tether";
   nodes.machine = { ... }: {
     networking.networkmanager.enable = true;
