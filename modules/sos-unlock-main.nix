@@ -58,9 +58,9 @@ in
     # disk go.
     system.activationScripts.sos-places = lib.stringAfter [ "etc" ] ''
       mkdir -p ${cfg.state}; f=${cfg.state}/places; touch "$f"
-      zone=$(readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||' || true); [ -n "$zone" ] || zone=UTC
-      awk -F'\t' -v s="$systemConfig" '$1 == s { f = 1 } END { exit !f }' "$f" || printf '%s\t%s\n' "$systemConfig" "$zone" >> "$f"
-      awk -F'\t' '{ if (system("test -e " $1) == 0) print }' "$f" > "$f.new" && mv "$f.new" "$f"
+      zone=$(readlink /etc/localtime 2>/dev/null | ${pkgs.gnused}/bin/sed 's|.*/zoneinfo/||' || true); [ -n "$zone" ] || zone=UTC
+      ${pkgs.gawk}/bin/awk -F'\t' -v s="$systemConfig" '$1 == s { f = 1 } END { exit !f }' "$f" || printf '%s\t%s\n' "$systemConfig" "$zone" >> "$f"
+      ${pkgs.gawk}/bin/awk -F'\t' '{ if (system("test -e " $1) == 0) print }' "$f" > "$f.new" && mv "$f.new" "$f"
     '';
 
     systemd.services.sos-unlock-leftovers = {

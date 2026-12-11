@@ -21,7 +21,8 @@
 let
   cfg = config.sos.fp6.unlock;
   part = "/dev/disk/by-partlabel/super";
-  inherit (import ../../pkgs/fairphone-fp6/tools.nix { inherit pkgs; flash = true; }) sos-fp6-install;
+  # (flash = false: the main image only into /boot/fp6; the unlock image is flashed explicitly, SOS_FP6_FLASH=1)
+  inherit (import ../../pkgs/fairphone-fp6/tools.nix { inherit pkgs; flash = false; }) sos-fp6-install;
 
   sos-fp6-unlock = pkgs.writeShellApplication {
     name = "sos-fp6-unlock";
