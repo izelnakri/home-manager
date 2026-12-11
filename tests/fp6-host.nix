@@ -70,6 +70,8 @@ pkgs.testers.runNixOSTest {
         print(phone.succeed("uname -a"))
         print(phone.succeed("systemctl --failed --no-pager || true"))
         failed = phone.succeed("systemctl --failed --no-legend --plain | awk '{print $1}'").split()
+        for u in failed:  # (why, right here: round 13's Home Manager failure said nothing else)
+            print(phone.execute(f"journalctl -b -u {u} --no-pager -o cat | tail -n 40")[1])
         assert failed == [], f"failed units: {failed}"
 
     with subtest("Phosh: its session for izelnakri on the screen"):
@@ -115,6 +117,15 @@ pkgs.testers.runNixOSTest {
         phone.screenshot("hyprland")
         phone.succeed("rm /var/lib/sos-session/hyprland && systemctl stop sos-hyprland.service && systemctl start phosh.service")
         phone.wait_until_succeeds("pgrep -u izelnakri -f '/phosh( |$)|phosh-wrapped'", timeout=180)
+
+    with subtest("the Pi's goodies on the phone: its home (zsh, nvim, herdr), ~/Sync, the phone link, bt-pair"):
+        phone.wait_for_unit("home-manager-izelnakri.service")
+        phone.succeed("test -e /home/izelnakri/.zshrc", "test -d /home/izelnakri/.config/nvim",
+                      "test -e /home/izelnakri/.config/herdr/config.toml")
+        phone.succeed("su - izelnakri -c 'command -v nvim herdr fzf gh direnv >/dev/null'")
+        phone.fail("su - izelnakri -c 'systemctl --user cat ironbar.service' >/dev/null 2>&1")  # (Phosh's bar, not ironbar)
+        phone.wait_until_succeeds("systemctl is-active syncthing.service || systemctl --user -M izelnakri@ is-active syncthing.service", timeout=120)
+        phone.succeed("command -v bt-pair", "command -v xremap || systemctl cat xremap.service >/dev/null")
 
     with subtest("the phone's modem stack: ModemManager answers, Calls and Chatty are there"):
         # (No modem in a VM: rmtfs belongs to the real phone. ModemManager runs and lists none.)

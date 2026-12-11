@@ -23,9 +23,20 @@
     ../../modules/fairphone/modem.nix # mobile data, SMS, calls (rmtfs read-only, ModemManager)
     ../../modules/fairphone/hwcheck.nix # sos-fp6-check: the hardware, on the phone (make fp6-hwtest)
     ../../modules/fairphone/waydroid-gapps.nix # Waydroid's image with Google's apps, fetched once
+    # The Pi's, shared (round 13):
+    ../../modules/fairphone/home.nix # izelnakri's home: the Pi's (zsh, nvim, herdr, git, scripts...)
+    ../../modules/sync.nix # sos.sync: ~/Sync on all your devices (Syncthing, `sos-sync`)
+    ../../modules/phone-link.nix # sos.phoneLink: KDE Connect (Valent) with your computers
+    ../../modules/printing.nix # sos.printing: any printer, by cable or wirelessly
+    ../../modules/raspberry-pi/audio.nix # PipeWire + Bluetooth headsets (A2DP + HFP mic), bt-pair
+    ../../modules/raspberry-pi/xremap.nix # sos.xremap: the omnibook's key remaps, for a keyboard on a dock
   ];
 
   sos.fp6.enable = true;
+  # The Pi's (imports above), on here too:
+  sos.sync.enable = true;
+  sos.phoneLink.enable = true;
+  sos.printing.enable = true;
   # Installed (round 13: boot_a holds NixOS): a rebuild on the phone writes its boot image to the
   # running slot's boot partition too, through sos-fp6-install's checks (pkgs/fairphone-fp6/tools.nix).
   sos.fp6.flashOnRebuild = true;
@@ -187,6 +198,13 @@
   };
   networking.networkmanager.unmanaged = [ "usb0" ];
   networking.firewall.interfaces.usb0.allowedUDPPorts = [ 67 ];
+
+  # Plugged in (a charger, the Pi's cable): no automatic suspend; on battery, as usual. Round 13:
+  # idle, the phone suspended twice in the night and its USB network (SSH, `make fp6-deploy`)
+  # went with it. (gnome-settings-daemon's power plugin, which Phosh runs.)
+  programs.dconf.profiles.user.databases = [{
+    settings."org/gnome/settings-daemon/plugins/power".sleep-inactive-ac-type = "nothing";
+  }];
 
   # The power button is Phosh's: a short press blanks or wakes the screen. Round 13: Phosh didn't
   # start (no GPU firmware), so systemd's default took the key: every press to wake the screen
