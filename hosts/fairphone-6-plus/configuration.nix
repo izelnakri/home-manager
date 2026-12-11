@@ -186,6 +186,29 @@
       ip addr replace 172.16.42.1/24 dev "$dev"
     '';
   };
+  # Awake while a computer holds the cable's data link (the gadget "configured"): deploys, SSH and
+  # fastboot work without waking the phone by hand (round 13: it slept on battery mid-session;
+  # the Pi's USB-A port doesn't charge it, so it counted as on battery). Unplugged, or on a
+  # plain charger, it suspends as always.
+  systemd.services.sos-fp6-awake-on-usb = {
+    description = "No suspend while a computer is connected over USB";
+    wantedBy = [ "multi-user.target" ];
+    path = [ pkgs.coreutils pkgs.systemd ];
+    serviceConfig.Restart = "always";
+    script = ''
+      held=""
+      while :; do
+        state=$(cat /sys/class/udc/*/state 2>/dev/null | head -1)
+        if [ "$state" = configured ] && [ -z "$held" ]; then
+          systemd-inhibit --what=sleep:idle --who="USB link" --why="a computer is connected" sleep infinity &
+          held=$!; echo "a computer is connected: staying awake"
+        elif [ "$state" != configured ] && [ -n "$held" ]; then
+          kill "$held" 2>/dev/null; held=""; echo "the computer is gone: suspend allowed again"
+        fi
+        sleep 5
+      done
+    '';
+  };
   services.dnsmasq = {
     enable = true;
     resolveLocalQueries = false;
