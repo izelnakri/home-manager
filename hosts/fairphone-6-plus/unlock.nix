@@ -1,0 +1,37 @@
+# izels-fp6-plus's unlock system (modules/fairphone/unlock.nix, role "unlock"): the phone's hardware,
+# SSH over the USB cable, Wi-Fi, and the disk password prompt; nothing else. On Android's old
+# `super` partition, unencrypted (so: no secrets here but the Wi-Fi networks copied from the main
+# system, and SSH's host key). Built with the main system (flake.nix), from the same kernel.
+{ lib, pkgs, ... }:
+{
+  imports = [
+    ../../modules/fairphone/fp6.nix
+    ../../modules/fairphone/usb-net.nix # ssh -p 2222 unlock@172.16.42.1 over the cable
+    ../../modules/fairphone/unlock.nix
+  ];
+  sos.fp6.enable = true;
+  sos.fp6.unlock.role = "unlock";
+
+  networking.hostName = "izels-fp6-plus";
+  networking.networkmanager.enable = true; # (the main system's saved Wi-Fi networks: sos-unlock-wifi)
+  networking.firewall.enable = true;
+  networking.nftables.enable = true; # (as the main system: this kernel's firewall is nf_tables)
+  services.avahi = { enable = true; nssmdns4 = true; settings.publish = { disable-publishing = false; publish-addresses = true; }; };
+  time.timeZone = "UTC";
+  i18n.defaultLocale = "en_US.UTF-8";
+  nix.settings.experimental-features = [ "nix-command" "flakes" ];
+
+  users.mutableUsers = false;
+  users.users.izelnakri = { isNormalUser = true; extraGroups = [ "wheel" ]; openssh.authorizedKeys.keys = import ../../modules/ssh-keys.nix; };
+  security.sudo.wheelNeedsPassword = false; # (no password on this system: only a key gets in)
+
+  # The power button: a press does nothing here (a pocket would power it off), a long press powers off.
+  services.logind.settings.Login = { HandlePowerKey = "ignore"; HandlePowerKeyLongPress = "poweroff"; };
+  # A font for the prompt; nothing else of a desktop.
+  fonts.packages = [ pkgs.dejavu_fonts ];
+  fonts.enableDefaultPackages = false;
+  documentation.enable = false;
+
+  nixpkgs.config.allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) [ "firmware-fairphone-fp6" ];
+  system.stateVersion = "26.05";
+}

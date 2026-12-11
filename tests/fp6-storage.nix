@@ -10,13 +10,15 @@
 pkgs.testers.runNixOSTest {
   name = "fp6-storage";
   imports = [ ./lib/test-defaults.nix ]; # (no documentation in the test VMs)
-  nodes.machine = { pkgs, lib, ... }: {
-    imports = [ ../modules/fairphone/storage.nix ];
+  nodes.machine = { config, pkgs, lib, ... }: {
+    imports = [ ../modules/fairphone/storage.nix ../modules/fairphone/unlock.nix
+      { options.sos.fp6.flashOnRebuild = lib.mkOption { type = lib.types.bool; default = false; }; } ];
+    # (unlock.nix sets fp6.nix's option in its main role: declared here, as fp6.nix isn't imported)
     sos.fp6.storage.root = "image"; # (the scripts; this VM's own root is the test framework's)
     virtualisation.emptyDiskImages = [ 1024 2048 ];
     virtualisation.memorySize = 1536;
     boot.supportedFilesystems = [ "btrfs" ];
-    environment.systemPackages = with pkgs; [ gptfdisk parted cryptsetup btrfs-progs ];
+    environment.systemPackages = with pkgs; [ gptfdisk parted cryptsetup btrfs-progs ] ++ [ config.system.build.sosFp6Unlock ];
     users.users.izelnakri = { isNormalUser = true; uid = 1000; };
   };
   testScript = ''
@@ -111,5 +113,35 @@ pkgs.testers.runNixOSTest {
         machine.succeed("head -c 15 /tmp/parts/boot_a | grep -q 'ANDROID!running'")
         assert "the sd system" in machine.succeed("sos-boot"), "sos-boot without arguments names the running root"
         machine.succeed("umount /etc/sos-fp6-root")
+
+    with subtest("the unlock system's prompt (sos-fp6-unlock, up to the hand-over): password, default, rollback"):
+        machine.succeed("for m in /mnt/sos-ufs /mnt/sos-sd /storage /backups; do umount -R $m 2>/dev/null || true; done; "
+                        "for m in fp6-ufs fp6-sd fp6-data fp6-backup; do cryptsetup close $m 2>/dev/null || true; done")
+        # Two generations on the UFS root: stand-ins with this VM's kernel, 2 the default.
+        key = "cryptsetup open --key-file /etc/sos/fp6-sd.key /dev/disk/by-partlabel/userdata fp6-ufs && "
+        machine.succeed(
+            key + "mount -o subvol=@nix /dev/mapper/fp6-ufs /t && mkdir -p /t/var/nix/profiles && "
+            "for g in 1 2; do n=0000000000000000000000000000000$g-nixos-system-fake-$g; d=/t/store/$n; mkdir -p $d && "
+            "  printf '#!/bin/sh\\n' > $d/prepare-root && chmod +x $d/prepare-root && "
+            "  ln -sfn $(readlink /run/booted-system/kernel) $d/kernel && "
+            "  ln -sfn /nix/store/$n /t/var/nix/profiles/system-$g-link; done && "
+            "ln -sfn system-2-link /t/var/nix/profiles/system && umount /t && cryptsetup close fp6-ufs")
+        g1 = "/nix/store/00000000000000000000000000000001-nixos-system-fake-1"
+        g2 = "/nix/store/00000000000000000000000000000002-nixos-system-fake-2"
+        run = "SOS_UNLOCK_DRY=1 SOS_UNLOCK_SD=/dev/null sos-fp6-unlock"
+        out = machine.fail(f"printf 'wrong\\n' | {run} 2>&1")
+        assert "Wrong password (1 of 6)" in out, out
+        out = machine.succeed(f"echo '{pw}' | {run} 2>&1")
+        assert "Starting 00000000000000000000000000000002-nixos-system-fake-2 · internal storage" in out, out
+        machine.fail("test -e /dev/mapper/fp6-ufs")  # (closed again: a dry run)
+        at = key + "mount -o subvol=@ /dev/mapper/fp6-ufs /t && "
+        done = "; r=$?; umount /t; cryptsetup close fp6-ufs; exit $r"
+        machine.succeed(at + f"grep -qx '{g2} 1' /t/var/lib/sos-boot/tries" + done)  # a start counted
+        # 2 failed twice, 1 was good: 1 starts, and is the default again.
+        machine.succeed(at + f"echo {g1} > /t/var/lib/sos-boot/good && echo '{g2} 2' > /t/var/lib/sos-boot/tries" + done)
+        out = machine.succeed(f"echo '{pw}' | {run} 2>&1")
+        assert "failed to start twice" in out and "Starting 00000000000000000000000000000001-nixos-system-fake-1" in out, out
+        machine.succeed(key + "mount -o subvol=@nix /dev/mapper/fp6-ufs /t && test $(readlink /t/var/nix/profiles/system) = system-1-link" + done)
+        machine.succeed(at + f"grep -qx {g2} /t/var/lib/sos-boot/rolled-back" + done)
   '';
 }

@@ -8,7 +8,9 @@
 # Run it as a tty1 session (PAMName + TTYPath, like nixpkgs' services.cage) so logind hands it the
 # screens and input devices. Software rendering (a text screen; evdi has no GPU of its own).
 { pkgs }:
-{ name, displayLinkWait ? 30, fontSize ? 16 }:
+# acceptUnknown: a screen whose connector says "unknown" counts too, when none says "connected"
+# (a phone's built-in panel may; the Pi's composite output would, so it's off by default).
+{ name, displayLinkWait ? 30, fontSize ? 16, acceptUnknown ? false }:
 let
   footIni = pkgs.writeText "${name}-foot.ini" ''
     font=monospace:size=${toString fontSize}
@@ -36,7 +38,11 @@ pkgs.writeShellApplication {
           grep -qx connected "$c"/card*-*/status 2>/dev/null && { echo "/dev/dri/''${c##*/}"; return 0; }
         done
       done
-      return 1
+      ${if acceptUnknown then ''
+      for c in /sys/class/drm/card[0-9]; do
+        grep -qx unknown "$c"/card*-*/status 2>/dev/null && { echo "/dev/dri/''${c##*/}"; return 0; }
+      done
+      '' else ""}return 1
     }
     displaylink() { grep -qx 17e9 /sys/bus/usb/devices/*/idVendor 2>/dev/null; }
     # A DisplayLink adapter is plugged in: give its screen up to ${toString displayLinkWait} s to come up.

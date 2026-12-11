@@ -164,6 +164,8 @@ let
       # sos-fp6-storage sd-format DEVICE                erase the card: FP6BOOT, SD, DATA, BACKUP
       # sos-fp6-storage install ufs|sd SYSTEM           SYSTEM (a store path) onto that root
       # sos-fp6-storage copy ufs|sd                     this system's /home and state onto that root
+      # sos-fp6-storage unlock-format                   erase Android's `super`: ext4 FP6_UNLOCK, the
+      #                                                 unlock system's (the next rebuild installs it)
       # Password: the first line of stdin (never an argument: ps would show it).
       [ "$(id -u)" = 0 ] || { echo "as root" >&2; exit 1; }
       key=${keyFile}
@@ -241,7 +243,17 @@ let
             rsync -aHAXx --exclude=/lib/systemd/coredump --exclude=/lib/waydroid/rootfs/ "$d" "$t$(dirname $d)/"
           done
           echo "/home, /var/lib, ssh host keys, Wi-Fi networks and machine-id copied to $w";;
-        *) sed -n '2,6p' "$0" | sed 's/^ *# //'; exit 2;;
+        unlock-format)
+          # Android's dynamic partitions (system, vendor, product...) live in `super`: erased here
+          # (Android can't start with NixOS on boot_a anyway; Fairphone's factory image restores
+          # it: images/super.img). Its partition entry (GPT) stays as it is.
+          p=/dev/disk/by-partlabel/super
+          [ -b "$p" ] || { echo "no $p" >&2; exit 1; }
+          ! findmnt -S "$(readlink -f $p)" >/dev/null || { echo "$p is mounted" >&2; exit 1; }
+          [ "''${2:-}" = --yes ] || { echo "erases Android's system ($p): sos-fp6-storage unlock-format --yes" >&2; exit 1; }
+          wipefs -aq "$p"; mkfs.ext4 -q -F -L FP6_UNLOCK "$p"
+          echo "super: ext4 FP6_UNLOCK (the unlock system's; installed at the next rebuild)";;
+        *) sed -n '2,8p' "$0" | sed 's/^ *# //'; exit 2;;
       esac
     '';
   };

@@ -189,6 +189,7 @@
       #   tailnet-sites     *.izels-pi4 names: Split DNS + Caddy, a second VM resolving through the first
       #   sos-bt-keepalive, sos-headset   sandboxed script tests (no VM)
       #   sos-menu          the boot menu alone in a terminal: every key, a tap, search, the count (seconds, no VM)
+      #   sos-keypad        the touch password keypad alone in a terminal: keys, taps, layers, bounce, show (seconds)
       #   fp6-boot          the Fairphone 6's boot image and its flash guard, on stand-ins (no phone, no VM)
       #   fp6-firmware      the Fairphone 6+ firmware is where its kernel asks for it (device tree, GPU driver): seconds
       #   pi4-host          the real host config (what `nixos-rebuild switch --flake .#izels-pi4`
@@ -216,6 +217,7 @@
         sos-headset = import ./tests/sos-headset.nix { inherit pkgs; };
         fp6-boot = import ./tests/fp6-boot.nix { inherit pkgs; };
         sos-menu = import ./tests/sos-menu.nix { inherit pkgs; };
+        sos-keypad = import ./tests/sos-keypad.nix { inherit pkgs; };
         pi4-host = import ./tests/pi4-host.nix { inherit pkgs inputs pi4Modules pi4FullModule overlay-unstable; };
         fp6-host = import ./tests/fp6-host.nix { inherit pkgs inputs overlay-unstable; };
         fp6-host-phone-kernel = import ./tests/fp6-host.nix { inherit pkgs inputs overlay-unstable; phoneKernel = true; };
@@ -230,6 +232,23 @@
           ./hosts/fairphone-6-plus/configuration.nix
         ] ++ extra;
         specialArgs = { inherit inputs; };
+      };
+      # Its unlock system (hosts/fairphone-6-plus/unlock.nix): on `super`, asks for the password,
+      # then hands over to the phone's or the card's system (modules/fairphone/unlock.nix).
+      fp6Unlock = nixpkgs.lib.nixosSystem {
+        system = "aarch64-linux";
+        modules = [
+          ({ ... }: { nixpkgs.overlays = [ overlay-unstable ]; })
+          ./hosts/fairphone-6-plus/unlock.nix
+        ];
+        specialArgs = { inherit inputs; };
+      };
+      fp6UnlockMain = {
+        sos.fp6.unlock = {
+          role = "main";
+          system = fp6Unlock.config.system.build.toplevel;
+          kernel = fp6Unlock.config.boot.kernelPackages.kernel;
+        };
       };
     in {
       apps = nixinate.nixinate.${system} self;
@@ -387,8 +406,12 @@
         # integration and installer are tracked in hosts/fairphone-6-plus/.")
         # Three roots, one configuration (modules/fairphone/storage.nix): UFS (the default
         # system, `make fp6-deploy`), the microSD's second system, and the first-install image.
-        fairphone-6-plus = fp6 [ { sos.fp6.storage.root = "ufs"; } ];
-        fairphone-6-plus-sd = fp6 [ { sos.fp6.storage.root = "sd"; } ];
+        # (Was: fairphone-6-plus = fp6 [ { sos.fp6.storage.root = "ufs"; } ]; the card's the same,
+        #  each with unl0kr's prompt in its initrd. Now the unlock system asks for both, and the
+        #  phone's system installs it: round 13b.)
+        fairphone-6-plus = fp6 [ { sos.fp6.storage.root = "ufs"; } fp6UnlockMain ];
+        fairphone-6-plus-sd = fp6 [ { sos.fp6.storage.root = "sd"; sos.fp6.unlock.role = "main"; } ];
+        fairphone-6-plus-unlock = fp6Unlock;
         fairphone-6-plus-image = fp6 [ ./hosts/fairphone-6-plus/image.nix ];
         # (Was: fairphone-6-plus = nixpkgs.lib.nixosSystem { ...configuration.nix }: the image.)
       };
