@@ -10,14 +10,19 @@
 { pkgs }:
 # acceptUnknown: a screen whose connector says "unknown" counts too, when none says "connected"
 # (a phone's built-in panel may; the Pi's composite output would, so it's off by default).
-# pad: foot's padding, "XxY" pixels (left/right, top/bottom), e.g. a phone's rounded corners and
-# camera clear of the text. null: none (the Pi).
-{ name, displayLinkWait ? 30, fontSize ? 16, acceptUnknown ? false, pad ? null }:
+# phonePad: on a phone-shaped screen (portrait, at least 1.8 times as tall as wide), a margin at
+# the top and bottom only, 1/36 of its height (the Fairphone's 2484 px: 69), so its rounded
+# corners and camera don't cut the text; any other screen (a monitor, the Pi's): none. Measured
+# from the screen at start. (Was pad = "28x150", fixed, centred: margins at the sides too.)
+{ name, displayLinkWait ? 30, fontSize ? 16, acceptUnknown ? false, phonePad ? false }:
 let
   footIni = pkgs.writeText "${name}-foot.ini" ''
     font=monospace:size=${toString fontSize}
-${if pad == null then "" else "    pad=${pad} center\n"}    [colors-dark]
-    background=1a1b26
+    [colors-dark]
+    # The views' own ground (Parrots of Paradise base00, as sos-menu and sos-keypad paint it), so a
+    # margin or the cells' leftover pixels don't show as another colour (round 13b: the Fairphone's
+    # padding was this blue-grey around the menu). Was: background=1a1b26
+    background=000e14
     foreground=c0caf5
     # A kiosk: nothing but the program (no new terminals, no opening links).
     [key-bindings]
@@ -65,6 +70,15 @@ pkgs.writeShellApplication {
     # CapsLock is Ctrl here, as on the desktop (xremap there): Ctrl+U / Ctrl+D (half a page),
     # Ctrl+J / Ctrl+K from the home row in the menus (round 13). (cage takes its keymap from these.)
     export XKB_DEFAULT_OPTIONS=ctrl:nocaps
-    exec cage -s -m last -- foot --config=${footIni} -- "$@"
+    pad=()
+    ${if phonePad then ''
+    # The screen's first mode ("1116x2484"): a phone's shape, a margin at the top and bottom.
+    mode=""
+    for m in /sys/class/drm/"''${card##*/}"-*/modes; do [ -s "$m" ] && { mode=$(head -1 "$m"); break; }; done
+    w=''${mode%%x*} h=''${mode##*x}
+    if [[ $w =~ ^[0-9]+$ && $h =~ ^[0-9]+$ ]] && [ $((h * 10)) -ge $((w * 18)) ]; then pad=(-o "pad=0x$((h / 36))"); fi
+    echo "screen $mode: ''${pad[*]:-no margin}"
+    '' else ""}
+    exec cage -s -m last -- foot --config=${footIni} "''${pad[@]}" -- "$@"
   '';
 }

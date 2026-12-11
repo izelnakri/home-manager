@@ -409,6 +409,27 @@ async fn sessions(c: &Connection, now: u64) -> Vec<Session> {
 }
 
 /// The primary link from NetworkManager: the first activated Wi-Fi device, else wired.
+/// The default route's interface with the lowest metric (/proc/net/route).
+fn default_route_iface() -> Option<String> {
+    let s = std::fs::read_to_string("/proc/net/route").ok()?;
+    s.lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            (f.len() > 6 && f[1] == "00000000").then(|| (f[6].parse::<u32>().unwrap_or(u32::MAX), f[0].to_string()))
+        })
+        .min()
+        .map(|(_, d)| d)
+}
+
+/// A GPU's devfreq clock (cur/max, %), for GPUs without a busy counter.
+fn gpu_clock_pct() -> Option<f32> {
+    let d = std::fs::read_dir("/sys/class/devfreq").ok()?.flatten().find(|e| e.file_name().to_string_lossy().ends_with(".gpu"))?.path();
+    let cur: f64 = std::fs::read_to_string(d.join("cur_freq")).ok()?.trim().parse().ok()?;
+    let max: f64 = std::fs::read_to_string(d.join("max_freq")).ok()?.trim().parse().ok()?;
+    (max > 0.0).then(|| (cur * 100.0 / max).min(100.0) as f32)
+}
+
 async fn network(c: &Connection) -> Option<(Net, String)> {
     const NM: &str = "org.freedesktop.NetworkManager";
     let reply = c.call_method(Some(NM), "/org/freedesktop/NetworkManager", Some(NM), "GetDevices", &()).await.ok()?;
@@ -423,8 +444,15 @@ async fn network(c: &Connection) -> Option<(Net, String)> {
         let ip = ipv4_of(&iface);
         match prop::<u32>(&p, "DeviceType") {
             Some(2) => {
-                let w = get_all(c, NM, d.as_str(), "org.freedesktop.NetworkManager.Device.Wireless").await?;
-                let ap: OwnedObjectPath = prop(&w, "ActiveAccessPoint")?;
+                // let w = get_all(c, NM, d.as_str(), "org.freedesktop.NetworkManager.Device.Wireless").await?;
+                // let ap: OwnedObjectPath = prop(&w, "ActiveAccessPoint")?;
+                // Our own hotspot (Mode 3, AP) isn't the uplink (round 13b: the Fairphone showed its
+                // hotspot, signal 0, and no traffic); nor is a Wi-Fi device without an access point.
+                let Some(w) = get_all(c, NM, d.as_str(), "org.freedesktop.NetworkManager.Device.Wireless").await else { continue };
+                if prop::<u32>(&w, "Mode") == Some(3) {
+                    continue;
+                }
+                let Some(ap) = prop::<OwnedObjectPath>(&w, "ActiveAccessPoint").filter(|a| a.as_str() != "/") else { continue };
                 let a = get_all(c, NM, ap.as_str(), "org.freedesktop.NetworkManager.AccessPoint").await;
                 let a = a.unwrap_or_default();
                 let ssid: Vec<u8> = prop(&a, "Ssid").unwrap_or_default();
@@ -632,6 +660,9 @@ impl Sampler {
             _ => None,
         };
         self.gpu = g.or(self.gpu);
+        // No busy counter (the Fairphone's Adreno: msm has none in sysfs): its clock as a share of
+        // the maximum (devfreq's simple_ondemand raises it with the load). Round 13b.
+        let busy_pct = busy_pct.or_else(gpu_clock_pct);
         let gpu = Gpu { busy_pct, outputs: connected_outputs() };
 
         // Disk
@@ -669,6 +700,21 @@ impl Sampler {
 
         // Network throughput on the primary link
         let mut net = net0;
+        // No NetworkManager link (the Fairphone on the Pi's internet over USB, unmanaged usb0): the
+        // default route's interface, so the speeds still show (round 13b).
+        let iface = if iface.is_empty() {
+            match default_route_iface() {
+                Some(d) => {
+                    net.kind = LinkKind::Wired;
+                    net.name = format!("{d} (default route)");
+                    net.ip = ipv4_of(&d);
+                    d
+                }
+                None => iface,
+            }
+        } else {
+            iface
+        };
         if !iface.is_empty() {
             let rx: u64 = read_num(&format!("/sys/class/net/{iface}/statistics/rx_bytes")).unwrap_or(0);
             let tx: u64 = read_num(&format!("/sys/class/net/{iface}/statistics/tx_bytes")).unwrap_or(0);

@@ -49,6 +49,11 @@ in
     # stopped Phosh through it, though Hyprland then skipped itself: a phone with no shell, at
     # random, caught by fp6-host). sos-session stops one and starts the other itself.
     systemd.services.phosh.unitConfig.ConditionPathExists = "!${flag}";
+    # Unlocked on the phone's own screen a moment ago (modules/fairphone/unlock.nix writes it): this
+    # first Phosh starts unlocked (GDMSESSION=phosh: "a display manager logged you in"), and the
+    # file goes, so any later start (a crash, sos-session) is locked. Remotely unlocked: locked.
+    systemd.services.phosh.serviceConfig.EnvironmentFile = "-/run/sos-unlock/phosh-unlocked.env";
+    systemd.services.phosh.serviceConfig.ExecStartPost = [ "+${pkgs.coreutils}/bin/rm -f /run/sos-unlock/phosh-unlocked.env" ];
     systemd.services.sos-hyprland = {
       description = "Hyprland on the phone's screen (sos-session)";
       wantedBy = [ "graphical.target" ];

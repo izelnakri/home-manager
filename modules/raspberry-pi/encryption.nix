@@ -38,7 +38,7 @@ let
   # wins; the other prompts end with the kexec).
   sos-unlock = pkgs.writeShellApplication {
     name = "sos-unlock";
-    runtimeInputs = with pkgs; [ coreutils util-linux cryptsetup gawk gnused gnugrep systemd btrfs-progs findutils (callPackage ./sos-boot-disk.nix { }) (callPackage ./sos-uplink.nix { }) ];
+    runtimeInputs = with pkgs; [ coreutils util-linux cryptsetup gawk gnused gnugrep systemd btrfs-progs findutils diffutils (callPackage ./sos-boot-disk.nix { }) (callPackage ./sos-uplink.nix { }) ];
     text = ''
       dev=''${SOS_UNLOCK_DEV:-/dev/disk/by-partlabel/${labels.crypt}}
       conf=''${SOS_UNLOCK_CONF:-${mainConf}}
@@ -356,6 +356,11 @@ ${builtins.readFile ./sos-menu.bash}
       # For the main system's first step (sos-unlock-leftovers): this start came from here.
       # And its devices (sos-unlock-devices): added again, as at a cold boot.
       touch /run/sos-unlock/handed-over /run/sos-unlock/devices
+      # Tailscale (modules/sos-unlock-tailscale.nix): one machine on the tailnet at a time, and a
+      # key the unlock system renewed goes back to the main system.
+      systemctl stop tailscaled.service 2>/dev/null || true
+      tsf=/var/lib/tailscale/tailscaled.state
+      if [ -s "$tsf" ] && [ "$tsf" -nt "$mnt$tsf" ] && ! cmp -s "$tsf" "$mnt$tsf"; then install -D -m 600 "$tsf" "$mnt$tsf"; fi
       # This start's log, onto the main disk: the unlock system's journal is in RAM only, so a
       # hand-over that hangs left nothing to read (round 13: generation 10 stopped after
       # "Starting ..." with text on the screen, and no log anywhere). The last 10 are kept:
@@ -368,7 +373,12 @@ ${builtins.readFile ./sos-menu.bash}
         read -r _ _ addr _ <<<"$1" # SSH_CONNECTION: "<client> <port> <this address> <port>"
         echo "  The connection ends now. In about a minute: ssh izelnakri@''${addr:-izels-pi4}"
       fi
-      exec systemctl soft-reboot
+      # (--check-inhibitors=no: from a terminal (the screen's kiosk) systemctl refuses while other
+      # sessions are logged in and exits 1: the hand-over stopped half done. The Fairphone's did
+      # exactly that (round 13b, its saved log), and generation 10 here hung the same way after
+      # "Starting on ...". Failing anyway: a full restart, never a half-handed-over system.
+      # Was: exec systemctl soft-reboot)
+      systemctl soft-reboot --check-inhibitors=no || { echo "  The hand-over failed: restarting."; sleep 2; exec systemctl reboot --check-inhibitors=no --force; }
     '';
   };
 

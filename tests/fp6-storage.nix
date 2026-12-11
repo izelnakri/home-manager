@@ -5,6 +5,7 @@
 # test is broken on aarch64, its virtual GPU.)
 #
 #   vdb  "the phone's UFS": one GPT partition named userdata
+#   vdd  boot_a/boot_b with the phone's real A/B attribute bits (sos-fp6-mark-good)
 #   vdc  "the microSD": sd-format makes FP6BOOT, CRYPT_FP6_SD, CRYPT_FP6_DATA, CRYPT_FP6_BACKUP
 { pkgs, overlay-unstable ? null }:
 pkgs.testers.runNixOSTest {
@@ -15,10 +16,10 @@ pkgs.testers.runNixOSTest {
       { options.sos.fp6.flashOnRebuild = lib.mkOption { type = lib.types.bool; default = false; }; } ];
     # (unlock.nix sets fp6.nix's option in its main role: declared here, as fp6.nix isn't imported)
     sos.fp6.storage.root = "image"; # (the scripts; this VM's own root is the test framework's)
-    virtualisation.emptyDiskImages = [ 1024 2048 ];
+    virtualisation.emptyDiskImages = [ 1024 2048 64 ]; # (vdd: boot_a/boot_b, for sos-fp6-mark-good)
     virtualisation.memorySize = 1536;
     boot.supportedFilesystems = [ "btrfs" ];
-    environment.systemPackages = with pkgs; [ gptfdisk parted cryptsetup btrfs-progs ] ++ [ config.system.build.sosFp6Unlock ];
+    environment.systemPackages = with pkgs; [ gptfdisk parted cryptsetup btrfs-progs ] ++ [ config.system.build.sosFp6Unlock (import ../pkgs/fairphone-fp6/tools.nix { inherit pkgs; flash = false; }).sos-fp6-mark-good ];
     users.users.izelnakri = { isNormalUser = true; uid = 1000; };
   };
   testScript = ''
@@ -132,7 +133,7 @@ pkgs.testers.runNixOSTest {
         out = machine.fail(f"printf 'wrong\\n' | {run} 2>&1")
         assert "Wrong password (1 of 6)" in out, out
         out = machine.succeed(f"echo '{pw}' | {run} 2>&1")
-        assert "Starting 00000000000000000000000000000002-nixos-system-fake-2 · internal storage" in out, out
+        assert "Starting 00000000000000000000000000000002-nixos-system-fake-2 · UFS (internal)" in out, out
         machine.fail("test -e /dev/mapper/fp6-ufs")  # (closed again: a dry run)
         at = key + "mount -o subvol=@ /dev/mapper/fp6-ufs /t && "
         done = "; r=$?; umount /t; cryptsetup close fp6-ufs; exit $r"
@@ -143,5 +144,28 @@ pkgs.testers.runNixOSTest {
         assert "failed to start twice" in out and "Starting 00000000000000000000000000000001-nixos-system-fake-1" in out, out
         machine.succeed(key + "mount -o subvol=@nix /dev/mapper/fp6-ufs /t && test $(readlink /t/var/nix/profiles/system) = system-1-link" + done)
         machine.succeed(at + f"grep -qx {g2} /t/var/lib/sos-boot/rolled-back" + done)
+
+    with subtest("sos-fp6-mark-good: only the active slot's 'successful' bit, nothing else"):
+        # The phone's own bits (round 13): boot_a active, priority 3, retries 6, not successful;
+        # boot_b successful + unbootable.
+        machine.succeed("sgdisk -n1:0:+8M -c1:boot_a -n2:0:+8M -c2:boot_b /dev/vdd && partprobe /dev/vdd && udevadm settle")
+        machine.succeed("sfdisk --part-attrs /dev/vdd 1 GUID:48,49,50,52,53 && sfdisk --part-attrs /dev/vdd 2 GUID:48,49,52,53,54,55 && udevadm settle")
+        out = machine.succeed("sos-fp6-mark-good")
+        assert "boot_a marked successful" in out, out
+        a = machine.succeed("sfdisk --part-attrs /dev/vdd 1").strip()
+        b = machine.succeed("sfdisk --part-attrs /dev/vdd 2").strip()
+        assert a == "GUID:48,49,50,52,53,54", a
+        assert b == "GUID:48,49,52,53,54,55", b
+        assert "already" in machine.succeed("sos-fp6-mark-good")
+        # an unbootable mark on the running slot is cleared with it
+        machine.succeed("sfdisk --part-attrs /dev/vdd 1 GUID:48,49,50,55")
+        machine.succeed("sos-fp6-mark-good")
+        a = machine.succeed("sfdisk --part-attrs /dev/vdd 1").strip()
+        assert a == "GUID:48,49,50,54", a
+        # two active slots (or none): unclear, the GPT is left alone
+        machine.succeed("sfdisk --part-attrs /dev/vdd 2 GUID:48,50")
+        machine.fail("sos-fp6-mark-good")
+        b = machine.succeed("sfdisk --part-attrs /dev/vdd 2").strip()
+        assert b == "GUID:48,50", b
   '';
 }

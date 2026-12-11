@@ -19,7 +19,7 @@ let
   cfg = config.sos.fp6;
   kernel = import ../../pkgs/fairphone-fp6/kernel.nix { inherit (pkgs) linuxManualConfig fetchFromGitHub llvmPackages buildPackages writeShellScript ccache; useCcache = cfg.kernelCcache; extraConfig = cfg.kernelExtraConfig; };
   firmware = pkgs.callPackage ../../pkgs/fairphone-fp6/firmware.nix { };
-  inherit (import ../../pkgs/fairphone-fp6/tools.nix { inherit pkgs; flash = cfg.flashOnRebuild; }) sos-fp6-bootimg sos-fp6-install dtb;
+  inherit (import ../../pkgs/fairphone-fp6/tools.nix { inherit pkgs; flash = cfg.flashOnRebuild; }) sos-fp6-bootimg sos-fp6-install sos-fp6-mark-good dtb;
 in
 {
   options.sos.fp6 = {
@@ -32,6 +32,10 @@ in
         processors' services. tests/fp6-host.nix turns it off to boot the rest of the phone's
         configuration (Phosh, Waydroid, SSH over USB...) in a test VM, as pi4-host does the Pi's.
       '';
+    };
+    markBootSuccessful = lib.mkOption {
+      type = lib.types.bool; default = true;
+      description = "A minute into each boot, mark the running A/B slot successful in the GPT (as Android does), so the bootloader never counts it down to unbootable.";
     };
     flashOnRebuild = lib.mkOption {
       type = lib.types.bool;
@@ -75,7 +79,7 @@ in
     system.build.bootImage = pkgs.runCommand "fp6-boot.img" { nativeBuildInputs = [ sos-fp6-bootimg ]; } ''
       sos-fp6-bootimg ${config.system.build.toplevel} $out
     '';
-    environment.systemPackages = [ sos-fp6-bootimg sos-fp6-install pkgs.android-tools ];
+    environment.systemPackages = [ sos-fp6-bootimg sos-fp6-install sos-fp6-mark-good pkgs.android-tools ];
   } (lib.mkIf cfg.hardware {
     boot.kernelPackages = pkgs.linuxPackagesFor kernel;
     hardware.deviceTree = { enable = true; name = dtb; };
@@ -105,6 +109,19 @@ in
     # (round 13: "No default controller available", sos-fp6-check's bluetooth FAIL). As
     # postmarketOS's bootmac does: a fixed address from the phone's serial number, locally
     # administered (02:..), the same at every boot; set before bluetoothd starts.
+    # This boot worked: mark the running slot "successful" in the GPT, as Android does each boot, so
+    # the bootloader stops counting its retries down to "unbootable" (the START -> logo ->
+    # bootloader loop of round 13-14; pkgs/fairphone-fp6/tools.nix, sos-fp6-mark-good). A minute
+    # after the kernel started: a system that crashes at once is left counting down, as it should.
+    systemd.services.sos-fp6-mark-good = lib.mkIf cfg.markBootSuccessful {
+      description = "Tell the phone's bootloader this boot worked (A/B slot 'successful')";
+      serviceConfig = { Type = "oneshot"; ExecStart = lib.getExe sos-fp6-mark-good; };
+    };
+    systemd.timers.sos-fp6-mark-good = lib.mkIf cfg.markBootSuccessful {
+      wantedBy = [ "timers.target" ];
+      timerConfig.OnBootSec = "60";
+    };
+
     systemd.services.sos-fp6-btaddr = {
       description = "Bluetooth's address, from the phone's serial number";
       before = [ "bluetooth.service" ];

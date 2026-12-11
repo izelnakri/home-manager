@@ -46,9 +46,13 @@ fallback_on() { nmcli -t -f NAME connection show --active | grep -qx sos-hotspot
 # (tests/sos-netd.nix, "a phone's USB network"). A phone's USB tethering (rndis_host, ipheth) is
 # a phone's internet: like Bluetooth tethering, known Wi-Fi still comes first. Was:
 #   eth_up() { nmcli -t -f TYPE,STATE dev | grep -q '^ethernet:connected$'; }
+# Round 13b: the backup routes over the USB cable (metric 900: the phone's internet via the Pi,
+# the Pi's via the phone; usb-net.nix, usb-phone-net.nix) aren't an uplink either: the Fairphone
+# gave its whole radio to the hotspot and never joined Wi-Fi.
 eth_up() {
   local d drv
-  for d in $(ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1) }'); do
+  # for d in $(ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1) }'); do
+  for d in $(ip -4 route show default | awk '{ m = 0; for (i = 1; i < NF; i++) { if ($i == "dev") d = $(i + 1); if ($i == "metric") m = $(i + 1) } if (m < 900) print d }'); do
     [ "$(nmcli -g GENERAL.TYPE dev show "$d" 2>/dev/null)" = ethernet ] || continue
     drv=$(basename "$(readlink -f "/sys/class/net/$d/device/driver" 2>/dev/null)" 2>/dev/null)
     case $drv in rndis_host|ipheth|cdc_ncm) continue ;; esac

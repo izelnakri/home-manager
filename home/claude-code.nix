@@ -36,8 +36,14 @@ in
   home.sessionVariables.CLAUDE_CODE_SCROLL_SPEED = "4";
 
   # (|| true: never fail a switch over a download)
+  # In the background (round 13b): a ~60 s download inside the activation held the Fairphone's
+  # Phosh back at every start. Missing: the update service installs it; the switch never waits.
   home.activation.claudeCode = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    run ${install} || true
+    # run ${install} || true
+    if [ ! -x ${claude} ]; then
+      run ${pkgs.systemd}/bin/systemctl --user start --no-block claude-code-update.service 2>/dev/null \
+        || echo "claude-code: not installed; the daily timer installs it" >&2
+    fi
   '';
 
   systemd.user.services.claude-code-update = {

@@ -443,7 +443,14 @@ pkgs.testers.runNixOSTest {
         )
         # A disk made before that fix: /nix root-only (the Pi's USB drive in round 4).
         state("chmod 0700 /mnt/nix")
-        machine.execute("printf 'right\\n' | SOS_UNLOCK_CONF=/boot/main/extlinux/extlinux.conf sos-unlock '10.42.4.184 44130 10.42.4.1 2222' > /tmp/xchg/unlock.log 2>&1 &")
+        # From a terminal, as on the screen, with something holding off shutdowns: systemctl then
+        # checks inhibitors and refused the soft-reboot (exit 1), and the hand-over stopped half done
+        # (round 13b: the Fairphone's screen; generation 10's hang on the Pi). Piped, without a
+        # terminal, it never checks: this test passed while the screen hung.
+        # (Was: printf 'right\\n' | SOS_UNLOCK_CONF=... sos-unlock '...' > /tmp/xchg/unlock.log 2>&1 &)
+        machine.succeed("systemd-run --unit=sos-test-inhibit systemd-inhibit --what=shutdown --who=test --why='a session holding off shutdown' sleep infinity")
+        machine.wait_until_succeeds("systemd-inhibit --list --no-legend | grep -q test")
+        machine.execute("(sleep 3; printf 'right\\r') | SOS_UNLOCK_MENU_TIMEOUT=2 SOS_UNLOCK_CONF=/boot/main/extlinux/extlinux.conf script -qfec \"sos-unlock '10.42.4.184 44130 10.42.4.1 2222'\" /dev/null > /tmp/xchg/unlock.log 2>&1 &")
         machine.connected = False  # (the same VM and kernel, a new system: reconnect)
         machine.connect()
         machine.wait_for_unit("multi-user.target", timeout=300)

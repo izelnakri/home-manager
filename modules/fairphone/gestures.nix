@@ -15,17 +15,26 @@ let
   dashboard = "${pkgs.callPackage ../../pkgs/sos-rust { withWayland = true; }}/bin/sos-dashboard";
   sos-swipe = pkgs.writeShellApplication {
     name = "sos-swipe";
-    runtimeInputs = with pkgs; [ wlrctl coreutils util-linux waydroid ];
+    runtimeInputs = with pkgs; [ wlrctl wtype systemd coreutils util-linux waydroid ];
     text = ''
       # sos-swipe left|right   (lisgd's two-finger swipes; by hand too)
+      # Round 13b: phoc ignores "minimize" (wlrctl's call succeeds, the window stays), so back to
+      # Phosh is Phosh's own overview key (org.gnome.shell.keybindings toggle-overview, Super+S),
+      # typed through a virtual keyboard (not a hardware one: the on-screen keyboard still shows).
+      # On the lock screen: nothing (Phosh's own two-finger brightness stays). Was: minimize.
+      locked=$(busctl --user call org.gnome.ScreenSaver /org/gnome/ScreenSaver org.gnome.ScreenSaver GetActive 2>/dev/null || true)
+      [ "$locked" = "b true" ] && exit 0
       active() { for a in "$@"; do wlrctl toplevel find "app_id:$a" state:active && return 0; done; return 1; }
+      phosh() { wtype -M logo -k s -m logo; }
       waydroid_ids=(Waydroid waydroid)
       case "''${1:-}" in
-        left)
-          if active "''${waydroid_ids[@]}"; then wlrctl toplevel minimize state:active
+        left) # the dashboard, or back to Phosh from Waydroid
+          if active "''${waydroid_ids[@]}"; then phosh
+          elif active sos-dashboard; then :
           elif ! wlrctl toplevel focus app_id:sos-dashboard; then setsid -f ${dashboard} --wayland >/dev/null 2>&1; fi;;
-        right)
-          if active sos-dashboard; then wlrctl toplevel minimize app_id:sos-dashboard
+        right) # Waydroid, or back to Phosh from the dashboard
+          if active sos-dashboard; then phosh
+          elif active "''${waydroid_ids[@]}"; then :
           elif ! wlrctl toplevel focus app_id:Waydroid && ! wlrctl toplevel focus app_id:waydroid; then
             setsid -f waydroid show-full-ui >/dev/null 2>&1
           fi;;
@@ -60,10 +69,17 @@ in
     serviceConfig = {
       # -t 300: a deliberate swipe (a third of the screen's short side is ~360), not a pan.
       ExecStart = lib.concatStringsSep " " [
-        "${pkgs.lisgd}/bin/lisgd -d /dev/input/touchscreen -t 300 -m 900"
+        # "${pkgs.lisgd}/bin/lisgd -d /dev/input/touchscreen -t 300 -m 900"
+        # Round 13b: swipes counted only sometimes. 200 px (a fifth of the width, 1116), up to
+        # 1.5 s, 30° off horizontal: two fingers move slower and less straight than one.
+        "${pkgs.lisgd}/bin/lisgd -d /dev/input/touchscreen -t 200 -m 1500 -r 30"
         "-g '2,RL,*,*,R,${sos-swipe}/bin/sos-swipe left'"
         "-g '2,LR,*,*,R,${sos-swipe}/bin/sos-swipe right'"
       ];
+      # The compositor's socket first: lisgd crashes (SIGSEGV in wl_proxy_get_version) when no
+      # Wayland is there yet, 25 core dumps in the minute before Phosh came up (round 13b).
+      ExecStartPre = "${pkgs.bash}/bin/bash -c 'for _ in $(seq 300); do [ -S \"$XDG_RUNTIME_DIR/wayland-0\" ] && exit 0; sleep 1; done; exit 1'";
+      TimeoutStartSec = 310;
       Restart = "always";
       RestartSec = 3;
     };

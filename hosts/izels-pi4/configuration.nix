@@ -13,6 +13,8 @@
     ../../modules/raspberry-pi/bt-access.nix # sos.bluetooth.access: phone pairing, serial console, SSH over Bluetooth
     ../../modules/raspberry-pi/usb-access.nix # sos.usb.access: SSH + serial console over the USB-C cable
     ../../modules/raspberry-pi/phone-ssh.nix # sos.usb.phoneSsh: SSH from a phone on a plain USB cable (adb)
+    ../../modules/raspberry-pi/usb-phone-net.nix # internet both ways with the Fairphone on a USB-A port
+    ../../modules/sos-unlock-tailscale.nix # the unlock system on the tailnet too, as izels-pi4
     ../../modules/sos-route.nix # sos.route: peer names on their fastest link (`sos-route`)
     ../../modules/sos-share.nix # sos.share: keyboard + mouse and audio with the Omnibook (`sos-share`)
     ../../modules/printing.nix # sos.printing: any printer, by cable or wirelessly
@@ -562,6 +564,12 @@
   sos.bluetooth.access.enable = true;
   # A laptop on the USB-C cable: `mosh izels-pi4` (10.45.0.1), or `screen /dev/ttyACM0` → login.
   sos.usb.access.enable = true;
+  # The unlock system on the tailnet as izels-pi4 itself (this system's Tailscale identity, copied to it).
+  sos.unlockTailscale = {
+    enable = true;
+    isUnlock = config.pi4.encryption.role == "unlock";
+    partition = "/dev/disk/by-partlabel/${config.pi4.diskLabels.unlock}";
+  };
   # A phone on a plain USB cable into a USB-A port (USB debugging on): in Termux,
   # `ssh -p 2222 izelnakri@localhost` (the unlock system: `unlock@localhost`). phone-ssh.nix.
   sos.usb.phoneSsh.enable = true;

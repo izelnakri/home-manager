@@ -26,7 +26,7 @@ let
 
   sos-fp6-unlock = pkgs.writeShellApplication {
     name = "sos-fp6-unlock";
-    runtimeInputs = with pkgs; [ coreutils util-linux cryptsetup gawk gnused gnugrep systemd findutils iproute2 networkmanager ];
+    runtimeInputs = with pkgs; [ coreutils util-linux cryptsetup gawk gnused gnugrep systemd findutils iproute2 networkmanager diffutils ];
     text = ''
       ufs=''${SOS_UNLOCK_UFS:-/dev/disk/by-partlabel/userdata}
       sd=''${SOS_UNLOCK_SD:-/dev/disk/by-partlabel/CRYPT_FP6_SD}
@@ -211,6 +211,15 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
       fi
       for m in dev sys proc; do umount -R "$mnt/$m" 2>/dev/null || true; done
       touch /run/sos-unlock/handed-over /run/sos-unlock/devices
+      # Tailscale (modules/sos-unlock-tailscale.nix): one machine on the tailnet at a time, and a
+      # key the unlock system renewed goes back to the main system.
+      systemctl stop tailscaled.service 2>/dev/null || true
+      tsf=/var/lib/tailscale/tailscaled.state
+      if [ -s "$tsf" ] && [ "$tsf" -nt "$mnt$tsf" ] && ! cmp -s "$tsf" "$mnt$tsf"; then install -D -m 600 "$tsf" "$mnt$tsf"; fi
+      # Unlocked here, on the phone's own screen: Phosh starts unlocked this once (the password was
+      # just typed; a second one at Phosh's lock screen asked for nothing new). From SSH, or Phosh
+      # starting again later (a crash, sos-session): locked as always. (sessions.nix reads it.)
+      if [ -z "''${SSH_CONNECTION:-}" ]; then echo GDMSESSION=phosh > /run/sos-unlock/phosh-unlocked.env; fi
       # This start's log onto the disk (the unlock system's journal is in RAM): the last 10.
       ( umask 077; d="$mnt/var/log/sos-unlock"; mkdir -p "$d" &&
         journalctl -b -o short-monotonic --no-pager > "$d/$(date +%Y-%m-%d_%H%M%S).log" 2>&1 &&
@@ -268,7 +277,7 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
   };
 in
 {
-  imports = [ ../sos-unlock-main.nix ];
+  imports = [ ../sos-unlock-main.nix ../sos-unlock-tailscale.nix ];
   options.sos.fp6.unlock = {
     role = lib.mkOption {
       type = lib.types.enum [ "none" "main" "unlock" ];
@@ -294,6 +303,15 @@ in
 
   config = lib.mkMerge [
     { system.build.sosFp6Unlock = sos-fp6-unlock; } # (tests/fp6-storage.nix runs it on virtual disks)
+    # Tailscale in the unlock phase, as izels-fp6-plus itself (modules/sos-unlock-tailscale.nix):
+    # the main system keeps its identity copied onto super, the unlock system runs it.
+    (lib.mkIf (cfg.role != "none") {
+      sos.unlockTailscale = {
+        enable = true;
+        isUnlock = cfg.role == "unlock";
+        partition = lib.mkIf (cfg.role == "main") "/dev/disk/by-partlabel/super";
+      };
+    })
     (lib.mkIf (cfg.role == "main") {
       sos.unlockMain = {
         enable = true;
@@ -352,7 +370,7 @@ in
           Restart = "always";
           RestartSec = 2;
           User = "unlock";
-          ExecStart = "${import ../raspberry-pi/kiosk.nix { inherit pkgs; } { name = "sos-unlock-screen"; fontSize = 30; displayLinkWait = 0; acceptUnknown = true; pad = "28x150"; }}/bin/sos-unlock-screen ${lib.getExe unlock-shell}";
+          ExecStart = "${import ../raspberry-pi/kiosk.nix { inherit pkgs; } { name = "sos-unlock-screen"; fontSize = 30; displayLinkWait = 0; acceptUnknown = true; phonePad = true; }}/bin/sos-unlock-screen ${lib.getExe unlock-shell}";
           PAMName = "login";
           TTYPath = "/dev/tty1";
           TTYReset = "yes";

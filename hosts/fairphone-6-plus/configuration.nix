@@ -37,6 +37,8 @@
     ../../modules/raspberry-pi/xremap.nix # sos.xremap: the omnibook's key remaps, for a keyboard on a dock
     ../../modules/fairphone/net.nix # the Pi's ways in: hotspot, Bluetooth, sharing both ways (round 13b)
   ];
+  sos.xremap.onlyWithKeyboard = true; # (else Phosh's on-screen keyboard never shows: see xremap.nix)
+  programs.nix-ld.enable = true; # as on the Pi: Claude Code's binary (home/claude-code.nix) and other plain Linux programs
 
   sos.fp6.enable = true;
   # The Pi's (imports above), on here too:
@@ -145,8 +147,24 @@
         # 0.54 predates the govarnam option nixpkgs' 0.59 recipe turns off ("Unknown option").
         mesonFlags = builtins.filter (f: !(lib.hasPrefix "-Dgovarnam" f)) old.mesonFlags;
       });
+      # Stock Phosh again (its number pad first, the keyboard button opening Stevia): the keyboard
+      # never showed because of xremap's virtual keyboard (sos.xremap.onlyWithKeyboard), and the one
+      # crash was me killing ibus under it. Kept, should the switch crash after all:
+#      # The lock screen's password field keeps GTK's Wayland input module (round 13b). Phosh
+#      # switches it to "none" while the keyboard is hidden and back on the keyboard button: GTK3's
+#      # im-wayland crashed on that switch (Phosh restarted, the lock screen came back without a
+#      # keyboard), and without text-input on the field phoc never lifts Stevia above the lock
+#      # screen. pkgs/fairphone-fp6/phosh-keep-im.patch.
+#      phosh = prev.phosh.overrideAttrs (old: {
+#        patches = (old.patches or [ ]) ++ [ ../../pkgs/fairphone-fp6/phosh-keep-im.patch ];
+#      });
     })
   ];
+  # No ibus (nixpkgs' Phosh module turns it on, "else stevia doesn't work in text fields"): its
+  # Wayland front end takes the compositor's one input-method slot, which is Stevia's, and GTK then
+  # talks to ibus, not Wayland text-input, so the keyboard never shows (round 13b). postmarketOS
+  # runs Phosh without it. GTK's own Wayland module (text-input-v3) is what Stevia answers.
+  i18n.inputMethod.enable = lib.mkForce false;
 
   services.desktopManager.phosh = {
     enable = true;
@@ -163,6 +181,9 @@
   # went with it. (gnome-settings-daemon's power plugin, which Phosh runs.)
   programs.dconf.profiles.user.databases = [{
     settings."org/gnome/settings-daemon/plugins/power".sleep-inactive-ac-type = "nothing";
+    # Phosh's overview key (empty here): the two-finger swipe back from Waydroid or the dashboard
+    # types it (modules/fairphone/gestures.nix). Round 13b.
+    settings."org/gnome/shell/keybindings".toggle-overview = [ "<Super>s" ];
   }];
 
   # The power button is Phosh's: a short press blanks or wakes the screen. Round 13: Phosh didn't

@@ -34,6 +34,10 @@
       dev=$(cat $g/functions/ncm.usb0/ifname)
       ip link set "$dev" up
       ip addr replace 172.16.42.1/24 dev "$dev"
+      # The computer's internet here, when this phone has none better (Wi-Fi 600, mobile data 700):
+      # the Pi NATs it (modules/raspberry-pi/usb-phone-net.nix). Unplugged, the link is down and
+      # the route skipped (ignore_routes_with_linkdown below). (Round 13b: no internet either way.)
+      ip route replace default via 172.16.42.2 dev "$dev" metric 900
     '';
   };
   # Awake while a computer holds the cable's data link (the gadget "configured"): deploys, SSH and
@@ -75,5 +79,14 @@
     };
   };
   networking.networkmanager.unmanaged = [ "usb0" ];
+  boot.kernel.sysctl."net.ipv4.conf.all.ignore_routes_with_linkdown" = 1;
+  boot.kernel.sysctl."net.ipv4.conf.default.ignore_routes_with_linkdown" = 1;
+  # DNS when the cable is the way out (no Wi-Fi or mobile network to get one from): after theirs.
+  networking.networkmanager.appendNameservers = [ "9.9.9.9" "1.1.1.1" ];
+  # This phone's internet to the computer on the cable (the Pi routes through it, metric 900).
+  networking.nat = {
+    enable = true;
+    internalIPs = [ "172.16.42.0/24" ];
+  };
   networking.firewall.interfaces.usb0.allowedUDPPorts = [ 67 ];
 }

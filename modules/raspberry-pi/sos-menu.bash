@@ -417,8 +417,10 @@ sos_menu() {
                         # then the list filtered by it (round 13b: on the phone nothing could type).
                         # (Was only: searching=1, for a keyboard.)
                         if [ -n "${menu_keypad:-}" ] && declare -F sos_keypad >/dev/null; then
+                          # shellcheck disable=SC2034,SC2154 # (sos_keypad's: inlined only where there is one)
                           keypad_plain=1 keypad_initial=$query keypad_fd=$menu_kfd
                           sos_keypad "Search" "names, dates, cities, disks" || true
+                          # shellcheck disable=SC2034,SC2154 # (sos_keypad's: inlined only where there is one)
                           query=$keypad_value keypad_plain="" keypad_initial="" keypad_fd="" searching=0 shown=""
                           printf '\e[?25l\e[?1000h\e[?1006h' # (the keypad turned these off)
                         else searching=1; fi ;;

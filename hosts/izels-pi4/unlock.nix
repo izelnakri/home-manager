@@ -9,7 +9,8 @@
   programs.hyprland.enable = lib.mkForce false;
   xdg.portal.enable = lib.mkForce false;
   services.pipewire.enable = lib.mkForce false;
-  services.tailscale.enable = lib.mkForce false; # its node key lives on the main system
+  # Tailscale: as izels-pi4, the main system's identity (modules/sos-unlock-tailscale.nix; round 13b).
+  # Was: services.tailscale.enable = lib.mkForce false; # its node key lives on the main system
   systemd.services.tailscale-join.enable = false;
   # Smaller (its partition: 4 GiB): no phone mirroring, no nixpkgs source in the registry, one
   # font (the prompt's), no manuals, no nixos-rebuild (make pi4-encrypt installs it whole).
