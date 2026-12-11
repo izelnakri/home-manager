@@ -25,6 +25,9 @@ pkgs.testers.runNixOSTest {
     nixpkgs.overlays = [ overlay-unstable ]; # as nixosConfigurations.fairphone-6-plus
     # The phone's platform, not what's tested here; or, with phoneKernel, its kernel and QEMU's devices:
     sos.fp6.hardware = phoneKernel;
+    # The phone's zstd -19 is for its bootloader's ramdisk limit; QEMU has none, and -3 keeps a
+    # changed initrd from costing the test a minute or two of compressing.
+    boot.initrd.compressorArgs = lib.mkForce [ "-3" ];
     sos.fp6.kernelExtraConfig = lib.mkIf phoneKernel ''
       CONFIG_PCI=y
       CONFIG_PCI_HOST_GENERIC=y

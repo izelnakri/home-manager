@@ -35,7 +35,15 @@ let
   };
 in
 {
-  environment.systemPackages = [ sos-swipe pkgs.wlrctl ];
+  environment.systemPackages = [ sos-swipe pkgs.wlrctl
+    # (Phosh finds the window's app by its app_id: without this it has no name/icon in the overview,
+    #  and it doubles as a launcher in the app grid)
+    (pkgs.makeDesktopItem {
+      name = "sos-dashboard"; desktopName = "Dashboard"; comment = "This phone at a glance (the Pi's MHS dashboard)";
+      exec = "${dashboard} --wayland"; icon = "utilities-system-monitor"; categories = [ "System" "Monitor" ];
+      startupWMClass = "sos-dashboard";
+    })
+  ];
   # The touchscreen at a fixed name (its event number changes with probe order).
   services.udev.extraRules = ''
     SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="ESWIN Touchscreen", SYMLINK+="input/touchscreen", TAG+="systemd"
@@ -44,7 +52,10 @@ in
   systemd.user.services.sos-gestures = {
     description = "Two-finger swipes: dashboard ← Phosh → Waydroid (lisgd)";
     wantedBy = [ "default.target" ];
-    unitConfig.ConditionPathExists = "/dev/input/touchscreen";
+    # (no ConditionPathExists: a condition checked before udev made the link skips the unit for good;
+    #  StartLimitIntervalSec=0 + Restart keep retrying until the touchscreen is there)
+    # unitConfig.ConditionPathExists = "/dev/input/touchscreen";
+    unitConfig.StartLimitIntervalSec = 0;
     environment = { WAYLAND_DISPLAY = "wayland-0"; };
     serviceConfig = {
       # -t 300: a deliberate swipe (a third of the screen's short side is ~360), not a pan.

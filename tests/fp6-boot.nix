@@ -80,6 +80,22 @@ pkgs.runCommand "fp6-boot-test" {
   grep -q "written to boot_a" log || fail "flash = true: not flashing by default"
   cp a.orig parts/boot_a
 
+  echo "== refused: a ramdisk larger than the bootloader starts (round 13b: it boot-looped the phone)"
+  max=${toString tools.maxRamdisk}
+  big=$PWD/big; mkdir -p $big; cp -r $sys/. $big/; rm $big/initrd
+  head -c $((max + 1)) /dev/zero > $big/initrd
+  if sos-fp6-bootimg $big big.img 2> err; then fail "bootimg: built an image with a too-large ramdisk"; fi
+  grep -q "proven to start" err || fail "bootimg: no ramdisk-size message"; [ ! -e big.img ] || fail "bootimg: left the image"
+  head -c $max /dev/zero > $big/initrd; sos-fp6-bootimg $big edge.img || fail "bootimg: refused the largest proven size"
+  # An image built elsewhere (--image) whose header says a too-large ramdisk: not flashed.
+  n=$((max + 1)); le=""
+  for sh in 0 8 16 24; do le="$le\\x$(printf %02x $(( (n >> sh) & 255 )))"; done
+  cp out.img hdr.img; printf "$le" | dd of=hdr.img bs=1 seek=16 conv=notrunc status=none
+  [ "$(od -An -t u4 -j 16 -N 4 hdr.img | tr -d ' ')" = "$n" ] || fail "test setup: header not patched"
+  cp a.orig parts/boot_a
+  if SOS_FP6_FLASH=1 sos-fp6-install --image hdr.img > log 2>&1; then fail "install: flashed a too-large ramdisk"; fi
+  grep -q "proven to start" log || fail "install: no ramdisk-size message"; cmp parts/boot_a a.orig || fail "install: boot_a touched"
+
   echo "== refused: no slot (not on the command line, none active in the GPT)"
   cp a.orig parts/boot_a; echo "root=x quiet" > cmdline
   SOS_FP6_FLASH=1 sos-fp6-install $sys | tee log

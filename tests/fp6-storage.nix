@@ -100,5 +100,16 @@ pkgs.testers.runNixOSTest {
         machine.succeed("cmp /tmp/parts/boot_b /tmp/b.orig")
         machine.fail("test -b /dev/mapper/sos-boot-sd")  # closed again
         machine.fail("sos-boot nonsense")
+
+    with subtest("sos-boot reads the running system from /etc/sos-fp6-root, not from how it was built"):
+        # (round 13b: the just-installed UFS system's sos-boot took ufs for the running root and
+        #  re-flashed the running card image instead of the UFS one)
+        machine.succeed("echo sd > /tmp/root && mount --bind /tmp/root /etc/sos-fp6-root && mkdir -p /boot/fp6 && "
+                        "{ printf 'ANDROID!running'; head -c 4000 /dev/zero; } > /boot/fp6/boot.img")
+        out = machine.succeed("SOS_FP6_PARTS=/tmp/parts SOS_FP6_ATTRS='a:GUID:48,49,50,52,53 b:GUID:48,49,52,53,54,55' sos-boot sd")
+        assert "written to boot_a" in out, out
+        machine.succeed("head -c 15 /tmp/parts/boot_a | grep -q 'ANDROID!running'")
+        assert "the sd system" in machine.succeed("sos-boot"), "sos-boot without arguments names the running root"
+        machine.succeed("umount /etc/sos-fp6-root")
   '';
 }

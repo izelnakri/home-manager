@@ -65,6 +65,12 @@ in
   config = lib.mkIf cfg.enable (lib.mkMerge [ {
     nixpkgs.hostPlatform = lib.mkDefault "aarch64-linux";
     boot.loader.grub.enable = false;
+    # The bootloader starts only a ramdisk up to ~23.4 MB (pkgs/fairphone-fp6/tools.nix,
+    # maxRamdisk; round 13b): zstd -19 (NixOS's default is -10), and no TPM in the initrd (the phone has none).
+    # --long=27: a 128 MB window, the largest the kernel's unpacker takes (lib/decompress_unzstd.c,
+    # ZSTD_WINDOWSIZE_MAX), ~1 MB smaller at the same build time.
+    boot.initrd.compressorArgs = [ "-19" "--long=27" "-T0" ];
+    boot.initrd.systemd.tpm2.enable = false;
     system.build.installBootLoader = lib.getExe sos-fp6-install;
     system.build.bootImage = pkgs.runCommand "fp6-boot.img" { nativeBuildInputs = [ sos-fp6-bootimg ]; } ''
       sos-fp6-bootimg ${config.system.build.toplevel} $out

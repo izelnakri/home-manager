@@ -5,6 +5,14 @@
 { pkgs, flash ? false }:
 let
   dtb = "qcom/milos-fairphone-fp6.dtb";
+  # The FP6's bootloader can't start a boot image whose ramdisk is larger than about this
+  # (round 13b): a 27.1 MB one (and the known-good image padded to 27.7 MB) made Linux die
+  # within a second, ABL marked the slot unbootable, and every warm boot after that failed
+  # too until a full power-off. 23,388,667 bytes is the largest ramdisk proven to boot;
+  # nothing bigger is built or flashed (tests/fp6-boot.nix checks the refusal).
+  maxRamdisk = 23388667;
+  # (the ramdisk size in a header-2 image: bytes 16..19, little-endian)
+  ramdiskOf = ''od -An -t u4 -j 16 -N 4 "$1" | tr -d ' ' '';
   # sos-fp6-bootimg SYSTEM OUT: SYSTEM (a NixOS generation) as an Android boot image.
   sos-fp6-bootimg = pkgs.writeShellApplication {
     name = "sos-fp6-bootimg";
@@ -22,6 +30,12 @@ let
         --kernel "$k" --ramdisk "$sys/initrd" --dtb "$sys/dtbs/${dtb}" \
         --cmdline "init=$sys/init $(cat "$sys/kernel-params")" \
         -o "$out"
+      rd=$(stat -c %s "$(readlink -f "$sys/initrd")")
+      if [ "$rd" -gt ${toString maxRamdisk} ]; then
+        rm -f "$out"
+        echo "sos-fp6-bootimg: the ramdisk is $rd bytes, more than the ${toString maxRamdisk} this phone's bootloader is proven to start (a larger one boot-loops it until a full power-off): trim the initrd" >&2
+        exit 1
+      fi
     '';
   };
 
@@ -67,6 +81,9 @@ let
       size=$(stat -c %s "$dir/boot.img")
       room=$(blockdev --getsize64 "$part" 2>/dev/null || stat -c %s "$part")
       [ "$size" -le "$room" ] || { echo "sos-fp6: boot.img ($size bytes) is larger than $part ($room): not flashing" >&2; exit 1; }
+      ramdisk() { ${ramdiskOf}; }
+      rd=$(ramdisk "$dir/boot.img")
+      [ "$rd" -le ${toString maxRamdisk} ] || { echo "sos-fp6: boot.img's ramdisk ($rd bytes) is larger than the ${toString maxRamdisk} the bootloader is proven to start (it would boot-loop): not flashing" >&2; exit 1; }
       # What's there must be a boot image (ANDROID! magic): the right partition, whatever its label says.
       [ "$(head -c 8 "$part")" = "ANDROID!" ] || { echo "sos-fp6: $part holds no Android boot image: not flashing" >&2; exit 1; }
       dd if="$dir/boot.img" of="$part" bs=1M conv=fsync,notrunc status=none
@@ -75,4 +92,4 @@ let
     '';
   };
 in
-{ inherit sos-fp6-bootimg sos-fp6-install dtb; }
+{ inherit sos-fp6-bootimg sos-fp6-install dtb maxRamdisk; }

@@ -524,6 +524,9 @@
   #   "loglevel=7"
   # ];
 
+  # No TPM on a Raspberry Pi: NixOS's default (on) only adds systemd's TPM unlock code to the
+  # initrd. On where a machine has one (the Omnibook: the default), off where it can't.
+  boot.initrd.systemd.tpm2.enable = false;
   # boot.initrd.verbose = true; # 26.11: scripted stage 1 is gone (this initrd was systemd's already)
 
   # Wi-Fi via NetworkManager (`nmtui` / `nmcli`). Do NOT force networking.wireless off: the

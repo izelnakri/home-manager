@@ -284,6 +284,25 @@ fp6-deploy:
 fp6-hwtest:
 	$(FP6_SSH) $(FP6) "echo '$(FP6_PASSWORD)' | sudo -S -p '' sos-fp6-check"
 
+# The phone stuck in a bootloader loop (START → logo → bootloader; slot a "unbootable"), round 13b:
+# a boot image the bootloader can't start leaves it refusing even good ones, through power-offs,
+# until stock Android's boot has run once. So: stock boot.img into boot_a, let it run (Android
+# goes back to the bootloader by itself), then FP6_IMG (a NixOS boot image whose system is on the
+# phone) into boot_a and start it. Only fastboot, only boot_a, the same slot (set_active a resets
+# its retries; it never switches slots). The phone in its bootloader on the Pi's USB first.
+FP6_STOCK_BOOT ?= $(HOME)/Backups/fairphone-6/stock/boot.img
+FP6_IMG ?= $(HOME)/Backups/fairphone-6/nixos/card-system-boot.img
+fp6-recover:
+	@test "$$(head -c 8 '$(FP6_STOCK_BOOT)')" = "ANDROID!" || { echo "no stock boot.img at $(FP6_STOCK_BOOT)" >&2; exit 1; }
+	@test "$$(head -c 8 '$(FP6_IMG)')" = "ANDROID!" || { echo "no NixOS boot image at $(FP6_IMG)" >&2; exit 1; }
+	@fastboot devices | grep -q fastboot || { echo "the phone isn't in its bootloader on USB" >&2; exit 1; }
+	@[ "$$(fastboot getvar current-slot 2>&1 | head -1)" = "current-slot: a" ] || { echo "not slot a: not touching it" >&2; exit 1; }
+	fastboot flash boot_a '$(FP6_STOCK_BOOT)' && fastboot set_active a && fastboot reboot
+	@echo "stock Android's boot running; waiting for the bootloader again..."; sleep 15
+	@for i in $$(seq 60); do fastboot devices | grep -q fastboot && break; sleep 3; done; fastboot devices | grep -q fastboot
+	fastboot flash boot_a '$(FP6_IMG)' && fastboot set_active a && fastboot reboot
+	@echo "NixOS starting (then: make fp6-hwtest)"
+
 pi4-test-vm:
 	@test -n "$(T)" || { echo 'usage: make pi4-test-vm T=<check>'; exit 2; }
 	nix run .#checks.$(PI4_SYSTEM).$(T).driverInteractive
@@ -297,4 +316,4 @@ pi4-verify: pi4-test-fast
 	systemd-inhibit --what=sleep:idle --why="make pi4-verify" \
 	  nix run .#run-pi4 -- --keep-going $(if $(FULL),,--boot-if-changed) $(ARGS) "$$(ls result-izels-pi4-full/sd-image/*.img)"
 
-.PHONY: pi4-test-quick pi4-encrypt pi4-encrypt-update pi4-image pi4-image-btrfs pi4-image-btrfs-full pi4-flash pi4-tailscale-key pi4-inspect pi4-deploy pi4-check run-pi4 pi4-vm pi4-test-fast pi4-test pi4-test-vm pi4-verify
+.PHONY: fp6-recover pi4-test-quick pi4-encrypt pi4-encrypt-update pi4-image pi4-image-btrfs pi4-image-btrfs-full pi4-flash pi4-tailscale-key pi4-inspect pi4-deploy pi4-check run-pi4 pi4-vm pi4-test-fast pi4-test pi4-test-vm pi4-verify

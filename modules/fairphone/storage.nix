@@ -102,7 +102,10 @@ let
     text = ''
       # sos-boot            which system runs
       # sos-boot sd|ufs     the card's / the phone's system from the next boot on (then reboot)
-      running=${cfg.root}
+      # (read at run time: a sos-boot from another system's store, e.g. the one just installed, would
+      #  otherwise take its own root for the running one and re-flash the running image)
+      # running=${cfg.root}
+      running=$(cat /etc/sos-fp6-root 2>/dev/null || echo ${cfg.root})
       want=''${1:-}
       [ -n "$want" ] || { echo "running: the $running system (sos-boot sd|ufs switches)"; exit 0; }
       [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
@@ -127,6 +130,29 @@ let
       SOS_FP6_DIR=/run/sos-boot/img SOS_FP6_FLASH=1 sos-fp6-install --image "$img"
       echo "the $want system starts at the next boot: systemctl reboot"
     '';
+  };
+
+  # xkeyboard-config with the US layout only (and what it includes): unl0kr's initrd keyboard data.
+  # The build compiles the default keymap against it, so a missing include fails here, not at boot.
+  xkbUs = pkgs.runCommand "xkeyboard-config-us" { nativeBuildInputs = [ pkgs.libxkbcommon ]; } ''
+    src=${pkgs.xkeyboard_config}/share/X11/xkb d=$out/share/X11/xkb
+    mkdir -p $d/rules $d/symbols; ln -s share $out/etc
+    cp -r $src/keycodes $src/types $src/compat $d/
+    cp $src/rules/evdev $d/rules/
+    for s in us latin pc inet keypad altwin srvr_ctrl level3 level5 capslock ctrl compose kpdl nbsp \
+             eurosign group shift terminate typo rupeesign sun_vndr empty; do
+      [ -e $src/symbols/$s ] && cp -r $src/symbols/$s $d/symbols/
+    done
+    XKB_CONFIG_ROOT=$d xkbcli compile-keymap --rules evdev --model pc105 --layout us > /dev/null
+  '';
+
+  # unl0kr against a libxkbcommon whose data is xkbUs (a plugged-in keyboard; the touch keyboard
+  # has its own layouts).
+  unl0kr = pkgs.buffybox.override {
+    libxkbcommon = pkgs.libxkbcommon.overrideAttrs (o: {
+      doCheck = false; # (its tests want every layout)
+      mesonFlags = map (f: if lib.hasPrefix "-Dxkb-config-root=" f then "-Dxkb-config-root=${xkbUs}/etc/X11/xkb" else f) o.mesonFlags;
+    });
   };
 
   # The steps that write disks. Each names what it erases and wants it typed back.
@@ -205,10 +231,14 @@ let
           echo "$sys installed on $w";;
         copy)
           w=''${2:?copy ufs|sd}; t=$(target "$w")
-          rsync -aHAX --info=stats1 /home/ "$t/home/"
+          # Waydroid mounts its Android images under /var/lib/waydroid/rootfs while it runs:
+          # stop it, and -x (one filesystem) never descends into a mount anyway.
+          waydroid session stop >/dev/null 2>&1 || true; systemctl stop waydroid-container 2>/dev/null || true
+          rm -rf "$t/var/lib/waydroid/rootfs"   # (a copy of the mounted images an earlier run left)
+          rsync -aHAXx --info=stats1 /home/ "$t/home/"
           for d in /var/lib /etc/ssh /etc/NetworkManager/system-connections /etc/machine-id; do
             [ -e "$d" ] || continue; mkdir -p "$t$(dirname $d)"
-            rsync -aHAX --exclude=/lib/systemd/coredump "$d" "$t$(dirname $d)/"
+            rsync -aHAXx --exclude=/lib/systemd/coredump --exclude=/lib/waydroid/rootfs/ "$d" "$t$(dirname $d)/"
           done
           echo "/home, /var/lib, ssh host keys, Wi-Fi networks and machine-id copied to $w";;
         *) sed -n '2,6p' "$0" | sed 's/^ *# //'; exit 2;;
@@ -217,6 +247,9 @@ let
   };
 in
 {
+  # (our own unl0kr setup below, with the US-only keyboard data)
+  disabledModules = [ "system/boot/unl0kr.nix" ];
+
   options.sos.fp6.storage.root = lib.mkOption {
     type = lib.types.enum [ "image" "ufs" "sd" ];
     default = "image";
@@ -242,14 +275,28 @@ in
       # list also has blowfish, serpent, twofish..., which this kernel doesn't build (round 13: the
       # initrd's module set failed on "Module blowfish not found").
       boot.initrd.luks.cryptoModules = [ "aes" "xts" "sha256" "sha512" "cbc" "dm_crypt" "af_alg" "algif_skcipher" "algif_hash" ];
-      # The password prompt with a touch keyboard (and any USB/Bluetooth-less keyboard on OTG).
-      boot.initrd.unl0kr = {
-        enable = true;
-        settings = {
+      # The password prompt with a touch keyboard (and any USB/Bluetooth-less keyboard on OTG):
+      # unl0kr (buffybox), as NixOS's boot.initrd.unl0kr sets it up, but with only the US keyboard
+      # data. That module puts the whole xkeyboard-config (11.5 MB) into the initrd on its own,
+      # whatever libxkbcommon points at, and the initrd then outgrew what the bootloader starts
+      # (pkgs/fairphone-fp6/tools.nix, maxRamdisk; round 13b). So the module is off
+      # (disabledModules, below) and this is its config with xkbUs.
+      # boot.initrd.unl0kr = {
+      #   enable = true;
+      #   settings = { general.animations = false; theme.default = "pmos-dark"; keyboard.autohide = false; };
+      # };
+      boot.initrd.systemd = {
+        contents."/etc/unl0kr.conf".source = (pkgs.formats.ini { }).generate "unl0kr.conf" {
           general.animations = false; # (battery, and the first frame sooner)
           theme.default = "pmos-dark";
           keyboard.autohide = false;
         };
+        storePaths = [
+          pkgs.libinput pkgs.libinput.out xkbUs
+          (lib.getExe' unl0kr "unl0kr") "${unl0kr}/libexec/unl0kr-agent"
+        ];
+        packages = [ unl0kr ];
+        paths.unl0kr-agent.wantedBy = [ "local-fs-pre.target" ];
       };
       boot.supportedFilesystems = [ "btrfs" ];
       fileSystems = {
