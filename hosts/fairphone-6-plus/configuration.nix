@@ -170,6 +170,13 @@
 #      phosh = prev.phosh.overrideAttrs (old: {
 #        patches = (old.patches or [ ]) ++ [ ../../pkgs/fairphone-fp6/phosh-keep-im.patch ];
 #      });
+      # Phosh crashed on a swipe up after an app failed to start or never showed a window: the
+      # overview kept a pointer to that app's destroyed card and focused it on the next drag
+      # (gtk_widget_grab_focus ← phosh_overview_refresh ← on_drag_state_changed; 2026-12-11 and
+      # -13, the whole session with it). Not fixed upstream as of 0.54.0; for upstream.
+      phosh = prev.phosh.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ../../pkgs/fairphone-fp6/patches/phosh/0001-overview-dangling-activity.patch ];
+      });
     })
   ];
   # No ibus (nixpkgs' Phosh module turns it on, "else stevia doesn't work in text fields"): its
