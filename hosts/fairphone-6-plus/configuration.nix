@@ -16,6 +16,7 @@
     ../../modules/sos-tzupdate.nix # tzupdate: a zone two of three asks agree on (shared with the Pi)
     ../../modules/sos-display.nix # each screen's mode: the sharpest ~60 Hz one within budget (dock.nix: 4K on USB 3)
     ../../modules/wifi-country.nix # the Wi-Fi country of the time zone
+    ../../modules/claude-code-policy.nix # Claude Code may never read ~/.ssh, ~/.gnupg, ~/.password-store
     # (The first-install card image moved to ./image.nix: fairphone-6-plus-image. Was:
     #   "${modulesPath}/installer/sd-card/sd-image.nix" # the root image (microSD or USB stick))
     ../../modules/fairphone/storage.nix # UFS + microSD: two systems, ~/Storage, daily backups, sos-boot

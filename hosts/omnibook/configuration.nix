@@ -10,6 +10,7 @@
     ./services.nix
     "${inputs.nixpkgs-unstable}/nixos/modules/hardware/video/displaylink.nix"
     ../../modules/sos-route.nix
+    ../../modules/claude-code-policy.nix # Claude Code may never read ~/.ssh, ~/.gnupg, ~/.password-store
     ../../modules/sos-share.nix
     ../../modules/printing.nix
     ../../modules/phone-link.nix
