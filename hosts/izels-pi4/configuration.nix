@@ -32,6 +32,8 @@
     # (No CPU throttling module: the firmware already throttles from 80-85 °C under mainline too;
     # measured 1.1-1.2 GHz real at 84-85 °C while the kernel shows 1800 MHz. A kernel trip at 80 °C
     # would only lower the hot clock further. Faster builds when hot: a heatsink + fan.)
+    # ^ Wrong on 2026-12-12: past 90 °C anyway in a long build, a hardware-protection power-off.
+    ../../modules/raspberry-pi/thermal.nix # throttles the CPU from 78 °C (no heatsink here) (mainline only powers off at 90)
     ../../modules/raspberry-pi/passwords.nix # sos.password: the one password (login, sudo, root, disk, ...)
     ../../modules/raspberry-pi/mhs-screen.nix # pi4.screen: MHS SPI screen + sos-dashboard dashboard
     ../../modules/raspberry-pi/crash-log.nix # the kernel log kept through a reset (pstore): sos-crash-log
@@ -93,6 +95,12 @@
   systemd.services.nix-daemon.serviceConfig = {
     MemoryHigh = "65%"; # of RAM: ~5 GB on this 8 GB Pi, and right on any other machine
     MemoryMax = "72%"; # ~5.5 GB here (pi4-host's test VM alone has 4 GB)
+    # And the CPU: builds get what the desktop leaves. Throttled hot (thermal.nix) a build fills
+    # every core at a low clock; without these, typing in a terminal waited behind 4 compilers.
+    # (No core limit: at the same temperature 4 cores at a lower clock do more than 3 at a higher.)
+    CPUWeight = 20; # of 100 (the default): the session and SSH come first
+    IOWeight = 20;
+    Nice = 10;
   };
   # And if the Pi hangs anyway (a kernel lockup, a stuck driver): the hardware watchdog reboots it
   # after a minute without systemd's heartbeat, instead of waiting for a power cycle.
