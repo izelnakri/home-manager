@@ -4,7 +4,7 @@
 #   - ironbar, the Pi's top bar: Phosh has its own (it would draw over Phosh's)
 #   (mako, the Pi's notifications, stays: only hyprland.lua starts it; Phosh shows its own)
 # Under `sos-session hyprland` (a dock) the Pi's Hyprland config isn't used yet: Hyprland's own.
-{ lib, ... }:
+{ lib, pkgs, ... }:
 {
   imports = [ ./pi4.nix ];
 
@@ -12,6 +12,10 @@
   # hyprland-session.target and hyprland.lua start it, never Phosh's session. Was:
   # programs.ironbar.enable = lib.mkForce false;
   # xdg.configFile."systemd/user/ironbar.service".enable = lib.mkForce false;
+  # pass/gpg's passphrase: a dialog on the touch screen (Phosh), the terminal over SSH (it falls
+  # back by itself). Keys and ~/.password-store copied from the Pi (round 15). Was the Pi's:
+  # pinentry.package = pkgs.pinentry-curses;
+  services.gpg-agent.pinentry.package = lib.mkForce pkgs.pinentry-gnome3;
   home.sessionVariables = {
     BROWSER = lib.mkForce "epiphany"; # (the Pi's: brave)
     TERMINAL = lib.mkForce "kgx"; # GNOME Console (the Pi's: alacritty)
