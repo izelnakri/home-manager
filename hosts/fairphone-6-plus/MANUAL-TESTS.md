@@ -69,8 +69,13 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
 11. **The speakers** (2026-12-13): after unlocking, Phosh's quick settings show "Internal stereo
    speakers (2x AW88261)" as the output; play music or a video (Firefox, or
    `pw-play /run/current-system/sw/share/sounds/freedesktop/stereo/bell.oga`): it comes from both
-   speakers; the volume keys change it. `sudo sos-fp6-check | grep audio` says pass. No microphone
-   yet (its codec driver is in review upstream): calls have no sound.
+   speakers; the volume keys change it. `sudo sos-fp6-check | grep audio` says pass ("UCM:
+   Mic,Speaker"). The microphone: the input is "Microphone (echo and noise cancelled)";
+   `pw-record /tmp/me.wav`, talk for ~10 s holding the phone like a call, then from arm's length,
+   Ctrl+C, `pw-play /tmp/me.wav`: both clear, no distortion when close, the far part a bit
+   quieter, little room noise between words. With music playing aloud, record again: the music
+   is mostly gone from the recording (echo cancellation). No calls over the mobile network yet
+   (earpiece and modem audio are next).
 12. **Heat** (2026-12-13): during something heavy (a build: `nixos-rebuild build`), the phone gets
    warm but `journalctl -u sos-fp6-thermal` shows the fast cores stepping down from 85 °C (2.2,
    1.8, 1.4 GHz) and back below 75 °C; `cat /sys/class/thermal/thermal_zone*/temp` stays under
