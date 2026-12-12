@@ -56,6 +56,16 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
    laptop's keyboard types into the phone. There's no mouse pointer on the phone's screen.
 8. **Daily use from the card is optional:** each start defaults to UFS (internal); the card's
    system is the menu's entry under the 10 UFS ones (`/microSD` searches it).
+9. **The unlock screen's keyboard** (2026-12-13): restart; at the password prompt the keys fill the
+   screen's width edge to edge (a few pixels either side), each letter exactly in the middle of its
+   key, the rows lined up as a grid, square corners; the text larger than before (font 35: 39
+   columns). Type the password, check it with "show", unlock. The boot menu before it: its cards
+   and buttons span the width too.
+10. **Sensors** (2026-12-13): after unlocking, turn the phone sideways in Phosh: the screen rotates
+   (auto-rotate on in the quick settings); cover the top of the screen during a call: it goes dark
+   (proximity); the brightness follows the room with automatic brightness on. In a terminal:
+   `ssccli --sensor=accelerometer --timeout=5` prints X/Y/Z (Z about 9.8 lying flat), and
+   `sudo sos-fp6-check | grep sensors` says pass.
 
 ## Round 13b (2026-12-11): encrypted storage, gestures, the dashboard
 
