@@ -217,9 +217,14 @@ let
       if [ -z "$quick" ]; then
         rd() { timeout 10 dd if="$1" of=/dev/null bs=4M count="$2" iflag=direct 2>&1 | awk '/copied/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9.]+$/ && $(i+1) ~ /^s,?$/) t = $i } END { if (t) printf "%.0f", '"$2"' * 4 * 1.048576 / t; else print 0 }'; }
         # (Idle, the link scales down to Gear 1; the gear that counts is the one under the read.)
+        # The best of two reads, after a short one that wakes the link up: right after a switch
+        # (2026-12-13) one read caught Gear 1 at 119 MB/s and the card at 36, the system still
+        # busy; a minute later 1209 and 90. Was: one read each, no warm-up.
+        best() { local a b; a=$(rd "$1" "$2"); b=$(rd "$1" "$2"); [ "''${a:-0}" -ge "''${b:-0}" ] && echo "''${a:-0}" || echo "''${b:-0}"; }
+        rd /dev/sda 8 >/dev/null
         (sleep 0.15; sysfs "$ufsd/gear" > /tmp/.sos-ufs-gear) &
-        ufsr=$(rd /dev/sda 100); wait; gear="$(cat /tmp/.sos-ufs-gear 2>/dev/null) x$(sysfs "$ufsd/lane")"; rm -f /tmp/.sos-ufs-gear
-        sdr=0; [ -e /dev/mmcblk0 ] && sdr=$(rd /dev/mmcblk0 25)
+        ufsr=$(best /dev/sda 100); wait; gear="$(cat /tmp/.sos-ufs-gear 2>/dev/null) x$(sysfs "$ufsd/lane")"; rm -f /tmp/.sos-ufs-gear
+        sdr=0; [ -e /dev/mmcblk0 ] && sdr=$(best /dev/mmcblk0 25)
         expect ufs-speed "$gear, read $ufsr MB/s" '[[ "$gear" == "HS_GEAR4 x2" ]] && [ "$ufsr" -ge 800 ]'
         [ -e /dev/mmcblk0 ] && expect sd-speed "read $sdr MB/s" '[ "$sdr" -ge 40 ]'
       else
