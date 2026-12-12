@@ -3,6 +3,7 @@
   imports = [
     ../../modules/sos-tzupdate.nix # tzupdate: a zone two of three asks agree on (shared with the Fairphone)
     ../../modules/sos-display.nix # each screen's mode: the sharpest ~60 Hz one within the Pi's budget (1440p)
+    ../../modules/wifi-country.nix # the Wi-Fi country of the time zone
     ../../modules/raspberry-pi/firmware.nix
     ../../modules/raspberry-pi/rootfs.nix # fileSystems."/": pi4.rootFs = "ext4" | "btrfs"
     ../../modules/raspberry-pi/encryption.nix # pi4.encryption: the whole disk LUKS2, its own unlock system
@@ -443,35 +444,7 @@
       if [ "$2" = up ]; then ${pkgs.systemd}/bin/systemctl start --no-block tzupdate.service; fi
     '';
   } ];
-  # The Wi-Fi rules (channels, power; a 5 GHz hotspot needs them) of the country of that time
-  # zone (the system's zone.tab: Europe/Istanbul is TR): at boot, and whenever the zone changes.
-  systemd.services.wifi-country = {
-    description = "Wi-Fi country of the time zone";
-    wantedBy = [ "multi-user.target" ];
-    before = [ "NetworkManager.service" ]; # the hotspot starts under the right rules
-    path = with pkgs; [ iw kmod gawk coreutils ];
-    serviceConfig.Type = "oneshot";
-    script = ''
-      # (A fresh system has no zone yet: no /etc/localtime.)
-      zone=$(readlink /etc/localtime || true); zone=''${zone#*zoneinfo/}
-      cc=""
-      [ -z "$zone" ] || cc=$(awk -v z="$zone" '!/^#/ && $3 == z { print $1; exit }' /etc/zoneinfo/zone.tab)
-      if [ -z "$cc" ]; then echo "no country for time zone \"$zone\" (none yet, or UTC): keeping the Wi-Fi rules"; exit 0; fi
-      modprobe cfg80211
-      # Only a real change: this runs on every change in /etc (below), and setting the country
-      # makes the Wi-Fi recheck its channels.
-      now=$(iw reg get | awk '/^global/ { g = 1; next } g && /^country/ { print substr($2, 1, 2); exit }')
-      if [ "$now" = "$cc" ]; then exit 0; fi
-      iw reg set "$cc" && echo "Wi-Fi country: $cc"
-    '';
-  };
-  # /etc, not /etc/localtime: that is a symlink, and the watch follows it to the zone file, which
-  # a new zone never touches (timedatectl replaces the link; only the first zone was seen).
-  systemd.paths.wifi-country = {
-    wantedBy = [ "multi-user.target" ];
-    pathConfig.PathChanged = "/etc";
-    # pathConfig.PathChanged = "/etc/localtime";
-  };
+  # The Wi-Fi country of the time zone: modules/wifi-country.nix (shared with the Fairphone).
   i18n.defaultLocale = "en_US.UTF-8";
 
   users.users.izelnakri = {

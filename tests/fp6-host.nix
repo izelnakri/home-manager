@@ -182,6 +182,13 @@ pkgs.testers.runNixOSTest {
             "-o PubkeyAuthentication=no izelnakri@172.16.42.1 'hostname; id -un'")
         assert out.split() == ["izels-fp6-plus", "izelnakri"], out
 
+    with subtest("speed: the Wi-Fi country of the time zone, compressed swap (round 15)"):
+        phone.succeed("timedatectl set-timezone Europe/Istanbul")
+        phone.wait_until_succeeds("iw reg get | grep -q '^country TR'", timeout=60)  # (wifi-country.path: /etc changed)
+        phone.succeed("timedatectl set-timezone Europe/Berlin")
+        phone.wait_until_succeeds("iw reg get | grep -q '^country DE'", timeout=60)
+        phone.succeed("swapon --noheadings --show=NAME | grep -q zram")
+
     with subtest("the dock: evdi's screen, DisplayLinkManager sandboxed, awake while a dock is in (round 15)"):
         phone.succeed("lsmod | grep -q '^evdi'")
         phone.wait_until_succeeds("ls -d /sys/class/drm/card*-DVI-I-*", timeout=60)  # (initial_device_count=1)

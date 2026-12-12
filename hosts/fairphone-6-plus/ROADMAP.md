@@ -1,0 +1,56 @@
+# Fairphone 6+: what's missing, and how each gets built
+
+The goal: a phone with no "known" rows left in `make fp6-hwtest`. Each feature below is one of
+those rows (`modules/fairphone/hwcheck.nix`). It's done when its row says **pass**, so the check
+that proves a feature works is written before the work starts. Ordered by what it gives a daily
+driver per hour of work.
+
+State on 2026-12-12 (round 15): 0 FAIL. Working: display, touch, GPU (OpenGL ES + Vulkan 1.4),
+CPU at full clocks, UFS (Gear 4, 1.2 GB/s), microSD, Wi-Fi 2.4 + 5 GHz with the phone's own
+calibration (585 Mbit/s link), Bluetooth (LDAC/aptX/AAC/LC3, 16 devices seen), modem (DSP and
+ModemManager; no SIM yet), the front and wide cameras (30/54 fps), flashlight, battery and
+charging, vibration, USB (gadget and host, DisplayLink dock), Phosh, Hyprland, Waydroid with
+sound.
+
+## The development loop (fast and safe)
+
+1. **Acceptance first.** Add or tighten the feature's row in `hwcheck.nix` (`known` → `expect`).
+   `sos-fp6-check --quick` takes ~7 s; the full run, with measurements, takes ~25 s.
+2. **Userspace work** (configs, daemons, UCM, Waydroid): `make fp6-deploy`, then the row. A
+   `nixos-rebuild switch` takes minutes, with nothing flashed. Pure logic also gets a flake check
+   (example: `checks.ath11k-board-add`, seconds).
+3. **Kernel work** (drivers, device tree): build with ccache, where a retry recompiles only what
+   changed. Then **boot it from RAM without flashing**: the phone's kernel has kexec
+   (`CONFIG_KEXEC=y`):
+   `kexec -l Image --initrd=initrd --dtb=fp6.dtb --reuse-cmdline && systemctl kexec`.
+   A normal restart returns to the installed kernel, so a bad kernel costs one restart.
+   *First task:* prove that kexec brings back the remoteprocs (modem, Wi-Fi, ADSP) on this SoC.
+   If it doesn't, fall back to the existing guarded `boot_a` flash (the unlock system can always
+   recover).
+4. **Where to build.** On the Pi until the move; after it, on the phone itself (8 cores; a kernel
+   rebuild with a warm ccache takes minutes). Never on the Pi without the thermal brake
+   (`modules/raspberry-pi/thermal.nix`).
+5. **Upstream first.** Each feature tracks the Fairphone 6 (`milos`) series on linux-arm-msm and
+   pmaports `device/testing/*fairphone-fp6*`. Patches are carried in `pkgs/fairphone-fp6/kernel.nix`
+   until they land, and dropped when the kernel catches up. The check's `now-works` says when.
+
+## Features, in order
+
+| # | Feature (check row) | Today | What it takes | Estimate |
+|---|---|---|---|---|
+| 1 | **Calls, SMS, mobile data** (`sim`, `network`, `mobile-data`, `mobile-speed`) | modem up; no SIM | Insert a SIM; the PIN once (never retried: 3 tries lock it). Then voice: VoLTE/IMS isn't in mainline ModemManager. Where 2G/3G voice is gone, calls need the IMS work (pmOS/`ims` efforts) | SIM: 15 min. VoLTE: research 2–4 h, then upstream-dependent |
+| 2 | **Speaker, microphones, earpiece** (`audio`) | no sound card | ADSP audio (AudioReach/q6apm) + the WCD codec + the AW88261 speaker amp (its firmware already ships in `firmware.nix`) in the device tree; ALSA UCM for Phosh/Calls. Check pmaports for milos audio; carry the DT/UCM patches | 1–3 days kernel + 0.5 day UCM |
+| 3 | **Main camera, Sony IMX896** (`camera-main`) | 2 of 3 cameras | IMX896 sensor driver + CAMSS on milos (needs a newer kernel); libcamera tuning files for all three (today: no `ov13b10.yaml`/`s5kkd1.yaml`, so colors and exposure are uncalibrated) | driver: upstream-dependent; tuning: 0.5 day |
+| 4 | **Sensors**: rotation, light, proximity (`sensors`) | 0 IIO | They sit behind the ADSP (SSC): `hexagonrpcd` + libssc + iio-sensor-proxy (as on other Qualcomm phones in pmOS). Proximity matters for calls (screen off at the ear) | 1–2 days |
+| 5 | **Waydroid on the GPU** (`waydroid-gpu`) | software (SwiftShader) | Waydroid's image has Mesa 26.0.8, too old for the Adreno 810 (support arrived in 26.2). Build Mesa ≥ 26.2 for Android (bionic, NDK cross-build) and put it in Waydroid's overlay (`/var/lib/waydroid/overlay/vendor`), then set `ro.hardware.egl=mesa`, `gralloc=gbm`. A Nix derivation, built off the Pi | 1 day |
+| 6 | **GPS** (`gps`) | none | The modem's GNSS over QMI LOC: ModemManager's location API → `gnss-share`/geoclue. Test outdoors: a fix within 2 min | 0.5–1 day |
+| 7 | **Wi-Fi 6 GHz, calibration upstream** (`wifi-board`) | 5 GHz fixed (round 15) | Send the `Fairphone_Gen_6` board entry to ath11k-firmware/linux-firmware (as Luma's PR describes), then drop `wifi-board.nix` | 1 h + review time |
+| 8 | **NFC** (`nfc`) | none | Identify the controller from the stock DT, enable its mainline driver (nxp-nci / st-nci) in the DT, then neard. Payments aren't possible (no secure element access) | 0.5–1 day |
+| 9 | **Fingerprint** | none | A proprietary sensor behind TrustZone: no mainline path. Unlock: the password, or later a Bluetooth/NFC token | not planned |
+| 10 | **Battery life** (new row: suspend) | not measured | s2idle with the modem awake for calls; a check that suspends for 60 s and measures the drain (on the phone, never on the Pi) | 1 day |
+
+## After the move to the phone
+
+The phone becomes its own build machine: `nixos-rebuild switch --flake .#fairphone-6-plus` on
+the phone, with ccache for its kernel (no Pi, no flashing). Items 2–5 then iterate at kernel
+rebuild + kexec speed.

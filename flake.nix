@@ -350,6 +350,22 @@
         # null compositor, lavapipe): what xr-stardust runs, minus the glasses.
         xr-runtime = import ./tests/xr-runtime.nix { pkgs = armPkgs; };
         # The screen-mode choice, each host's own script and budget, on recorded monitor lists (seconds).
+        # The Fairphone's Wi-Fi calibration packer, on linux-firmware's real WCN6750 board-2.bin: it
+        # reads every entry, appends the Fairphone's (a stand-in for its data: the real one is on the
+        # phone only), lists it back, and refuses a second one. Seconds.
+        ath11k-board-add = armPkgs.runCommand "ath11k-board-add-test" { nativeBuildInputs = [ armPkgs.python3 armPkgs.zstd ]; } ''
+          a=${./pkgs/fairphone-fp6/ath11k-board-add.py}
+          cp ${armPkgs.linux-firmware}/lib/firmware/ath11k/WCN6750/hw1.0/board-2.bin in.bin  # (compressed only in the system)
+          python3 -I $a list in.bin > before
+          grep -q "qmi-board-id=255" before && ! grep -q Fairphone before
+          head -c 60000 /dev/zero | tr '\\0' x > data
+          python3 -I $a add in.bin out.bin "bus=ahb,qmi-chip-id=1,qmi-board-id=255,variant=Fairphone_Gen_6" data
+          python3 -I $a list out.bin > after
+          [ "$(head -n -1 after)" = "$(cat before)" ]   # (everything before untouched)
+          tail -1 after | grep -q "^board	bus=ahb,qmi-chip-id=1,qmi-board-id=255,variant=Fairphone_Gen_6	60000	$(sha256sum data | cut -c1-12)$"
+          ! python3 -I $a add out.bin twice.bin "bus=ahb,qmi-chip-id=1,qmi-board-id=255,variant=Fairphone_Gen_6" data
+          touch $out
+        '';
         sos-display-modes = import ./tests/sos-display-modes.nix {
           pkgs = armPkgs;
           pi = self.nixosConfigurations.izels-pi4.config.system.build.sos-display-modes;

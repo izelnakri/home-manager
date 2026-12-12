@@ -15,6 +15,7 @@
   imports = [
     ../../modules/sos-tzupdate.nix # tzupdate: a zone two of three asks agree on (shared with the Pi)
     ../../modules/sos-display.nix # each screen's mode: the sharpest ~60 Hz one within budget (dock.nix: 4K on USB 3)
+    ../../modules/wifi-country.nix # the Wi-Fi country of the time zone
     # (The first-install card image moved to ./image.nix: fairphone-6-plus-image. Was:
     #   "${modulesPath}/installer/sd-card/sd-image.nix" # the root image (microSD or USB stick))
     ../../modules/fairphone/storage.nix # UFS + microSD: two systems, ~/Storage, daily backups, sos-boot
@@ -31,6 +32,7 @@
     ../../modules/fairphone/xr.nix # VITURE glasses (head tracking) and Stardust XR through Monado, as on the Pi
     ../../modules/fairphone/modem.nix # mobile data, SMS, calls (rmtfs read-only, ModemManager)
     ../../modules/fairphone/hwcheck.nix # sos-fp6-check: the hardware, on the phone (make fp6-hwtest)
+    ../../modules/fairphone/wifi-board.nix # its own Wi-Fi calibration, from its modem partition (5 GHz)
     ../../modules/fairphone/waydroid-gapps.nix # Waydroid's image with Google's apps, fetched once
     # The Pi's, shared (round 13):
     ../../modules/fairphone/home.nix # izelnakri's home: the Pi's (zsh, nvim, herdr, git, scripts...)

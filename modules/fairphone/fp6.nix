@@ -81,10 +81,46 @@ in
     '';
     environment.systemPackages = [ sos-fp6-bootimg sos-fp6-install sos-fp6-mark-good pkgs.android-tools ];
   } (lib.mkIf cfg.hardware {
-    boot.kernelPackages = pkgs.linuxPackagesFor kernel;
+    # boot.kernelPackages = pkgs.linuxPackagesFor kernel;
+    boot.kernelPackages = (pkgs.linuxPackagesFor kernel).extend (_: super: {
+      # This kernel is built with clang (and so is everything built for it); evdi (DisplayLink,
+      # modules/fairphone/dock.nix) adds a GCC-only flag that clang refuses ("unknown warning
+      # option -Werror=discarded-qualifiers"), and its Python binding has a VLA that clang's
+      # C++ only warns about, under -Werror.
+      evdi = super.evdi.overrideAttrs (o: {
+        postPatch = (o.postPatch or "") + ''
+          sed -i 's/-Werror=discarded-qualifiers//' Makefile module/Makefile
+          sed -i 's/^FLAGS_CXX=$(FLAGS)$/FLAGS_CXX=$(FLAGS) -Wno-vla-cxx-extension/' Makefile
+        '';
+      });
+    });
     hardware.deviceTree = { enable = true; name = dtb; };
     hardware.firmware = [ firmware ];
     hardware.enableRedistributableFirmware = true; # (ath11k: Wi-Fi's board files, linux-firmware)
+    # Speed (audited 2026-12-12: all 8 cores reach their top clocks under schedutil, the GPU
+    # scales to 1150 MHz, DDR and the system cache are voted to their maximum). Two were missing:
+    # UFS used mq-deadline, while "none" is faster on flash with hardware queues (and the microSD
+    # too)...
+    services.udev.extraRules = ''
+      ACTION=="add|change", KERNEL=="sd[a-z]|mmcblk[0-9]", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
+    '';
+    # (udev acts when a disk appears: at boot, or a card put in. A deploy: this, once.)
+    systemd.services.sos-io-scheduler = {
+      description = "No I/O scheduler on flash (UFS, microSD)";
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig.Type = "oneshot";
+      script = ''
+        for q in /sys/block/sd*/queue /sys/block/mmcblk*/queue; do
+          [ -e "$q/scheduler" ] && [ "$(cat "$q/rotational")" = 0 ] && echo none > "$q/scheduler" || true
+        done
+      '';
+    };
+    # ...and no swap at all: zram, compressed in RAM (zstd, ~3x), as on the Pi; room for spikes
+    # (Waydroid, builds, a browser) without wearing the UFS.
+    zramSwap = {
+      enable = true;
+      memoryPercent = 50;
+    };
     # This kernel's modules only (NixOS's default initrd list has PC drivers it doesn't build).
     boot.initrd.includeDefaultModules = false;
     # Nor the SD image profile's "all hardware" list (PC RAID cards, SATA, virtio...): the first
