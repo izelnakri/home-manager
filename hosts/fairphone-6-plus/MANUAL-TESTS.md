@@ -9,6 +9,14 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
 
 ## Round 15 (2026-12-12): the unlock phase's networks, a dock (DisplayLink), XR
 
+0. **First: restart the phone once** (evdi, the dock's driver, is new: kernel modules come from
+   the booted system). Then from the Pi: `make fp6-hwtest` → 0 FAIL in ~25 s, with
+   `camera-1/2` ~30/54 fps, `ufs-speed` HS_GEAR4 x2 ≥ 800 MB/s, `wifi-board` (the phone's own
+   Wi-Fi calibration), `wifi-link` Moris_5GHz at 5220 MHz, `net-speed`, `dock` pass. On the phone,
+   `sudo sos-fp6-check --quick` takes ~7 s.
+   - Wi-Fi after the restart: it joins **Moris_5GHz** by itself (priority over 2.4 GHz); the
+     top bar shows full bars where it showed one or two.
+   - What's still "known" and how each gets built: `ROADMAP.md`.
 1. **Unlock phase, before the password** (the phone at its prompt, unplugged from the Pi):
    - Wi-Fi: join `izels-fp6-plus` (password izelnakri) from the Android phone → a website opens,
      and Termux `ssh -p 2222 unlock@izels-fp6-plus` shows the prompt.
@@ -30,7 +38,9 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
    SUPER+G: head moves the mouse, SUPER+SHIFT+G stops it.
    - `xr-stardust`: Stardust XR in the glasses (Monado on the phone's GPU); `xr-stardust --flat`
      in a window on the HDMI screen.
-4. **Daily use from the card is optional:** each start defaults to UFS (internal); the card's
+4. **Display modes**: on the dock's screen, `hyprctl monitors` shows its sharpest ~60 Hz mode
+   (on USB 3: up to 4K60); a 1080p screen that can do 120 Hz gets it.
+5. **Daily use from the card is optional:** each start defaults to UFS (internal); the card's
    system is the menu's entry under the 10 UFS ones (`/microSD` searches it).
 
 ## Round 13b (2026-12-11): encrypted storage, gestures, the dashboard

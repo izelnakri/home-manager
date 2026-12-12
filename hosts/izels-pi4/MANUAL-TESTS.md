@@ -7,6 +7,16 @@ isn't that, the "if not" column of README "Peripheral checklist" has the first c
 
 ## This round, in this order
 
+**Round 15** (2026-12-12): the Pi powered itself off from heat (no heatsink: 90 °C in a long
+build). Both disks written again: restart into either. Then:
+- `cat /sys/class/thermal/thermal_zone*/trip_point_*_temp` → 78000 (passive) and 90000; under a
+  build (`nix build .#checks.aarch64-linux.sos-display-modes --rebuild`), the temperature holds
+  near 78–84 °C, `journalctl -u sos-thermal-builds` shows builds held to fewer cores past 86, and
+  typing in a terminal stays smooth. Best of all for speed: any fan or heatsink.
+- `hyprctl monitors`: HDMI and the DisplayLink screen each at their chosen mode
+  (`sos-display-modes` in the journal says why: link and budget).
+- `iw reg get` → TR (the Wi-Fi country of the time zone; now shared with the phone).
+
 **Round 14** (2026-12-12): the phone's USB internet before *and* after unlocking, `izels-pi4` over
 the cable, the hand-over on systemd 262. Both disks written again; restart into either. Then,
 with the test phone (Fairphone 6, Android, USB debugging on) on a USB-A port:
