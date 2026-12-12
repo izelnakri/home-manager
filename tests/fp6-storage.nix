@@ -58,7 +58,14 @@ pkgs.testers.runNixOSTest {
 
     with subtest("copy: /home and the state onto the UFS root"):
         machine.succeed("mkdir -p /home/izelnakri/notes && echo hello > /home/izelnakri/notes/a.txt && chown -R 1000:100 /home/izelnakri")
+        # Waydroid's state, its images mounted on rootfs/ as while it runs (round 14: the card's copy
+        # lost the empty rootfs/ and its Waydroid said "not initialized").
+        machine.succeed("mkdir -p /var/lib/waydroid/images /var/lib/waydroid/rootfs /tmp/wimg && echo cfg > /var/lib/waydroid/waydroid.cfg"
+                        " && echo img > /var/lib/waydroid/images/system.img && echo mounted > /tmp/wimg/inside && mount --bind /tmp/wimg /var/lib/waydroid/rootfs")
         machine.succeed("sos-fp6-storage copy ufs")
+        machine.succeed("umount /var/lib/waydroid/rootfs")
+        machine.succeed("test -d /mnt/sos-ufs/var/lib/waydroid/rootfs && test -z \"$(ls -A /mnt/sos-ufs/var/lib/waydroid/rootfs)\"")
+        machine.succeed("grep -q img /mnt/sos-ufs/var/lib/waydroid/images/system.img && test -s /mnt/sos-ufs/var/lib/waydroid/waydroid.cfg")
         machine.succeed("grep -q hello /mnt/sos-ufs/home/izelnakri/notes/a.txt")
         machine.succeed("test $(stat -c %u /mnt/sos-ufs/home/izelnakri/notes/a.txt) = 1000")
         machine.succeed("test -e /mnt/sos-ufs/etc/machine-id && test -d /mnt/sos-ufs/var/lib")

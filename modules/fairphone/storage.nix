@@ -240,8 +240,11 @@ let
           rsync -aHAXx --info=stats1 /home/ "$t/home/"
           for d in /var/lib /etc/ssh /etc/NetworkManager/system-connections /etc/machine-id; do
             [ -e "$d" ] || continue; mkdir -p "$t$(dirname $d)"
-            rsync -aHAXx --exclude=/lib/systemd/coredump --exclude=/lib/waydroid/rootfs/ "$d" "$t$(dirname $d)/"
+            # (rootfs/*, not rootfs/: the empty directory is how Waydroid knows it's initialized;
+            # without it the card's Waydroid said "not initialized", round 14.)
+            rsync -aHAXx --exclude=/lib/systemd/coredump --exclude='/lib/waydroid/rootfs/*' "$d" "$t$(dirname $d)/"
           done
+          [ ! -d /var/lib/waydroid ] || mkdir -p "$t/var/lib/waydroid/rootfs"
           echo "/home, /var/lib, ssh host keys, Wi-Fi networks and machine-id copied to $w";;
         unlock-format)
           # Android's dynamic partitions (system, vendor, product...) live in `super`: erased here
