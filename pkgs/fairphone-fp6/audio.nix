@@ -54,6 +54,12 @@
       d=$out/share/alsa/ucm2/conf.d/milos
       ln -s "Fairphone (Gen. 6).conf" "$d/MILOS-Fairphone-Gen6.conf"
       [ -e "$d/MILOS-Fairphone-Gen6.conf" ]
+      # The speaker only, until the microphone's codec (WCD9378) has its driver in our kernel: its
+      # capture device can't open without it, and PipeWire then drops the whole HiFi profile,
+      # speaker included (a "Dummy Output" only; 2026-12-13). Was: the profile as it is.
+      h=$out/share/alsa/ucm2/Qualcomm/milos/Fairphone-Gen6/HiFi.conf
+      sed -i '/MultiMedia2 Mixer TX_CODEC_DMA_TX_3/d; /^SectionDevice."Mic"/,$d' "$h"
+      ! grep -q 'Mic\|TX_CODEC' "$h"
     '';
   };
 }
