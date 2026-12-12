@@ -96,8 +96,11 @@ let
         n24=$(awk '/freq:/ { if ($2 < 3000) n++ } END { print n + 0 }' <<<"$scan")
         n5=$(awk '/freq:/ { if ($2 >= 5000) n++ } END { print n + 0 }' <<<"$scan")
         # (One scan misses networks: NetworkManager's list of recent scans counts too.)
+        # (Also without root, where `iw scan` fails: the 2.4 GHz count too, 2026-12-12.)
         nm5=$(nmcli -t -f FREQ dev wifi list 2>/dev/null | awk '$1 + 0 >= 5000 { n++ } END { print n + 0 }')
+        nm24=$(nmcli -t -f FREQ dev wifi list 2>/dev/null | awk '$1 + 0 > 0 && $1 + 0 < 3000 { n++ } END { print n + 0 }')
         [ "$nm5" -gt "$n5" ] && n5=$nm5
+        [ "$nm24" -gt "$n24" ] && n24=$nm24
         expect wifi "wlan0, $n24 networks on 2.4 GHz" '[ "$n24" -gt 0 ]'
         # (5 GHz: "known" until round 15, when the Wi-Fi country made it work; none in range isn't a fault.)
         # known wifi-5ghz "$n5 networks on 5 GHz" '[ "$n5" -gt 0 ]'
