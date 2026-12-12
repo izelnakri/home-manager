@@ -66,6 +66,10 @@ pkgs.testers.runNixOSTest {
     # nothing left to answer on (round 15: .local failed whenever the run got there late).
     networking.networkmanager.unmanaged = [ "interface-name:eth1" ];
     virtualisation.memorySize = 3072;
+    # On the hot Pi (throttled to 600 MHz-1.3 GHz) this VM took >6 min to boot, and systemd gave up on
+    # the test console after its 90 s device timeout ("Timed out waiting for device /dev/hvc0"):
+    # no backdoor, no test. Devices may take as long as the boot does.
+    systemd.settings.Manager.DefaultDeviceTimeoutSec = lib.mkForce "20min"; # (the test framework sets its own)
     virtualisation.cores = 4;
     virtualisation.diskSize = 8192;
     virtualisation.qemu.networkingOptions = lib.mkForce [ ];
@@ -75,7 +79,8 @@ pkgs.testers.runNixOSTest {
   testScript = ''
     ${builtins.readFile ./lib/limits.py}
     # The driver gives the VM's shell 300 s (10 x 30) to appear; this VM on the throttled Pi (no
-    # heatsink, 80 °C trip) took longer ("Shell did not start in time"). Its own boot line first:
+    # heatsink, 80 °C trip) took longer ("Shell did not start in time"). Its own boot line first
+    # (with DefaultDeviceTimeoutSec above, so the console device can't time out first):
     phone.start()
     phone.wait_for_console_text("Started backdoor.service", timeout=1200)
     phone.wait_for_unit("multi-user.target")

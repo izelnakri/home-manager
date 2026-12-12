@@ -233,9 +233,14 @@ let
         expect dock "evdi loaded: $evdi, DisplayLinkManager: $dlm" '[ "$evdi" -gt 0 ] && [ "$dlm" = loaded ]'
       fi
 
-      # Sensors (accelerometer, light, proximity...): known; the hall sensor works upstream. ROADMAP.md #4.
-      iio=$(ls /sys/bus/iio/devices 2>/dev/null | grep -c device || true)
-      known sensors "$iio IIO sensors" '[ "$iio" -gt 0 ]'
+      # Sensors (accelerometer, light, proximity): through the ADSP's sensor hub (sensors.nix), as
+      # iio-sensor-proxy reports them on D-Bus. Known until verified on the phone. ROADMAP.md #4.
+      # Was: iio=$(ls /sys/bus/iio/devices 2>/dev/null | grep -c device || true)
+      #      known sensors "$iio IIO sensors" '[ "$iio" -gt 0 ]'
+      has=$(for p in Accelerometer AmbientLight Proximity; do
+        busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy net.hadess.SensorProxy "Has$p" 2>/dev/null | grep -q true && echo "$p"
+      done | paste -sd, || true)
+      known sensors "''${has:-none} (hexagonrpcd: $(systemctl is-active hexagonrpcd-sensors || true))" '[ -n "$has" ]'
 
       # GPS, NFC, fingerprint: known (no mainline drivers yet). ROADMAP.md #6, #8, #9.
       known gps "$(ls /dev/gnss* 2>/dev/null | head -1)" '[ -e /dev/gnss0 ]'
