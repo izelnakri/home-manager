@@ -26,6 +26,20 @@ let
   firmware = pkgs.callPackage ../../pkgs/fairphone-fp6/firmware.nix { };
   hexagonfs = "${firmware.src}/hexagonfs";
   root = "/run/hexagonfs";
+  # hexagonrpc with fwrite (linux-msm/hexagonrpc PR #21, Luca Weiss, the pmOS FP6 maintainer; issue
+  # #19): on Milos the hub opens its registry for writing, and 0.5.0's refusal leaves its registry
+  # sensor unavailable for good (verified 2026-12-12 with the phone's own registry, hexagonrpcd up
+  # 0.13 s after the ADSP). The branch fakes the writes (nothing is written anywhere).
+  # Was: pkgs.hexagonrpc (0.5.0)
+  hexagonrpc = pkgs.hexagonrpc.overrideAttrs (o: {
+    version = "0.5.0-unstable-2026-11-27-fwrite";
+    src = pkgs.fetchFromGitHub {
+      owner = "z3ntu";
+      repo = "hexagonrpc";
+      rev = "9f987970f9bc3e72081b7966a1f4e766ce6af6f7"; # apps_std_fwrite
+      hash = "sha256-7WJ1PdD/qVatXKwogro3ZoD4cJlwyL1HtJ6a62RuTBQ=";
+    };
+  });
   # Was: hexagonrpcd's -R ${hexagonfs} (FairBlobs' registry): the hub's registry sensor stayed unavailable.
   prepare = pkgs.writeShellScript "sos-fp6-hexagonfs" ''
     set -u
@@ -38,6 +52,7 @@ let
     if mount -o ro,noload /dev/disk/by-partlabel/persist "$m" 2>/dev/null; then
       if [ -d "$m/sensors/registry/registry" ]; then
         cp -r "$m/sensors/registry/registry" ${root}/sensors/registry
+        [ ! -f "$m/sensors/registry/sns_reg_version" ] || cp "$m/sensors/registry/sns_reg_version" ${root}/sensors/
         echo "the phone's registry: $(ls ${root}/sensors/registry | wc -l) files"
       fi
       umount "$m"
@@ -54,11 +69,29 @@ in
   services.udev.extraRules = ''
     KERNEL=="fastrpc-adsp", TAG+="systemd"
   '';
-  systemd.services.hexagonrpcd-sensors = {
-    description = "The ADSP sensor hub's configs and registry (hexagonrpcd, FastRPC)";
+  systemd.services.hexagonrpcd-root = {
+    description = "The ADSP's root process domain (hexagonrpcd, FastRPC): its files, as the sensors one";
     wantedBy = [ "sysinit.target" ];
     wants = [ "dev-fastrpc\\x2dadsp.device" "dev-disk-by\\x2dpartlabel-persist.device" ];
     after = [ "dev-fastrpc\\x2dadsp.device" "dev-disk-by\\x2dpartlabel-persist.device" ];
+    # Early (no default dependencies: it doesn't wait for sysinit) but never holding the boot up:
+    # nothing waits for it, so a missing device can't delay booting.
+    before = [ "iio-sensor-proxy.service" "hexagonrpcd-sensors.service" ];
+    unitConfig.DefaultDependencies = false;
+    serviceConfig = {
+      # -s: the sensors process domain. Registry writes from the hub are refused (a warning in
+      # the log): the firmware's registry is complete as shipped.
+      ExecStartPre = prepare;
+      ExecStart = "${hexagonrpc}/bin/hexagonrpcd -f /dev/fastrpc-adsp -d adsp -R ${root}";
+      Restart = "always";
+      RestartSec = 2;
+    };
+  };  systemd.services.hexagonrpcd-sensors = {
+    description = "The ADSP sensor hub's configs and registry (hexagonrpcd, FastRPC)";
+    wantedBy = [ "sysinit.target" ];
+    wants = [ "dev-fastrpc\\x2dadsp.device" "dev-disk-by\\x2dpartlabel-persist.device" ];
+    after = [ "dev-fastrpc\\x2dadsp.device" "dev-disk-by\\x2dpartlabel-persist.device" "hexagonrpcd-root.service" ];
+    requires = [ "hexagonrpcd-root.service" ]; # (its tree: /run/hexagonfs, made by the root one)
     # Early (no default dependencies: it doesn't wait for sysinit) but never holding the boot up:
     # nothing waits for it, so a missing device can't delay booting.
     before = [ "iio-sensor-proxy.service" ];
@@ -66,8 +99,7 @@ in
     serviceConfig = {
       # -s: the sensors process domain. Registry writes from the hub are refused (a warning in
       # the log): the firmware's registry is complete as shipped.
-      ExecStartPre = prepare; # (each start: the registry fresh from persist)
-      ExecStart = "${pkgs.hexagonrpc}/bin/hexagonrpcd -f /dev/fastrpc-adsp -d adsp -R ${root} -s";
+      ExecStart = "${hexagonrpc}/bin/hexagonrpcd -f /dev/fastrpc-adsp -d adsp -R ${root} -s";
       Restart = "always";
       RestartSec = 2;
     };
