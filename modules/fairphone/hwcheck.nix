@@ -175,8 +175,9 @@ let
       cards=$(aplay -l 2>/dev/null | grep -c '^card' || true)
       # (sudo drops ALSA_CONFIG_UCM2: from where NixOS writes it.)
       [ -n "''${ALSA_CONFIG_UCM2:-}" ] || eval "$(grep -s '^export ALSA_CONFIG_UCM2=' /etc/set-environment || true)"
-      ucm=$(alsaucm -c hw:0 list _devices/HiFi 2>/dev/null | grep -o Speaker | head -1 || true)
-      expect audio "$cards playback cards, UCM: ''${ucm:-none}" '[ "$cards" -gt 0 ] && [ "$ucm" = Speaker ]'
+      ucm=$(alsaucm -c hw:0 list _devices/HiFi 2>/dev/null | grep -oE 'Speaker|Mic' | sort | paste -sd, || true)
+      expect audio "$cards playback cards, UCM: ''${ucm:-none}" '[ "$cards" -gt 0 ] && [ "$ucm" = Mic,Speaker ]'
+      # (Was: … grep -o Speaker …, '[ "$ucm" = Speaker ]': before the microphone's driver.)
 
       # Cameras: what libcamera finds: the front and wide ones (since round 13 on this phone: 2;
       # was "known"). The main one (Sony IMX896) needs a newer kernel: a third would be news. ROADMAP.md #3.
