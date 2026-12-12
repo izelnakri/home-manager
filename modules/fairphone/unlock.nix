@@ -260,7 +260,7 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
   # Main (UFS) role: the unlock system built with it onto `super`, and its boot image into boot_a.
   sos-fp6-unlock-install = pkgs.writeShellApplication {
     name = "sos-fp6-unlock-install";
-    runtimeInputs = with pkgs; [ coreutils util-linux e2fsprogs config.system.build.nixos-install nixos-enter config.nix.package sos-fp6-install ];
+    runtimeInputs = with pkgs; [ coreutils gawk util-linux e2fsprogs config.system.build.nixos-install nixos-enter config.nix.package sos-fp6-install ];
     text = ''
       unlock=$1
       # (In nixos-install's chroot: it installs this one itself; nothing to do from there.)
