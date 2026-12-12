@@ -29,6 +29,37 @@ in {
   systemd.user.services.pipewire.environment.ALSA_CONFIG_UCM2 = ucm2;
   systemd.user.services.wireplumber.environment.ALSA_CONFIG_UCM2 = ucm2;
 
+  # Echo cancellation, noise suppression and automatic gain (WebRTC's, in PipeWire), as the
+  # default microphone and speaker: Android does this on the ADSP (Qualcomm's Fluence), which
+  # mainline doesn't have. On speakerphone the other side doesn't hear itself back; quiet or loud
+  # talkers, near or at arm's length, come out at one level. The raw devices stay selectable.
+  services.pipewire.extraConfig.pipewire."60-sos-echo-cancel" = {
+    "context.modules" = [{
+      name = "libpipewire-module-echo-cancel";
+      args = {
+        "library.name" = "aec/libspa-aec-webrtc";
+        "aec.args" = {
+          "webrtc.gain_control" = true;
+          "webrtc.noise_suppression" = true;
+          "webrtc.high_pass_filter" = true;
+          "webrtc.extended_filter" = true;
+        };
+        "capture.props" = { "node.passive" = true; };
+        "playback.props" = { "node.passive" = true; };
+        "source.props" = {
+          "node.name" = "sos-echo-cancel-source";
+          "node.description" = "Microphone (echo and noise cancelled)";
+          "priority.session" = 2100;
+        };
+        "sink.props" = {
+          "node.name" = "sos-echo-cancel-sink";
+          "node.description" = "Speakers (echo cancelled)";
+          "priority.session" = 2100;
+        };
+      };
+    }];
+  };
+
   systemd.services.sos-fp6-sound-card = {
     description = "The sound card, bound if the boot's first try failed";
     wantedBy = [ "multi-user.target" ];

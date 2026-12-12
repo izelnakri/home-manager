@@ -61,6 +61,14 @@
       #   h=$out/share/alsa/ucm2/Qualcomm/milos/Fairphone-Gen6/HiFi.conf
       #   sed -i '/MultiMedia2 Mixer TX_CODEC_DMA_TX_3/d; /^SectionDevice."Mic"/,$d' "$h"
       #   ! grep -q 'Mic\|TX_CODEC' "$h"
+      # The microphone's gain, measured with speech at arm's length (2026-12-13): with the
+      # profile's (ADC1 12 = +18 dB analog, TX_DEC0 84 = 0 dB) speech peaked at -24 dBFS, ~15 dB
+      # under what calls want; the floor between words -74 dBFS, room to spare. Analog first (the
+      # cleaner stage): ADC1 18 (+27 dB), TX_DEC0 94 (+10 dB). PipeWire's WebRTC gain control
+      # (modules/fairphone/audio.nix) evens out the rest.
+      h=$out/share/alsa/ucm2/Qualcomm/milos/Fairphone-Gen6/HiFi.conf
+      sed -i "s/name='ADC1 Volume' 12/name='ADC1 Volume' 18/; s/name='TX_DEC0 Volume' 84/name='TX_DEC0 Volume' 94/" "$h"
+      grep -q "ADC1 Volume' 18" "$h" && grep -q "TX_DEC0 Volume' 94" "$h"
     '';
   };
 }
