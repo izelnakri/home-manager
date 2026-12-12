@@ -332,6 +332,14 @@
         fp6-firmware = import ./tests/fp6-firmware.nix { pkgs = armPkgs; system = self.nixosConfigurations.fairphone-6-plus; };
         # The phone's storage scripts on virtual disks (formats, keys, copy, backups, sos-boot).
         fp6-storage = import ./tests/fp6-storage.nix { pkgs = armPkgs; };
+        # Every system the phone deploys keeps boot_a on the unlock system (round 14: the card's
+        # deploy wrote its own image there): the same unlock system, never its own image flashed.
+        fp6-boot-a = let
+          c = n: self.nixosConfigurations.${n}.config;
+          ok = n: !(c n).sos.fp6.flashOnRebuild && (c n).sos.fp6.unlock.system == self.nixosConfigurations.fairphone-6-plus-unlock.config.system.build.toplevel;
+          bad = builtins.filter (n: !ok n) [ "fairphone-6-plus" "fairphone-6-plus-sd" ];
+        in armPkgs.runCommand "fp6-boot-a" { } (if bad == [ ] then "touch $out"
+          else "echo 'these would write their own image to boot_a: ${toString bad}' >&2; exit 1");
       };
       checks.x86_64-linux = pi4Checks (import nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; }) // {
         # NixOS VM: virtual VITURE One on USB -> Monado's VITURE builder opens it
@@ -410,7 +418,10 @@
         #  each with unl0kr's prompt in its initrd. Now the unlock system asks for both, and the
         #  phone's system installs it: round 13b.)
         fairphone-6-plus = fp6 [ { sos.fp6.storage.root = "ufs"; } fp6UnlockMain ];
-        fairphone-6-plus-sd = fp6 [ { sos.fp6.storage.root = "sd"; sos.fp6.unlock.role = "main"; } ];
+        # The card's too (round 14): without it, `make fp6-deploy` from the card wrote the card's own
+        # image to boot_a in place of the unlock system's (no menu, no unlocking over USB next start).
+        # (Was: fairphone-6-plus-sd = fp6 [ { sos.fp6.storage.root = "sd"; sos.fp6.unlock.role = "main"; } ];)
+        fairphone-6-plus-sd = fp6 [ { sos.fp6.storage.root = "sd"; } fp6UnlockMain ];
         fairphone-6-plus-unlock = fp6Unlock;
         fairphone-6-plus-image = fp6 [ ./hosts/fairphone-6-plus/image.nix ];
         # (Was: fairphone-6-plus = nixpkgs.lib.nixosSystem { ...configuration.nix }: the image.)
