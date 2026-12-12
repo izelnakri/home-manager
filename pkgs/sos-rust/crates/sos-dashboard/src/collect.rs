@@ -705,7 +705,10 @@ impl Sampler {
         let iface = if iface.is_empty() {
             match default_route_iface() {
                 Some(d) => {
-                    net.kind = LinkKind::Wired;
+                    // (Wi-Fi when it is one: the Pi's web dashboard drew "WIRED wlan0" before
+                    // NetworkManager had the link up, round 14. Was: LinkKind::Wired always.)
+                    let wifi = std::path::Path::new(&format!("/sys/class/net/{d}/wireless")).exists();
+                    net.kind = if wifi { LinkKind::Wifi } else { LinkKind::Wired };
                     net.name = format!("{d} (default route)");
                     net.ip = ipv4_of(&d);
                     d

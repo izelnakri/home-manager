@@ -398,6 +398,15 @@ pkgs.testers.runNixOSTest {
         assert "installed com.genymobile.gnirehtet" in calls, calls
         assert "reverse:forward:localabstract:gnirehtet;tcp:31416" in calls, calls
         assert calls.count("shell:am start -a com.genymobile.gnirehtet.START") == 1, calls  # once while plugged in
+        # Its DNS: the Pi's relay DNS (round 14: gnirehtet's 8.8.8.8 knew nothing of izels-pi4), which
+        # answers the Pi's name with an address of its own that's always up (the SSH prompt behind it).
+        assert "dnsServers 10.47.0.1" in calls, calls
+        machine.wait_for_unit("sos-relay-dns.service")
+        # (The host's own name: izels-pi4 on the Pi, "machine" here. Was "izels-pi4" here too: that
+        # went upstream, and the test's sandbox has no internet: a timeout, not an answer.)
+        ans = machine.succeed("${pkgs.dnsutils}/bin/dig +short +time=3 +tries=2 @10.47.0.1 ${nodes.machine.networking.hostName}").strip()
+        assert ans == "10.47.0.1", ans
+        machine.succeed("${pkgs.netcat}/bin/nc -z -w 3 10.47.0.1 2222")
         assert calls.count("reverse:forward:tcp:2222;tcp:2222") == 1, calls  # → the prompt's sshd; kept, not redone
         machine.succeed("adb -s 127.0.0.1:15555 reverse --list | grep -x 'UsbFfs tcp:2222 tcp:2222'")
         machine.succeed("adb disconnect 127.0.0.1:15555", "systemctl start sos-phone-ssh.service")
@@ -448,6 +457,14 @@ pkgs.testers.runNixOSTest {
         # (round 13b: the Fairphone's screen; generation 10's hang on the Pi). Piped, without a
         # terminal, it never checks: this test passed while the screen hung.
         # (Was: printf 'right\\n' | SOS_UNLOCK_CONF=... sos-unlock '...' > /tmp/xchg/unlock.log 2>&1 &)
+        # A phone online through the relay at the hand-over: its VPN stopped first, not left on for a
+        # relay that's going (round 14). (Its calls in /tmp/xchg: they outlive the soft-reboot.)
+        machine.succeed(
+          "(${pkgs.python3.interpreter} -I ${./lib/adb-phone.py} 15556 /tmp/xchg/ph2 > /tmp/xchg/ph2.out 2>&1 &)",
+        )
+        machine.wait_for_open_port(15556)
+        machine.succeed("adb connect 127.0.0.1:15556")
+        machine.wait_until_succeeds("adb devices | grep -q '^127.0.0.1:15556.device'", timeout=30)
         machine.succeed("systemd-run --unit=sos-test-inhibit systemd-inhibit --what=shutdown --who=test --why='a session holding off shutdown' /run/current-system/sw/bin/sleep infinity")
         machine.wait_until_succeeds("systemd-inhibit --list --no-legend | grep -q test")
         machine.execute("(sleep 3; printf 'right\\r') | SOS_UNLOCK_MENU_TIMEOUT=2 SOS_UNLOCK_CONF=/boot/main/extlinux/extlinux.conf script -qfec \"sos-unlock '10.42.4.184 44130 10.42.4.1 2222'\" /dev/null > /tmp/xchg/unlock.log 2>&1 &")
@@ -457,6 +474,8 @@ pkgs.testers.runNixOSTest {
         handover = machine.succeed("cat /tmp/xchg/unlock.log")
         assert "Starting " in handover and "another kernel" not in handover, handover
         assert "ssh izelnakri@10.42.4.1" in handover, handover  # (as from a phone on the hotspot)
+        stops = machine.succeed("cat /tmp/xchg/ph2/calls")
+        assert "shell:am start -a com.genymobile.gnirehtet.STOP" in stops, stops
         assert machine.succeed("readlink -f /run/booted-system").strip() == main, "not the main system"
         assert machine.succeed("systemctl show -P SoftRebootsCount").strip() == "1"
         assert machine.succeed("findmnt -no SOURCE /").strip() == "/dev/mapper/sos-root"

@@ -1,6 +1,7 @@
 { pkgs, config, lib, inputs, ... }:
 {
   imports = [
+    ../../modules/sos-tzupdate.nix # tzupdate: a zone two of three asks agree on (shared with the Fairphone)
     ../../modules/raspberry-pi/firmware.nix
     ../../modules/raspberry-pi/rootfs.nix # fileSystems."/": pi4.rootFs = "ext4" | "btrfs"
     ../../modules/raspberry-pi/encryption.nix # pi4.encryption: the whole disk LUKS2, its own unlock system

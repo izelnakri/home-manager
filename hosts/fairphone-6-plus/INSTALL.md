@@ -120,6 +120,12 @@ make fp6-hwtest     # sos-fp6-check on the phone: every part, pass / FAIL / know
 package upgrade. "known" parts don't work in mainline yet (and never fail it); one that starts
 working shows "now-works".
 
+**Boots confirm themselves** (round 14): the bootloader gives a slot a few tries (GPT bits 51–53 of
+`boot_a`) and marks it unbootable when they run out unless something sets "successful" (bit 54);
+Android did that, NixOS didn't, so after a few restarts the phone went to fastboot by itself.
+`sos-fp6-mark-good` (a timer, 60 s after each boot) sets bit 54 on the running slot only, and
+nothing else. Already in that loop: `fastboot set_active a` (same slot) refills the tries.
+
 **Once, on the phone** (a terminal, or SSH from the Pi):
 
 1. **Wi-Fi**: Settings › Wi-Fi, or `nmcli dev wifi connect <name> --ask` (2.4 GHz for sure; 5 GHz

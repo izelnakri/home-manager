@@ -7,6 +7,27 @@ isn't that, the "if not" column of README "Peripheral checklist" has the first c
 
 ## This round, in this order
 
+**Round 14** (2026-12-12): the phone's USB internet before *and* after unlocking, `izels-pi4` over
+the cable, the hand-over on systemd 262. Both disks written again; restart into either. Then,
+with the test phone (Fairphone 6, Android, USB debugging on) on a USB-A port:
+
+- **Unlock phase:** "Allow USB debugging?" → Allow (the unlock system's key is new each start, in
+  RAM). gnirehtet's VPN comes on (key icon). Termux: `ssh -p 2222 unlock@izels-pi4` works now
+  (was: only `@localhost`; gnirehtet gave the phone 8.8.8.8, which doesn't know izels-pi4; now
+  the Pi's relay DNS, 10.47.0.1). A website opens over the cable.
+- **The hand-over:** the password → the main system starts with **no restart** (was: systemd
+  262 refused the soft-reboot, "Access denied", and the Pi restarted). The key icon goes away
+  at the hand-over (the unlock system stops the VPN), so the phone's Wi-Fi/Bluetooth/mobile data
+  carry on instead of a dead tunnel.
+- **Main system:** the phone asks "Allow USB debugging?" once for the main system's key → tick
+  **Always allow** → the VPN comes back by itself; `ssh izelnakri@izels-pi4` and websites work
+  over the cable. Next boots: no question for the main system.
+- **Hotspot and Bluetooth** (USB unplugged, or the VPN off: Settings → Network & internet →
+  VPN): `izels-pi4` Wi-Fi (password izelnakri) and Bluetooth tethering each: a website, and
+  `ssh izelnakri@izels-pi4`. (Round 14's "nothing works" was the stranded VPN, not these.)
+- **Web dashboard** `http://izels-pi4:8090`: Wi-Fi with ↑/↓ speeds (a Wi-Fi link isn't labeled
+  "WIRED" any more when NetworkManager isn't up yet).
+
 **Round 13** (2026-12-10): the phone on the Pi's USB-A port, the menu's buttons on a phone, the
 Fairphone's config in a VM. Both disks written again; restart into either. Then:
 

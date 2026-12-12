@@ -53,7 +53,11 @@ let
       # GPU: its firmware loaded, and EGL renders on it (freedreno), not in software.
       fw=$(journalctl -k -b -o cat 2>/dev/null | grep -c 'loaded qcom/gen80300_sqe.fw' || true)
       rend=$(eglinfo -B -p gbm 2>/dev/null | grep -m1 -i 'OpenGL ES profile renderer' | cut -d: -f2- | xargs || true)
-      expect gpu "firmware loaded $fw×, renderer: ''${rend:-?}" '[ "$fw" -gt 0 ] && [[ "$rend" == *FD* || "$rend" == *Adreno* ]]'
+      # (The renderer decides: freedreno renders nothing without the firmware. The log line is
+      # only a hint, gone after hours of uptime: Waydroid's Android logging overruns the kernel's
+      # buffer, so it read "loaded 0×" with the GPU working (round 14).
+      # Was: '[ "$fw" -gt 0 ] && [[ "$rend" == *FD* || "$rend" == *Adreno* ]]')
+      expect gpu "renderer: ''${rend:-?} (firmware load in this boot's log: $fw×)" '[[ "$rend" == *FD* || "$rend" == *Adreno* ]]'
 
       # Touch: a touchscreen input device.
       tp=$(libinput list-devices 2>/dev/null | awk '/^Device:/ { d = $0 } /Capabilities:.*touch/ { print d }' | head -1 | sed 's/^Device: *//')
@@ -91,7 +95,13 @@ let
         done
         why="no modem after 60 s"
       else why="ModemManager isn't running"; fi
-      expect modem "ModemManager: ''${mm:-$why}" '[ -n "$mm" ]'
+      # No SIM card: ModemManager gives the modem up ("failed state: sim-missing") and later
+      # lists none. Not broken: says so (round 14, the 6+ has no SIM; was a FAIL).
+      if [ -z "$mm" ] && journalctl -b -u ModemManager -o cat 2>/dev/null | grep -q 'sim-missing'; then
+        result modem known "no SIM card (ModemManager: sim-missing); put one in to test calls/data"
+      else
+        expect modem "ModemManager: ''${mm:-$why}" '[ -n "$mm" ]'
+      fi
       if [ -n "$mm" ]; then
         m=$(mmcli -m "''${mm##*/}" -K 2>/dev/null || true)
         sim=$(awk -F': ' '/modem.generic.sim / { print $2 }' <<<"$m" | head -1)

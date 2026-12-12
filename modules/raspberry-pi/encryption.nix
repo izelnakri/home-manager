@@ -38,7 +38,7 @@ let
   # wins; the other prompts end with the kexec).
   sos-unlock = pkgs.writeShellApplication {
     name = "sos-unlock";
-    runtimeInputs = with pkgs; [ coreutils util-linux cryptsetup gawk gnused gnugrep systemd btrfs-progs findutils diffutils (callPackage ./sos-boot-disk.nix { }) (callPackage ./sos-uplink.nix { }) ];
+    runtimeInputs = with pkgs; [ coreutils util-linux cryptsetup gawk gnused gnugrep systemd btrfs-progs findutils diffutils android-tools (callPackage ./sos-boot-disk.nix { }) (callPackage ./sos-uplink.nix { }) ];
     text = ''
       dev=''${SOS_UNLOCK_DEV:-/dev/disk/by-partlabel/${labels.crypt}}
       conf=''${SOS_UNLOCK_CONF:-${mainConf}}
@@ -356,6 +356,14 @@ ${builtins.readFile ./sos-menu.bash}
       # For the main system's first step (sos-unlock-leftovers): this start came from here.
       # And its devices (sos-unlock-devices): added again, as at a cold boot.
       touch /run/sos-unlock/handed-over /run/sos-unlock/devices
+      # A phone online through this system's USB relay (phone-ssh.nix, gnirehtet): its VPN off
+      # now, before the relay goes. Round 14: left on, it kept the phone's traffic for a relay
+      # that was gone while the main system's adb key waited for "Allow"; the phone showed
+      # "Connected" on the hotspot and Bluetooth and nothing worked, the VPN not even in its
+      # notifications. The main system starts it again as soon as the phone trusts its key.
+      for s in $(timeout 5 adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { print $1 }'); do
+        timeout 5 adb -s "$s" shell am start -a com.genymobile.gnirehtet.STOP -n com.genymobile.gnirehtet/.GnirehtetActivity >/dev/null 2>&1 || true
+      done
       # Tailscale (modules/sos-unlock-tailscale.nix): one machine on the tailnet at a time, and a
       # key the unlock system renewed goes back to the main system.
       systemctl stop tailscaled.service 2>/dev/null || true

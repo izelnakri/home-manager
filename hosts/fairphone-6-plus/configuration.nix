@@ -13,6 +13,7 @@
 # (Was its own copy of the password, "testing" hashed here: now the Pi's sos.password, below.)
 {
   imports = [
+    ../../modules/sos-tzupdate.nix # tzupdate: a zone two of three asks agree on (shared with the Pi)
     # (The first-install card image moved to ./image.nix: fairphone-6-plus-image. Was:
     #   "${modulesPath}/installer/sd-card/sd-image.nix" # the root image (microSD or USB stick))
     ../../modules/fairphone/storage.nix # UFS + microSD: two systems, ~/Storage, daily backups, sos-boot
