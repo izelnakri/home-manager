@@ -66,8 +66,11 @@ let
 in
 {
   # The fastrpc device as a systemd unit, so the daemon can wait for exactly it.
+  # And the sensors iio-sensor-proxy should ask the hub for (its SSC drivers look for this, as
+  # pmOS tags it): without it, only the light sensor showed (2026-12-12).
   services.udev.extraRules = ''
     KERNEL=="fastrpc-adsp", TAG+="systemd"
+    SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-light ssc-proximity ssc-compass"
   '';
   systemd.services.hexagonrpcd-root = {
     description = "The ADSP's root process domain (hexagonrpcd, FastRPC): its files, as the sensors one";

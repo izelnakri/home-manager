@@ -70,15 +70,18 @@ sos_keypad() {
     esac
   }
   # Blank / ▄ / ▀ runs, sliced (no subshell per key: a frame was ~0.5 s on the Pi).
-  local sp="                                        " lo="▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄" hi="▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀"
-  # box Y X W H R G B: a rounded box (H >= 3: ▗▄▖ above, ▝▀▘ below, in its colour on the ground).
+  # (200 each: 40 cut a box wider than 42 columns short, e.g. the field on a 1080p screen.)
+  local sp lo hi; printf -v sp '%200s' ""; lo=${sp// /▄}; hi=${sp// /▀}
+  # box Y X W H R G B: a box with square corners (H >= 3: half a row above and below, ▄▄▄ / ▀▀▀,
+  # in its colour on the ground). Its corners were "rounded" (▗▄▖ / ▝▀▘): at the phone's size they
+  # showed as notches cut out of every key (2026-12-12), so full corners now.
   kp_box() {
     local by=$1 bx=$2 bw=$3 bh=$4 kc kf r2
     kp_rgb "$5" "$6" "$7"; kc=$REPLY; kp_fgc "$5" "$6" "$7"; kf=$REPLY
     if [ "$bh" -ge 3 ] && [ "$bw" -ge 3 ]; then
-      buf+="${e}[$by;${bx}H${c_bg}${kf}▗${lo:0:$((bw - 2))}▖"
+      buf+="${e}[$by;${bx}H${c_bg}${kf}${lo:0:$bw}" # (was: ▗${lo:0:$((bw - 2))}▖)
       for ((r2 = 1; r2 < bh - 1; r2++)); do buf+="${e}[$((by + r2));${bx}H${kc}${sp:0:$bw}"; done
-      buf+="${e}[$((by + bh - 1));${bx}H${c_bg}${kf}▝${hi:0:$((bw - 2))}▘"
+      buf+="${e}[$((by + bh - 1));${bx}H${c_bg}${kf}${hi:0:$bw}" # (was: ▝${hi:0:$((bw - 2))}▘)
     else
       for ((r2 = 0; r2 < bh; r2++)); do buf+="${e}[$((by + r2));${bx}H${kc}${sp:0:$bw}"; done
     fi
