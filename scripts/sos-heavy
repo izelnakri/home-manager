@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Run a heavy job (a Nix evaluation or build, a big download, a disk write) only when no VM test
+# runs, and keep tests waiting while it does: the same lock as `make pi4-test*` (round 13).
+#
+#   scripts/sos-heavy nix eval ...        waits for a running test, then runs
+#
+# Why: the Pi has 8 GB. A test VM takes 3-4 GB; an evaluation of the full configs several more.
+# Round 13: three VM tests failed with "Shell did not start in time" while an evaluation, a 3.7 GB
+# download and a card write ran beside them (their VMs starved, not their code).
+exec flock "${SOS_TESTS_LOCK:-$HOME/.cache/sos-tests.lock}" "$@"

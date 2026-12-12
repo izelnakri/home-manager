@@ -29,6 +29,13 @@ tab_bar_right = [
 tab_bar_right_separator = " · "
 prompt_new_tab_name = false # tmux's new-window doesn't ask for a name either; rename later with prefix+comma
 status_indicators = "symbols" # Distinguish blocked/working/done/idle agents by shape, not only color
+# The active pane's border (and highlights) in my palette's green: the terminal's ANSI green (base0B), no hex here.
+accent = "green"
+# Splits like tmux: no frame around the pane area, no gaps, one shared divider line between panes.
+pane_outer_borders = false
+pane_gaps = false
+# Mouse wheel / touchpad in pane scrollback: 5 lines a notch (herdr's default 3 crawled; round 11).
+mouse_scroll_lines = 5
 
 [ui.toast]
 delivery = "system" # Agent finished / needs input -> desktop notification through mako, even from another workspace
@@ -42,10 +49,10 @@ split_vertical = ["prefix+|", "prefix+backslash", "prefix+ctrl+backslash", "pref
 split_horizontal = "prefix+minus"
 
 # Pane focus: tmux prefix+hjkl (herdr default) + alacritty's direct Alt+hjkl (Hyprland binds nothing on Alt):
-focus_pane_left = ["prefix+h", "alt+h"]
-focus_pane_down = ["prefix+j", "alt+j"]
-focus_pane_up = ["prefix+k", "alt+k"]
-focus_pane_right = ["prefix+l", "alt+l"]
+focus_pane_left = "prefix+h" # alt+h..l: [[keys.command]] below (out of zoom first)
+focus_pane_down = "prefix+j"
+focus_pane_up = "prefix+k"
+focus_pane_right = "prefix+l"
 last_pane = "prefix+semicolon" # tmux's `prefix+;`
 
 # Panes: alacritty's Alt+z (zoom) & Alt+p (kill-pane) stay direct.
@@ -107,3 +114,27 @@ command = "wifui"
 description = "wi-fi"
 width = "80%"
 height = "80%"
+
+# Alt+h/j/k/l: out of a zoomed pane and on to the next one in that direction, in one press, as
+# tmux does (select-pane unzooms). herdr's own focus_pane_* keeps a zoomed pane zoomed and moves
+# behind it; so these run its CLI instead: zoom off (nothing when not zoomed), then the move.
+# (Was: alt+h..l in focus_pane_* above.)
+[[keys.command]]
+key = "alt+h"
+type = "shell"
+command = "p=${HERDR_PANE_ID:+--pane $HERDR_PANE_ID}; herdr pane zoom --off ${p:---current}; herdr pane focus --direction left ${p:---current}"
+
+[[keys.command]]
+key = "alt+j"
+type = "shell"
+command = "p=${HERDR_PANE_ID:+--pane $HERDR_PANE_ID}; herdr pane zoom --off ${p:---current}; herdr pane focus --direction down ${p:---current}"
+
+[[keys.command]]
+key = "alt+k"
+type = "shell"
+command = "p=${HERDR_PANE_ID:+--pane $HERDR_PANE_ID}; herdr pane zoom --off ${p:---current}; herdr pane focus --direction up ${p:---current}"
+
+[[keys.command]]
+key = "alt+l"
+type = "shell"
+command = "p=${HERDR_PANE_ID:+--pane $HERDR_PANE_ID}; herdr pane zoom --off ${p:---current}; herdr pane focus --direction right ${p:---current}"

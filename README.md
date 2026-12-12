@@ -242,6 +242,26 @@ in
 nix run -f ./script.nix
 ```
 
+### Claude Code and your secrets
+
+What's in place (every machine, `modules/claude-code-policy.nix`): `/etc/claude-code/managed-settings.json`
+denies Claude Code reading or editing `~/.ssh`, `~/.gnupg` and `~/.password-store`, and the shell
+commands that would print them (`cat`, `grep`, `pass`, `gpg --decrypt`, ...). Managed settings
+outrank `~/.claude/settings.json`. **A guardrail, not a wall:** Claude Code runs as you, with your file
+permissions and your `sudo`, and the sandbox is off; a command the rules don't foresee can still
+reach those files. Keys copied between machines go as a `tar | ssh` stream, never through Claude's
+output (2026-12-12: no transcript in `~/.claude` held a key body).
+
+Eventual steps, stronger each time:
+1. **Claude Code's sandbox** (`"sandbox": { "enabled": true }` in settings.json): its shell commands
+   run in bubblewrap, where the secret folders don't exist. Still your user, little friction.
+   Exceptions needed: `sudo`, SSH to the phone, the network (builds, GitHub).
+2. **A separate `claude` user**: no sudo, your home (mode 700) unreadable, a shared group folder
+   for the repo, its own GitHub token and SSH keys. The OS enforces it. Frictions: no access
+   to your session (user services, screenshots), commits as "claude", and no deploys, because
+   `nixos-rebuild` is root-equivalent. Deploys would be gated: a root service deploys only
+   commits signed with *your* GPG key, so Claude builds and tests and you approve.
+
 ### Agenix with SSH keys
 
 First create a `secrets.nix` file that references your public key. Ragenix knows from where to get the private key from the key type:

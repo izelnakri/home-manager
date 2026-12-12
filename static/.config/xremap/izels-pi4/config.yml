@@ -1,0 +1,25 @@
+# izels-pi4 (modules/raspberry-pi/xremap.nix). The modmap is the omnibook's
+# (static/.config/xremap/omnibook/config.yml), identical: CapsLock = Esc tapped / Ctrl held,
+# PageUp/PageDown = Left/Right. Its F-key launchers call omnibook-only tools (volumectl,
+# lightctl, ironbar, grim): here the same audio keys go through PipeWire (wpctl) instead.
+keypress_delay_ms: 0
+modmap:
+  - name: Main Remaps
+    remap:
+      CapsLock:
+        held: leftctrl
+        alone: esc
+        alone_timeout_millis: 150
+      PAGEUP: LEFT
+      PAGEDOWN: RIGHT
+keymap:
+  - name: Audio keys
+    remap:
+      KEY_F1:
+        launch: ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]
+      KEY_F2:
+        launch: ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%-"]
+      KEY_F3:
+        launch: ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"]
+      KEY_F4:
+        launch: ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]

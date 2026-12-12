@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Bluetooth adapter state, paired and connected devices
+
+#  sd diag bluetooth
+. "$(dirname "$0")/.lib.sh"
+section bluetooth
+if ! have bluetoothctl; then echo "  (bluetoothctl not installed)"; exit 0; fi
+bluetoothctl show 2>&1 | grep -E 'Controller|Alias|Powered|Discoverable|Pairable' | sed 's/^\s*/  /'
+echo "  paired:";    bluetoothctl devices Paired 2>/dev/null | sed 's/^/    /'
+echo "  connected:"; bluetoothctl devices Connected 2>/dev/null | sed 's/^/    /'

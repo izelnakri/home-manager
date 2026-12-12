@@ -26,44 +26,46 @@
     {
       type = "script"
       name = "disk"
-      interval = 2500
-      cmd = "sh ~/.config/ironbar/scripts/disk.sh"
+      // Every widget script forks a dozen programs (free, awk, nmcli...): at 2.5 s the bar took a
+      // whole core of the Pi (2026-12-09, under a build). Was: interval = 2500 (each, below)
+      interval = 30000
+      cmd = "sh ~/.config/ironbar/scripts/once.sh disk" // (was: sh ~/.config/ironbar/scripts/disk.sh; once.sh: never two at once)
       on_click_left = "tmux kill-session -t disk || alacritty -e tmux new-session -s disk \"zsh -c 'df -h'; zsh\""
     }
     {
       type = "script"
       name = "memory"
-      interval = 2500
-      cmd = "sh ~/.config/ironbar/scripts/memory.sh"
+      interval = 5000
+      cmd = "sh ~/.config/ironbar/scripts/once.sh memory" // (was: sh ~/.config/ironbar/scripts/memory.sh; once.sh: never two at once)
       on_click_left = "tmux kill-session -t htop || alacritty -e tmux new-session -s htop \"htop\""
     }
     {
       type = "script"
       name = "cpu"
-      interval = 2500
-      cmd = "sh ~/.config/ironbar/scripts/cpu.sh"
+      interval = 5000
+      cmd = "sh ~/.config/ironbar/scripts/once.sh cpu" // (was: sh ~/.config/ironbar/scripts/cpu.sh; once.sh: never two at once)
       on_click_left = "tmux kill-session -t htop || alacritty -e tmux new-session -s htop \"htop\""
     }
     {
       type = "script"
       name = "volume"
-      interval = 2500
-      cmd = "sh ~/.config/ironbar/scripts/volume.sh"
+      interval = 5000
+      cmd = "sh ~/.config/ironbar/scripts/once.sh volume" // (was: sh ~/.config/ironbar/scripts/volume.sh; once.sh: never two at once)
       on_click_left = "tmux kill-session -t wireplumber || alacritty -e tmux new-session -s wireplumber \"pw-cli\""
     }
     {
       type = "script"
       name = "network"
-      interval = 2500
-      cmd = "sh ~/.config/ironbar/scripts/network.sh"
+      interval = 5000 // (one traffic sample alone takes 2 s)
+      cmd = "sh ~/.config/ironbar/scripts/once.sh network" // (was: sh ~/.config/ironbar/scripts/network.sh; once.sh: never two at once)
       // on_click_left = "tmux kill-session -t wifi || alacritty -e tmux new-session -s wifi \"nmtui\""
       on_click_left = "tmux kill-session -t wifi || alacritty -e tmux new-session -s wifi \"wifui\""
     }
     {
       type = "script"
       name = "bluetooth"
-      interval = 2500
-      cmd = "sh ~/.config/ironbar/scripts/bluetooth.sh"
+      interval = 10000
+      cmd = "sh ~/.config/ironbar/scripts/once.sh bluetooth" // (was: sh ~/.config/ironbar/scripts/bluetooth.sh; once.sh: never two at once)
       // on_click_left = "alacritty -e 'bluetoothctl'"
       on_click_left = "tmux kill-session -t bluetooth || alacritty -e tmux new-session -s bluetooth \"bluetui\""
     }
@@ -74,7 +76,7 @@
       type = "script"
       name = "battery"
       interval = 30000
-      cmd = "sh ~/.config/ironbar/scripts/battery.sh"
+      cmd = "sh ~/.config/ironbar/scripts/once.sh battery" // (was: sh ~/.config/ironbar/scripts/battery.sh; once.sh: never two at once)
     }
     {
       type = "script"
