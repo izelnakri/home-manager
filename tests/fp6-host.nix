@@ -84,7 +84,10 @@ pkgs.testers.runNixOSTest {
     phone.start()
     phone.wait_for_console_text("Started backdoor.service", timeout=1200)
     phone.wait_for_unit("multi-user.target")
-    phone.succeed("systemctl is-system-running --wait || true")
+    # Bounded: on the Pi (no KVM speed to spare, throttled when hot) the boot's last jobs can take
+    # longer than the command's own 600 s (2026-12-13); each part is waited for below anyway.
+    # Was: phone.succeed("systemctl is-system-running --wait || true")
+    phone.succeed("timeout 120 systemctl is-system-running --wait || true")
 
     with subtest("the phone's config boots with no failed unit"):
         print(phone.succeed("uname -a"))

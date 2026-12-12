@@ -381,7 +381,10 @@ in
           Restart = "always";
           RestartSec = 2;
           User = "unlock";
-          ExecStart = "${import ../raspberry-pi/kiosk.nix { inherit pkgs; } { name = "sos-unlock-screen"; fontSize = 30; displayLinkWait = 0; acceptUnknown = true; phonePad = true; }}/bin/sos-unlock-screen ${lib.getExe unlock-shell}";
+          # fitColumns 39: the width the keypad's grid fills edge to edge with every label centred
+          # (sos-keypad.bash); the font size follows the screen (the Fairphone: 35; 30 gave 46
+          # columns, 7 cells of margin). fontSize: a screen not phone-shaped. Was: fontSize = 30.
+          ExecStart = "${import ../raspberry-pi/kiosk.nix { inherit pkgs; } { name = "sos-unlock-screen"; fontSize = 30; fitColumns = 39; displayLinkWait = 0; acceptUnknown = true; phonePad = true; }}/bin/sos-unlock-screen ${lib.getExe unlock-shell}";
           PAMName = "login";
           TTYPath = "/dev/tty1";
           TTYReset = "yes";

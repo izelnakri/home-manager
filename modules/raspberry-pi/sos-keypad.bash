@@ -105,9 +105,32 @@ sos_keypad() {
     local lines; case $layer in sym1) lines=$L_sym1 ;; sym2) lines=$L_sym2 ;; *) lines=$L_abc ;; esac
     local krows=(); mapfile -t krows <<<"$lines"
     kp_wrap
-    local fh=3; [ "$rows" -ge 16 ] || fh=1 # (the field: rounded, 3 lines, when there's room)
+    local fh=3; [ "$rows" -ge 16 ] || fh=1 # (the field: 3 lines, when there's room)
     top=$(( 3 + ${#REPLY_LINES[@]} + 1 + 1 + fh + 1 ))
-    kh=$(( (rows - top - 1) / 4 )); [ "$kh" -le 5 ] || kh=5; [ "$kh" -ge 1 ] || kh=1
+    # The keys on a grid (2026-12-13): a half-key step of p/2 cells, p even, so every key is an odd
+    # number of cells (a 2-half key p-1, a 3-half one 3p/2-1, space 5p-1) with one cell of ground
+    # after it: a one-character label (and "123", "ABC", "space") sits exactly in the middle, and every
+    # row (20 halves in every layer) is the same 10p-1 cells, centred; the field above as wide.
+    # Was: each key from its share of the full width (3 or 4 cells, mixed), labels half a cell off.
+    local p=$(( (cols + 1) / 20 )) grid=0 gx=1; p=$((p * 2)) # (whole half-steps first: the truncation is the point)
+    # Edge to edge: the cells left over (cols - (10p - 1): up to 19 in a terminal of any width)
+    # go to the first and last key of every row (lx to the left one, the rest to the right one: it
+    # ends at the last column), so every row starts at the first column and ends at the last.
+    # (Was: the grid centred, the rest margin.)
+    local lx=0
+    if [ "$p" -ge 4 ]; then grid=1 lx=$(( (cols - (10 * p - 1)) / 2 )); fi
+    # A key row's height: what's left under the field, at most 5 rows on a phone's grid (p 4: keys
+    # 3 cells wide, about 1.5 times as tall as wide, the half rows above and below as the gap) and
+    # one more per 2 cells of key width beyond that (a tablet's wider keys keep their shape, not
+    # flat), and the keyboard at most 55 % of the screen. (Was: at most 5, any screen.)
+    local khmax=5; [ "$p" -le 4 ] || khmax=$(( 5 + (p - 4) / 2 ))
+    local half=$(( rows * 55 / 100 / 4 )); [ "$half" -ge 5 ] || half=5 # (never below the phone's 5)
+    [ "$khmax" -le "$half" ] || khmax=$half
+    kh=$(( (rows - top - 1) / 4 )); [ "$kh" -le "$khmax" ] || kh=$khmax; [ "$kh" -ge 1 ] || kh=1
+    # Odd, as the widths: a key shows from the middle of its first row to the middle of its last,
+    # so with an odd height its label's row is exactly the middle (even: half a row low, as on a
+    # landscape tablet, 2026-12-13).
+    [ $((kh % 2)) = 1 ] || [ "$kh" -lt 3 ] || kh=$((kh - 1))
     buf="${e}[?2026h${c_off}${e}[2J"
     zy0=() zy1=() zx0=() zx1=() zk=()
     t="▓▒░ $title ░▒▓"; [ "${#t}" -le "$cols" ] || t=$title
@@ -123,6 +146,7 @@ sos_keypad() {
     y=$((y + 1))
     # The field: rounded, the width less a margin; the text (or a dot per character), "show" at its right.
     local fw=$(( cols - 2 )) fx=2 shown tog="" room
+    if [ "$grid" = 1 ]; then fx=1 fw=$cols; fi # (as wide as the keys: all of it)
     [ -n "$plain" ] || { if [ "$show" = 1 ]; then tog="hide"; else tog="show"; fi; }
     kp_box "$y" "$fx" "$fw" "$fh" "${CARD[@]}"
     local fy=$((y + fh / 2)); kp_rgb "${CARD[@]}"; bg=$REPLY
@@ -151,8 +175,15 @@ sos_keypad() {
       wsum=0; for key in "${ks[@]}"; do kp_weight "$key"; wsum=$((wsum + REPLY)); done
       used=0 x0=1
       for ((j = 0; j < ${#ks[@]}; j++)); do
-        key=${ks[$j]}; kp_weight "$key"; used=$((used + REPLY)); key=${key%\~} # (its width taken: the key itself)
-        x1=$(( used * cols / wsum )); [ "$j" -lt $(( ${#ks[@]} - 1 )) ] || x1=$cols
+        key=${ks[$j]}; kp_weight "$key"; kw=$REPLY; key=${key%\~}
+        if [ "$grid" = 1 ] && [ "$wsum" = 20 ]; then
+          x0=$(( gx + lx + used * p / 2 )); [ "$j" -gt 0 ] || x0=1
+          used=$((used + kw)); x1=$(( gx + lx + used * p / 2 - 1 )) # (x1: its gap)
+          [ "$j" -lt $(( ${#ks[@]} - 1 )) ] || x1=$(( cols + 1 )) # (the last: to the edge)
+        else
+          used=$((used + kw)) # (its width taken: the key itself)
+          x1=$(( used * cols / wsum )); [ "$j" -lt $(( ${#ks[@]} - 1 )) ] || x1=$cols
+        fi
         if [ "$key" != PAD ]; then
           w=$(( x1 - x0 )); [ "$w" -ge 1 ] || w=1 # (a column of ground after each key)
           local kc=("${K[@]}"); fg=$f_bright
@@ -163,7 +194,10 @@ sos_keypad() {
           esac
           if [ "$key" = "$lit" ] && [ "$t" -lt "$lit_until" ]; then kc=("${LIT[@]}"); fg=$f_dark; fi
           kp_box "$y0" "$x0" "$w" "$kh" "${kc[@]}"
-          kp_label "$key"; lab=$REPLY; [ "${#lab}" -le "$w" ] || lab=${lab:0:$w}
+          # "?123" where it can't have a cell either side (5 cells: it filled the key): "123".
+          kp_label "$key"; lab=$REPLY
+          if [ "$key" = 123 ] && [ $(( w - ${#lab} )) -lt 2 ]; then lab=123; fi
+          [ "${#lab}" -le "$w" ] || lab=${lab:0:$w}
           kp_rgb "${kc[@]}"
           buf+="${e}[$((y0 + kh / 2));$(( x0 + (w - ${#lab}) / 2 ))H${REPLY}${c_b}${fg}${lab}${c_off}"
           zy0+=("$y0") zy1+=("$((y0 + kh - 1))") zx0+=("$x0") zx1+=("$x1") zk+=("$key")
