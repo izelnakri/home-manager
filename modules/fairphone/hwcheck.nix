@@ -109,7 +109,11 @@ let
         op=$(awk -F': ' '/modem.3gpp.operator-name/ { print $2 }' <<<"$m" | head -1)
         sig=$(awk -F': ' '/modem.generic.signal-quality.value/ { print $2 }' <<<"$m" | head -1)
         tech=$(awk -F': ' '/modem.generic.access-technologies.value\[1\]/ { print $2 }' <<<"$m" | head -1)
-        expect sim "''${sim:---}" '[ -n "$sim" ] && [ "$sim" != "--" ]'
+        if [ -z "$sim" ] || [ "$sim" = "--" ]; then
+          # No SIM card: nothing to register or connect with. Says so, network and data unchecked
+          # (round 14; were three FAILs on a phone without one).
+          result sim known "no SIM card: put one in to test the network, calls and mobile data"
+        else
         lock=$(awk -F': ' '/modem.generic.unlock-required/ { print $2 }' <<<"$m" | head -1)
         if [ -n "$lock" ] && [ "$lock" != "--" ] && [ "$lock" != none ]; then
           # Yours to do, not a fault: the SIM wants its PIN (Phosh asks; or mmcli -i any --pin=...).
@@ -119,6 +123,7 @@ let
           expect network "''${reg:-?} ''${op:-} ''${tech:-} signal ''${sig:-?}%" '[ "$reg" = home ] || [ "$reg" = roaming ]'
           data=$(nmcli -t -f TYPE,STATE dev 2>/dev/null | grep -c '^gsm:connected' || true)
           expect mobile-data "gsm devices connected: $data" '[ "$data" -gt 0 ]'
+        fi
         fi
       fi
 
