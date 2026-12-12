@@ -14,6 +14,7 @@
 {
   imports = [
     ../../modules/sos-tzupdate.nix # tzupdate: a zone two of three asks agree on (shared with the Pi)
+    ../../modules/sos-display.nix # each screen's mode: the sharpest ~60 Hz one within budget (dock.nix: 4K on USB 3)
     # (The first-install card image moved to ./image.nix: fairphone-6-plus-image. Was:
     #   "${modulesPath}/installer/sd-card/sd-image.nix" # the root image (microSD or USB stick))
     ../../modules/fairphone/storage.nix # UFS + microSD: two systems, ~/Storage, daily backups, sos-boot
@@ -26,6 +27,8 @@
     ../../modules/raspberry-pi/passwords.nix # sos.password: the Pi's one password (login, sudo, lock screen)
     ../../modules/raspberry-pi/tailscale-join.nix # Tailscale, as izels-fp6-plus
     ../../modules/fairphone/sessions.nix # Phosh or Hyprland (sos-session)
+    ../../modules/fairphone/dock.nix # DisplayLink (sandboxed), the Pi's Hyprland on a dock, awake while docked
+    ../../modules/fairphone/xr.nix # VITURE glasses (head tracking) and Stardust XR through Monado, as on the Pi
     ../../modules/fairphone/modem.nix # mobile data, SMS, calls (rmtfs read-only, ModemManager)
     ../../modules/fairphone/hwcheck.nix # sos-fp6-check: the hardware, on the phone (make fp6-hwtest)
     ../../modules/fairphone/waydroid-gapps.nix # Waydroid's image with Google's apps, fetched once
@@ -216,7 +219,9 @@
     gnome-text-editor
   ];
 
-  nixpkgs.config.allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) [ "firmware-fairphone-fp6" ];
+  # (Was: [ "firmware-fairphone-fp6" ]. displaylink: DisplayLinkManager, the dock's screens: dock.nix.)
+  # xr-linux-driver: VITURE's SDK inside it (the glasses' head tracking: modules/fairphone/xr.nix).
+  nixpkgs.config.allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) [ "firmware-fairphone-fp6" "displaylink" "xr-linux-driver" ];
 
   # The disk, declared like the Pi's (modules/disk.nix): Android's partitions stay as they are
   # (boot, vendor, modem: the boot chain needs them); NixOS takes `userdata`, all of it LUKS2 →

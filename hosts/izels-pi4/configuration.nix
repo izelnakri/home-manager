@@ -2,6 +2,7 @@
 {
   imports = [
     ../../modules/sos-tzupdate.nix # tzupdate: a zone two of three asks agree on (shared with the Fairphone)
+    ../../modules/sos-display.nix # each screen's mode: the sharpest ~60 Hz one within the Pi's budget (1440p)
     ../../modules/raspberry-pi/firmware.nix
     ../../modules/raspberry-pi/rootfs.nix # fileSystems."/": pi4.rootFs = "ext4" | "btrfs"
     ../../modules/raspberry-pi/encryption.nix # pi4.encryption: the whole disk LUKS2, its own unlock system

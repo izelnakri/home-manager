@@ -7,6 +7,32 @@ the phone on its USB cable:
 make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-check)
 ```
 
+## Round 15 (2026-12-12): the unlock phase's networks, a dock (DisplayLink), XR
+
+1. **Unlock phase, before the password** (the phone at its prompt, unplugged from the Pi):
+   - Wi-Fi: join `izels-fp6-plus` (password izelnakri) from the Android phone → a website opens,
+     and Termux `ssh -p 2222 unlock@izels-fp6-plus` shows the prompt.
+   - Bluetooth: pair the Android phone with izels-fp6-plus (Settings → Bluetooth), turn on
+     Bluetooth tethering → a website, and `ssh -p 2222 unlock@izels-fp6-plus` again.
+   - The password over SSH → the menu → the default (UFS) starts with no restart.
+2. **Dock** (the Acasis DS0602, USB-C from the phone; screen on its HDMI, keyboard + mouse on
+   its USB): the phone keeps its screen on and doesn't sleep while docked
+   (`systemd-inhibit --list` shows sos-dock). Phosh on the HDMI screen too: not tried yet (its
+   compositor with a second GPU); if it stays on the phone only, use Hyprland below.
+   - `sos-session hyprland` (over SSH, or a terminal) → the Pi's Hyprland on the HDMI screen and
+     the phone's: its top bar, SUPER+Return a terminal (herdr), your keys. `sos-session phosh` back.
+   - DisplayLink's manager runs locked down: `systemctl show dlm -p DynamicUser,IPAddressDeny`
+     → yes / any; `ps -o user= -C DisplayLinkManager` → not root.
+   - Unplug: Phosh/Hyprland keep the phone's own screen; plugged in again, the HDMI screen
+     comes back by itself.
+3. **XR glasses** (VITURE, through the dock's HDMI and VITURE's HDMI adapter, its USB-A plug in
+   the dock): in the dock's Hyprland they come up as a screen (a notification says so),
+   SUPER+G: head moves the mouse, SUPER+SHIFT+G stops it.
+   - `xr-stardust`: Stardust XR in the glasses (Monado on the phone's GPU); `xr-stardust --flat`
+     in a window on the HDMI screen.
+4. **Daily use from the card is optional:** each start defaults to UFS (internal); the card's
+   system is the menu's entry under the 10 UFS ones (`/microSD` searches it).
+
 ## Round 13b (2026-12-11): encrypted storage, gestures, the dashboard
 
 1. **The unlock prompt** at power-on: unl0kr's keyboard on the screen. Type the disk password

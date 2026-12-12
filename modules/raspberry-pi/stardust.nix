@@ -47,7 +47,10 @@ let
       echo "Stardust XR in the VITURE glasses (Monado). The head-mouse driver is paused until it ends."
       systemctl --user stop xr-driver.service || true
       export XR_RUNTIME_JSON=${monado}/share/openxr/1/openxr_monado.json
-      ${monado}/bin/monado-service &
+      # XRT_NO_STDIN: it reads commands from stdin otherwise, and with none (started from a
+      # launcher, not a terminal) it fails to start: "epoll_ctl(stdin) failed" (round 15, the
+      # xr-runtime test). (Was: ${monado}/bin/monado-service &)
+      XRT_NO_STDIN=1 ${monado}/bin/monado-service &
       monado=$!
       trap 'kill $monado 2>/dev/null; systemctl --user start xr-driver.service' EXIT
       sleep 2

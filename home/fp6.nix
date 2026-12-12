@@ -8,11 +8,10 @@
 {
   imports = [ ./pi4.nix ];
 
-  programs.ironbar.enable = lib.mkForce false;
-  # pi4.nix tunes ironbar's user service: with the bar off that left a unit with no ExecStart
-  # (round 13: forcing it empty made Home Manager's activation fail in the phone's VM test). No
-  # unit file at all instead.
-  xdg.configFile."systemd/user/ironbar.service".enable = lib.mkForce false;
+  # ironbar: kept (round 15), for the Pi's Hyprland on a dock (sos-session hyprland): only
+  # hyprland-session.target and hyprland.lua start it, never Phosh's session. Was:
+  # programs.ironbar.enable = lib.mkForce false;
+  # xdg.configFile."systemd/user/ironbar.service".enable = lib.mkForce false;
   home.sessionVariables = {
     BROWSER = lib.mkForce "epiphany"; # (the Pi's: brave)
     TERMINAL = lib.mkForce "kgx"; # GNOME Console (the Pi's: alacritty)

@@ -340,6 +340,21 @@
           bad = builtins.filter (n: !ok n) [ "fairphone-6-plus" "fairphone-6-plus-sd" ];
         in armPkgs.runCommand "fp6-boot-a" { } (if bad == [ ] then "touch $out"
           else "echo 'these would write their own image to boot_a: ${toString bad}' >&2; exit 1");
+        # Monado's VITURE driver on aarch64 too (round 15: the phone and the Pi run it; it was
+        # x86-only): a virtual VITURE One on USB, the mock SDK, the builder opens it.
+        monado-viture = import ./pkgs/monado-viture/test.nix {
+          pkgs = armPkgs;
+          monado-viture = armPkgs.callPackage ./pkgs/monado-viture { withHeavyInputs = false; };
+        };
+        # Monado's compositor with a real OpenXR app, then Stardust XR's server (simulated headset,
+        # null compositor, lavapipe): what xr-stardust runs, minus the glasses.
+        xr-runtime = import ./tests/xr-runtime.nix { pkgs = armPkgs; };
+        # The screen-mode choice, each host's own script and budget, on recorded monitor lists (seconds).
+        sos-display-modes = import ./tests/sos-display-modes.nix {
+          pkgs = armPkgs;
+          pi = self.nixosConfigurations.izels-pi4.config.system.build.sos-display-modes;
+          phone = self.nixosConfigurations.fairphone-6-plus.config.system.build.sos-display-modes;
+        };
       };
       checks.x86_64-linux = pi4Checks (import nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; }) // {
         # NixOS VM: virtual VITURE One on USB -> Monado's VITURE builder opens it
