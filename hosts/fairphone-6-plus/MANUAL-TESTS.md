@@ -66,6 +66,11 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
    (proximity); the brightness follows the room with automatic brightness on. In a terminal:
    `ssccli --sensor=accelerometer --timeout=5` prints X/Y/Z (Z about 9.8 lying flat), and
    `sudo sos-fp6-check | grep sensors` says pass.
+11. **The speakers** (2026-12-13): after unlocking, Phosh's quick settings show "Internal stereo
+   speakers (2x AW88261)" as the output; play music or a video (Firefox, or
+   `pw-play /run/current-system/sw/share/sounds/freedesktop/stereo/bell.oga`): it comes from both
+   speakers; the volume keys change it. `sudo sos-fp6-check | grep audio` says pass. No microphone
+   yet (its codec driver is in review upstream): calls have no sound.
 
 ## Round 13b (2026-12-11): encrypted storage, gestures, the dashboard
 
