@@ -17,6 +17,8 @@
     ../../modules/sos-display.nix # each screen's mode: the sharpest ~60 Hz one within budget (dock.nix: 4K on USB 3)
     ../../modules/wifi-country.nix # the Wi-Fi country of the time zone
     ../../modules/claude-code-policy.nix # Claude Code may never read ~/.ssh, ~/.gnupg, ~/.password-store
+    ../../modules/sos-route.nix # `mosh izels-pi4` / `omnibook` on the fastest link
+    ../../modules/raspberry-pi/vnc.nix # sos.vnc: the phone's screen over VNC (localhost, via SSH)
     # (The first-install card image moved to ./image.nix: fairphone-6-plus-image. Was:
     #   "${modulesPath}/installer/sd-card/sd-image.nix" # the root image (microSD or USB stick))
     ../../modules/fairphone/storage.nix # UFS + microSD: two systems, ~/Storage, daily backups, sos-boot
@@ -238,4 +240,17 @@
   };
 
   system.stateVersion = "26.05";
+
+  # The Pi and the laptop by name on the fastest link (`sos-route` shows it): the Pi's USB-C
+  # gadget when cabled, else its hotspot / Bluetooth / Wi-Fi, else Tailscale (round 15).
+  sos.route.peers = {
+    # + the cable the other way round (the Pi the USB host, the phone its network: usb-net.nix):
+    izels-pi4 = config.sos.route.pi4Links
+      ++ [ { route = "usb-phone"; tier = 1; lease = "/var/lib/dnsmasq/dnsmasq.leases"; } ];
+    omnibook = [ { route = "wifi"; mdns = "omnibook.local"; } ];
+  };
+  # The phone's screen from a laptop (Phosh's compositor speaks wayvnc's protocols): `ssh -L
+  # 5900:127.0.0.1:5900 izels-fp6-plus`, then a VNC viewer at localhost:5900. No browser variant
+  # (that's the Pi's sites.nix).
+  sos.vnc = { enable = true; websocketPort = null; preferScreencopy = true; };
 }

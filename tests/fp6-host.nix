@@ -74,6 +74,10 @@ pkgs.testers.runNixOSTest {
   globalTimeout = 2400; # the whole test, about twice a passing run
   testScript = ''
     ${builtins.readFile ./lib/limits.py}
+    # The driver gives the VM's shell 300 s (10 x 30) to appear; this VM on the throttled Pi (no
+    # heatsink, 80 °C trip) took longer ("Shell did not start in time"). Its own boot line first:
+    phone.start()
+    phone.wait_for_console_text("Started backdoor.service", timeout=1200)
     phone.wait_for_unit("multi-user.target")
     phone.succeed("systemctl is-system-running --wait || true")
 

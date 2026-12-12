@@ -19,6 +19,11 @@
   # `mosh izels-pi4` on the fastest link: USB-C cable, else hotspot / Bluetooth / Wi-Fi, else
   # Tailscale (`sos-route` shows it).
   sos.route.peers.izels-pi4 = config.sos.route.pi4Links;
+  # The phone the same way: its USB-C network (usb-net.nix) when cabled, else Wi-Fi, else Tailscale.
+  sos.route.peers.izels-fp6-plus = [
+    { route = "usb"; tier = 1; address = "172.16.42.1"; }
+    { route = "wifi"; mdns = "izels-fp6-plus.local"; }
+  ];
   # Keyboard + mouse both ways, and audio, with the Pi (`sos-share`); its screen is to the right.
   sos.share = { enable = true; peers.izels-pi4 = "right"; };
   sos.printing.enable = true; # any printer, Wi-Fi or USB (modules/printing.nix)

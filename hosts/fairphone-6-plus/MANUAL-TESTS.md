@@ -46,7 +46,15 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
    the deployed system). Your `~/.ssh` and `~/.gnupg` were copied from the Pi unread: `gpg
    --list-secret-keys` shows your key; `ssh -T git@github.com` asks for the key's passphrase as
    on the Pi. A deeper history when needed: `git fetch --unshallow`.
-6. **Daily use from the card is optional:** each start defaults to UFS (internal); the card's
+6. **Your machines by name, on the fastest link** (`sos-route`, as on the Pi and the laptop): on
+   the phone, `sos-route` lists `izels-pi4` (with the cable to the Pi: `usb-phone 172.16.42.2`,
+   ~3 ms) and `omnibook`; `mosh izels-pi4` goes that way. On the laptop, after its next rebuild:
+   `mosh izels-fp6-plus` takes the phone's cable (172.16.42.1) when plugged in, else Wi-Fi.
+7. **The phone's screen from the laptop** (VNC, localhost only, through SSH): `ssh -L
+   5900:127.0.0.1:5900 izels-fp6-plus`, then a VNC viewer (Remmina, TigerVNC) at `localhost:5900`.
+   Wake the phone's screen first (it blanks when locked). Touch arrives as mouse clicks and the
+   laptop's keyboard types into the phone. There's no mouse pointer on the phone's screen.
+8. **Daily use from the card is optional:** each start defaults to UFS (internal); the card's
    system is the menu's entry under the 10 UFS ones (`/microSD` searches it).
 
 ## Round 13b (2026-12-11): encrypted storage, gestures, the dashboard
