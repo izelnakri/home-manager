@@ -5,8 +5,9 @@
 # 1.8 GHz brought it to 63 °C within a minute.
 #
 # So, what the missing passive trips would do, from userspace: every 3 s the hottest CPU zone;
-# from 85 °C the fast clusters (policy4: 2.4 GHz, policy7: 2.7 GHz) lose a step (to 1.8, then
-# 1.4 GHz), back a step below 75 °C. Any load, not only builds. Nothing changes below 85 °C.
+# from 85 °C the fast clusters (policy4: 2.4 GHz, policy7: 2.7 GHz) lose a step (to 2.2, 1.8,
+# then 1.4 GHz: the smallest cut that holds), back a step below 75 °C. Any load, not only builds.
+# Nothing changes below 85 °C, where everyday use stays (it comes in bursts): full speed.
 # (Like the Pi's thermal.nix, where the kernel does it from a device-tree overlay; the phone's
 # zones are many, so here a small loop.)
 #
@@ -27,17 +28,18 @@ _:
         done
         echo "$m"
       }
-      cap() { # step: 0 full speed, 1 at most 1.8 GHz, 2 at most 1.4 GHz
+      cap() { # step: 0 full speed, 1 at most 2.2 GHz, 2 1.8 GHz, 3 1.4 GHz (the kernel takes the nearest below)
         for p in /sys/devices/system/cpu/cpufreq/policy4 /sys/devices/system/cpu/cpufreq/policy7; do
           [ -d "$p" ] || continue
-          case $1 in 0) f=$(cat "$p/cpuinfo_max_freq") ;; 1) f=1804800 ;; *) f=1401600 ;; esac
+          case $1 in 0) f=$(cat "$p/cpuinfo_max_freq") ;; 1) f=2208000 ;; 2) f=1804800 ;; *) f=1401600 ;; esac
+          # (Was: 1) 1804800, else 1401600: the first step cut more than it needed to.)
           echo "$f" > "$p/scaling_max_freq"
         done
       }
       step=0; cap 0
       while :; do
         t=$(hot)
-        if [ "$t" -ge 85 ] && [ "$step" -lt 2 ]; then
+        if [ "$t" -ge 85 ] && [ "$step" -lt 3 ]; then
           step=$((step + 1)); cap "$step"; echo "$t °C: fast cores capped (step $step)"; sleep 15
         elif [ "$t" -lt 75 ] && [ "$step" -gt 0 ]; then
           step=$((step - 1)); cap "$step"; echo "$t °C: a step back (step $step)"; sleep 30
