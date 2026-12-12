@@ -69,16 +69,20 @@ in
   # And the sensors iio-sensor-proxy should ask the hub for (its SSC drivers look for this, as
   # pmOS tags it): without it, only the light sensor showed (2026-12-12).
   services.udev.extraRules = ''
-    KERNEL=="fastrpc-adsp", TAG+="systemd"
+    KERNEL=="fastrpc-adsp", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hexagonrpcd-root.service hexagonrpcd-sensors.service"
     SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-light ssc-proximity ssc-compass"
   '';
   systemd.services.hexagonrpcd-root = {
     description = "The ADSP's root process domain (hexagonrpcd, FastRPC): its files, as the sensors one";
-    wantedBy = [ "sysinit.target" ];
-    wants = [ "dev-fastrpc\\x2dadsp.device" "dev-disk-by\\x2dpartlabel-persist.device" ];
+    # Started by the device itself (the udev rule above: SYSTEMD_WANTS), the moment the ADSP's
+    # FastRPC node appears (6 s in); where it never does (a VM), never queued. (Was: wantedBy
+    # sysinit.target and wants the device: in fp6-host's VM it never came, and the boot waited
+    # the device timeout out through iio-sensor-proxy, 20 min, no test shell; 2026-12-13.)
+    # Was: wantedBy = [ "sysinit.target" ];
+    #      wants = [ "dev-fastrpc\\x2dadsp.device" "dev-disk-by\\x2dpartlabel-persist.device" ];
+    wants = [ "dev-disk-by\\x2dpartlabel-persist.device" ];
     after = [ "dev-fastrpc\\x2dadsp.device" "dev-disk-by\\x2dpartlabel-persist.device" ];
-    # Early (no default dependencies: it doesn't wait for sysinit) but never holding the boot up:
-    # nothing waits for it, so a missing device can't delay booting.
+    # Early (no default dependencies: it doesn't wait for sysinit).
     before = [ "iio-sensor-proxy.service" "hexagonrpcd-sensors.service" ];
     unitConfig.DefaultDependencies = false;
     serviceConfig = {
@@ -89,14 +93,19 @@ in
       Restart = "always";
       RestartSec = 2;
     };
-  };  systemd.services.hexagonrpcd-sensors = {
+  };
+  systemd.services.hexagonrpcd-sensors = {
     description = "The ADSP sensor hub's configs and registry (hexagonrpcd, FastRPC)";
-    wantedBy = [ "sysinit.target" ];
-    wants = [ "dev-fastrpc\\x2dadsp.device" "dev-disk-by\\x2dpartlabel-persist.device" ];
+    # Started by the device itself (the udev rule above: SYSTEMD_WANTS), the moment the ADSP's
+    # FastRPC node appears (6 s in); where it never does (a VM), never queued. (Was: wantedBy
+    # sysinit.target and wants the device: in fp6-host's VM it never came, and the boot waited
+    # the device timeout out through iio-sensor-proxy, 20 min, no test shell; 2026-12-13.)
+    # Was: wantedBy = [ "sysinit.target" ];
+    #      wants = [ "dev-fastrpc\\x2dadsp.device" "dev-disk-by\\x2dpartlabel-persist.device" ];
+    wants = [ "dev-disk-by\\x2dpartlabel-persist.device" ];
     after = [ "dev-fastrpc\\x2dadsp.device" "dev-disk-by\\x2dpartlabel-persist.device" "hexagonrpcd-root.service" ];
     requires = [ "hexagonrpcd-root.service" ]; # (its tree: /run/hexagonfs, made by the root one)
-    # Early (no default dependencies: it doesn't wait for sysinit) but never holding the boot up:
-    # nothing waits for it, so a missing device can't delay booting.
+    # Early (no default dependencies: it doesn't wait for sysinit).
     before = [ "iio-sensor-proxy.service" ];
     unitConfig.DefaultDependencies = false;
     serviceConfig = {
