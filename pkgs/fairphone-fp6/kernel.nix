@@ -34,6 +34,13 @@ linuxManualConfig {
     rev = "v7.3.7-milos";
     hash = "sha256-3TEUbjctFC53cEjLRmDfAJ/+Jq84BmURiSh5vwKsDWc=";
   };
+  # The microphone's codec (WCD9378): Jorijn van der Graaf's driver (v2, in review upstream) and
+  # its device-tree nodes (the SoundWire buses, the codec, the capture dai-link), the 12 commits of
+  # his milos-linux "mic" branch and two fixes from his combined-stable (a reset when probed again;
+  # q6dsp-lpass-clocks' drvdata), cherry-picked onto v7.3.7-milos (all apply clean, 2026-12-13).
+  # Not his card renames: our UCM and topology use milos-mainline's name. ROADMAP.md #2.
+  kernelPatches = map (f: { name = builtins.baseNameOf f; patch = f; })
+    (map (n: ./patches/audio + "/${n}") (builtins.attrNames (builtins.readDir ./patches/audio)));
   # The phone's config; a test VM's appends lines (the last of a symbol wins; `make oldconfig`
   # gives the rest of what they enable its default).
   configfile = if extraConfig == "" then ./kernel.config
