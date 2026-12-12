@@ -65,15 +65,15 @@ in {
     }];
   };
 
-  # The capture device opens in stereo only (hw:0,1), the microphone on the left channel, the
-  # right one digital silence: as FL+FR, every mono recording (PipeWire averages them) came out
-  # 6 dB low, the echo canceller's too. The left as the mono microphone, the right as unused.
-  services.pipewire.wireplumber.extraConfig."60-sos-fp6-mic" = {
-    "monitor.alsa.rules" = [{
-      matches = [{ "node.name" = "alsa_input.platform-sound.HiFi__Mic__source"; }];
-      actions.update-props."audio.position" = [ "MONO" "AUX0" ];
-    }];
-  };
+  # The capture device opens in stereo only (hw:0,1): the microphone on the left channel, the
+  # right one digital silence. So a mono recording of the raw microphone (PipeWire averages the
+  # two) is 6 dB under its left channel: in float, voice and noise alike, no detail lost, and the
+  # processed default above evens the level out. Labelling the channels didn't help (2026-12-13:
+  # a tone, mono 6 dB under the left with either). Was:
+  #   services.pipewire.wireplumber.extraConfig."60-sos-fp6-mic"."monitor.alsa.rules" = [{
+  #     matches = [{ "node.name" = "alsa_input.platform-sound.HiFi__Mic__source"; }];
+  #     actions.update-props."audio.position" = [ "MONO" "AUX0" ];
+  #   }];
 
   systemd.services.sos-fp6-sound-card = {
     description = "The sound card, bound if the boot's first try failed";
