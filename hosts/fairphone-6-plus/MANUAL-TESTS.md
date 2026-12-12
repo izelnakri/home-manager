@@ -71,6 +71,10 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
    `pw-play /run/current-system/sw/share/sounds/freedesktop/stereo/bell.oga`): it comes from both
    speakers; the volume keys change it. `sudo sos-fp6-check | grep audio` says pass. No microphone
    yet (its codec driver is in review upstream): calls have no sound.
+12. **Heat** (2026-12-13): during something heavy (a build: `nixos-rebuild build`), the phone gets
+   warm but `journalctl -u sos-fp6-thermal` shows the fast cores stepping down from 85 °C (2.2,
+   1.8, 1.4 GHz) and back below 75 °C; `cat /sys/class/thermal/thermal_zone*/temp` stays under
+   ~90000. In everyday use it never acts (`scaling_max_freq` of policy7 stays 2707200).
 
 ## Round 13b (2026-12-11): encrypted storage, gestures, the dashboard
 
