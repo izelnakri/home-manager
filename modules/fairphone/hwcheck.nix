@@ -175,7 +175,7 @@ let
       cards=$(aplay -l 2>/dev/null | grep -c '^card' || true)
       # (sudo drops ALSA_CONFIG_UCM2: from where NixOS writes it.)
       [ -n "''${ALSA_CONFIG_UCM2:-}" ] || eval "$(grep -s '^export ALSA_CONFIG_UCM2=' /etc/set-environment || true)"
-      ucm=$(alsaucm -c hw:0 list _devices 2>/dev/null | grep -o Speaker | head -1 || true)
+      ucm=$(alsaucm -c hw:0 list _devices/HiFi 2>/dev/null | grep -o Speaker | head -1 || true)
       expect audio "$cards playback cards, UCM: ''${ucm:-none}" '[ "$cards" -gt 0 ] && [ "$ucm" = Speaker ]'
 
       # Cameras: what libcamera finds: the front and wide ones (since round 13 on this phone: 2;
