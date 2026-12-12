@@ -40,7 +40,13 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
      in a window on the HDMI screen.
 4. **Display modes**: on the dock's screen, `hyprctl monitors` shows its sharpest ~60 Hz mode
    (on USB 3: up to 4K60); a 1080p screen that can do 120 Hz gets it.
-5. **Daily use from the card is optional:** each start defaults to UFS (internal); the card's
+5. **The phone as the dev machine** (set up 2026-12-12): `~/.config/home-manager` is a clone of
+   this branch, and it rebuilds itself: `sudo nixos-rebuild switch --flake
+   ~/.config/home-manager#fairphone-6-plus` (its own build took 134 s and came out identical to
+   the deployed system). Your `~/.ssh` and `~/.gnupg` were copied from the Pi unread: `gpg
+   --list-secret-keys` shows your key; `ssh -T git@github.com` asks for the key's passphrase as
+   on the Pi. A deeper history when needed: `git fetch --unshallow`.
+6. **Daily use from the card is optional:** each start defaults to UFS (internal); the card's
    system is the menu's entry under the 10 UFS ones (`/microSD` searches it).
 
 ## Round 13b (2026-12-11): encrypted storage, gestures, the dashboard
