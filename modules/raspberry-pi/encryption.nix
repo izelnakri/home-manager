@@ -48,6 +48,9 @@ let
       # Tailscale's: izels-pi4 is a tailnet address, and Tailscale isn't up before unlocking) may
       # not resolve the name over the Pi's hotspot or Bluetooth; the address always works.
       printf '\n  izels-pi4 is encrypted.\n'
+      # By name first: on Tailscale, the Pi's hotspot, Bluetooth, USB-C and the phone relay it
+      # answers its own name (round 15); the addresses below should a name not resolve.
+      printf '  Anywhere: ssh -p 2222 unlock@%s\n' ${lib.escapeShellArg config.networking.hostName}
       printf '  Over SSH: ssh -p 2222 unlock@ADDRESS  (hotspot %s, Bluetooth %s, USB-C %s)\n' \
         ${lib.escapeShellArgs [
           (lib.head (lib.splitString "/" (config.sos.hotspot.address or "10.42.4.1/24")))

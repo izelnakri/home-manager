@@ -45,12 +45,21 @@ in
         [ -s "$w/bdwlan.elf" ] || { echo "no bdwlan.elf on modem_a: keeping the generic calibration"; exit 0; }
         zstd -dqf "$src" -o "$w/in.bin"
         ath11k-board-add add "$w/in.bin" "$w/board-2.bin" '${name}' "$w/bdwlan.elf"
-        if cmp -s "$w/board-2.bin" "$out"; then echo "calibration in place"; exit 0; fi
-        install -D -m644 "$w/board-2.bin" "$out"
-        echo "calibration written ($(ath11k-board-add list "$out" | grep -c Fairphone) Fairphone entry)"
-        # New or changed: the running driver still has the generic data. Reload it (a Wi-Fi
-        # blip of a few seconds, once; NetworkManager reconnects).
-        if lsmod | grep -q '^ath11k_ahb'; then
+        # The driver reads it when it starts. It must start again if the file is new, or if it
+        # started before this system did: the phone reaches its main system by soft-reboot from
+        # the unlock system, and the kernel's Wi-Fi driver carries over with the unlock phase's
+        # generic data (round 15: "calibration in place", yet 5 GHz deaf after the restart). Once
+        # per booted system (/run survives the soft-reboot; a deploy doesn't change it).
+        mark=/run/sos-fp6-wifi-board; me=$(readlink -f /run/booted-system)
+        reload=""
+        if cmp -s "$w/board-2.bin" "$out"; then echo "calibration in place"
+        else
+          install -D -m644 "$w/board-2.bin" "$out"; reload=1
+          echo "calibration written ($(ath11k-board-add list "$out" | grep -c Fairphone) Fairphone entry)"
+        fi
+        [ "$(cat "$mark" 2>/dev/null)" = "$me" ] || reload=1
+        echo "$me" > "$mark"
+        if [ -n "$reload" ] && lsmod | grep -q '^ath11k_ahb'; then
           modprobe -r ath11k_ahb && modprobe ath11k_ahb && echo "Wi-Fi reloaded with it"
         fi
       '';

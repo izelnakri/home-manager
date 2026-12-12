@@ -564,6 +564,15 @@
     { route = "bluetooth"; lease = "/run/bt-pan/leases"; }
     { route = "wifi"; mdns = "omnibook.local"; }
   ];
+  # `izels-fp6-plus` from the Pi on its fastest link: its USB cable (the phone's own network, it
+  # gives no DNS), the Pi's hotspot and Bluetooth by lease, mDNS on a shared Wi-Fi, else
+  # Tailscale. So `ssh -p 2222 unlock@izels-fp6-plus` works however they're connected (round 15).
+  sos.route.peers.izels-fp6-plus = [
+    { route = "usb"; tier = 1; address = "172.16.42.1"; }
+    { route = "hotspot"; lease = "/run/sos-netd/leases /var/lib/NetworkManager/dnsmasq-*.leases"; }
+    { route = "bluetooth"; lease = "/run/bt-pan/leases"; }
+    { route = "wifi"; mdns = "izels-fp6-plus.local"; }
+  ];
   # Keyboard + mouse both ways, and audio (`sos-share`; pair once: `sos-share pair omnibook`).
   # Its screen is to the left of this one: the pointer crosses over the left edge.
   sos.share = { enable = true; peers.omnibook = "left"; };

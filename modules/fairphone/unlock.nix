@@ -42,11 +42,17 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
       bat=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null || true)
       chg=$(cat /sys/class/power_supply/battery/status 2>/dev/null || true)
       notes=("$(date '+%a %d %b %H:%M')''${bat:+ · battery $bat%}''${chg:+ ($chg)}")
+      # By name first: it works everywhere (Tailscale, its hotspot and Bluetooth answer it, the Pi
+      # maps it over the cable); the addresses below, should a name not resolve (round 15).
+      notes+=("Anywhere: ssh -p 2222 unlock@${config.networking.hostName}")
       notes+=("USB cable: ssh -p 2222 unlock@172.16.42.1")
       # Its own Wi-Fi network and Bluetooth (modules/fairphone/net.nix), as the Pi's prompt says.
       notes+=("Hotspot ${config.sos.hotspot.ssid or "izels-fp6-plus"} (password ${config.sos.hotspot.password or "izelnakri"}): ssh -p 2222 unlock@${lib.head (lib.splitString "/" (config.sos.hotspot.address or "10.42.6.1/24"))}")
       notes+=("Bluetooth ${config.sos.bluetooth.access.name or "izels-fp6-plus"} (pair, then): ssh -p 2222 unlock@${config.sos.bluetooth.access.network.address or "10.44.6.1"}")
-      addr=$(ip -4 -o addr show scope global 2>/dev/null | awk '{ split($4, a, "/"); if (a[1] != "172.16.42.1") { print a[1]; exit } }' || true)
+      # (The Wi-Fi interface's own address: the first global one was the Bluetooth network's,
+      # "Wi-Fi Moris_2.4GHz: unlock@10.44.6.1", round 15.)
+      # addr=$(ip -4 -o addr show scope global 2>/dev/null | awk '{ split($4, a, "/"); if (a[1] != "172.16.42.1") { print a[1]; exit } }' || true)
+      addr=$(ip -4 -o addr show dev wlan0 scope global 2>/dev/null | awk '{ split($4, a, "/"); print a[1]; exit }' || true)
       ssid=$(nmcli -t -f active,ssid dev wifi 2>/dev/null | awk -F: '$1 == "yes" { print $2; exit }' || true)
       if [ -n "$addr" ]; then notes+=("Wi-Fi''${ssid:+ $ssid}: ssh -p 2222 unlock@$addr")
       else notes+=("Wi-Fi: not connected (the networks saved on the phone come here after its first start)"); fi

@@ -12,6 +12,9 @@
     before = [ "NetworkManager.service" ]; # the hotspot starts under the right rules
     path = with pkgs; [ iw kmod gawk coreutils ];
     serviceConfig.Type = "oneshot";
+    # (No start limit: idempotent and cheap, and /etc changes many times while a phone boots: the
+    # watcher below started it until systemd refused, "start-limit-hit", round 15.)
+    unitConfig.StartLimitIntervalSec = 0;
     script = ''
       # (A fresh system has no zone yet: no /etc/localtime.)
       zone=$(readlink /etc/localtime || true); zone=''${zone#*zoneinfo/}
