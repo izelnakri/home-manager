@@ -44,8 +44,11 @@ in {
           "webrtc.high_pass_filter" = true;
           "webrtc.extended_filter" = true;
         };
-        "capture.props" = { "node.passive" = true; };
-        "playback.props" = { "node.passive" = true; };
+        # Wired to the phone's own microphone and speakers by name: left to "the default", the
+        # capture side found the canceller's own source (the default now) and recorded silence
+        # (-70 dBFS while talking, "target not found"; 2026-12-13). Was: { "node.passive" = true; }.
+        "capture.props" = { "node.passive" = true; "target.object" = "alsa_input.platform-sound.HiFi__Mic__source"; };
+        "playback.props" = { "node.passive" = true; "target.object" = "alsa_output.platform-sound.HiFi__Speaker__sink"; };
         "source.props" = {
           "node.name" = "sos-echo-cancel-source";
           "node.description" = "Microphone (echo and noise cancelled)";
