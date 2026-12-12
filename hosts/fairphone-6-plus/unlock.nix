@@ -8,6 +8,7 @@
     ../../modules/fairphone/fp6.nix
     ../../modules/fairphone/usb-net.nix # ssh -p 2222 unlock@172.16.42.1 over the cable
     ../../modules/fairphone/unlock.nix
+    ../../modules/fairphone/sensors.nix # the ADSP boots here (6 s in), so its sensor hub reads its registry from here
     # The main system's ways in, before the disk is open (round 13b: the Pi's unlock system had
     # them, this one only the cable): its hotspot, Bluetooth (open pairing: any phone, a keyboard),
     # sharing; the Wi-Fi networks come from the main system (sos-unlock-wifi).

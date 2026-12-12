@@ -11,6 +11,10 @@
 # stayed unavailable). So it starts as soon as /dev/fastrpc-adsp exists, before the rest of the
 # boot. Never restart the ADSP to retry: it also runs USB-C and charging (pmic_glink), and doing
 # so blocked the phone's userspace until a power-button restart.
+#
+# Both systems run it: the ADSP boots in the unlock system (6.4 s after power-on; the main system
+# only comes after the password, minutes later, by soft-reboot with the same kernel and DSPs), and
+# the main system takes over when the unlock system's copy stops with it.
 { pkgs, ... }:
 let
   firmware = pkgs.callPackage ../../pkgs/fairphone-fp6/firmware.nix { };
