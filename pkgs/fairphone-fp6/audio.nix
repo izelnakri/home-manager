@@ -61,14 +61,18 @@
       #   h=$out/share/alsa/ucm2/Qualcomm/milos/Fairphone-Gen6/HiFi.conf
       #   sed -i '/MultiMedia2 Mixer TX_CODEC_DMA_TX_3/d; /^SectionDevice."Mic"/,$d' "$h"
       #   ! grep -q 'Mic\|TX_CODEC' "$h"
-      # The microphone's gain, measured with speech at arm's length (2026-12-13): with the
-      # profile's (ADC1 12 = +18 dB analog, TX_DEC0 84 = 0 dB) speech peaked at -24 dBFS, ~15 dB
-      # under what calls want; the floor between words -74 dBFS, room to spare. Analog first (the
-      # cleaner stage): ADC1 18 (+27 dB), TX_DEC0 94 (+10 dB). PipeWire's WebRTC gain control
-      # (modules/fairphone/audio.nix) evens out the rest.
+      # The microphone's gain, measured with a voice (2026-12-13; the left channel, the only one
+      # the microphone is on). At ADC1 18 + TX_DEC0 94 (+27 dB analog, +10 digital): held like a
+      # call, peaks clipped flat at 0 dBFS (47 in 11 s), average -20.6 dBFS; on a table at arm's
+      # length -14.7 peak, -32.6 average. Calls want ~-26 average, peaks under -6: 8 dB less, the
+      # analog stage keeping headroom for a loud voice: ADC1 16 (+24 dB), TX_DEC0 89 (+5 dB). The
+      # 12 dB between near and far no fixed gain can fix: PipeWire's WebRTC gain control
+      # (modules/fairphone/audio.nix) does. (Was: 18 and 94, from a test that read 6 dB low:
+      # PipeWire averaged the microphone with the silent right channel; before that the profile's
+      # 12 and 84, ~15 dB too quiet at arm's length.)
       h=$out/share/alsa/ucm2/Qualcomm/milos/Fairphone-Gen6/HiFi.conf
-      sed -i "s/name='ADC1 Volume' 12/name='ADC1 Volume' 18/; s/name='TX_DEC0 Volume' 84/name='TX_DEC0 Volume' 94/" "$h"
-      grep -q "ADC1 Volume' 18" "$h" && grep -q "TX_DEC0 Volume' 94" "$h"
+      sed -i "s/name='ADC1 Volume' 12/name='ADC1 Volume' 16/; s/name='TX_DEC0 Volume' 84/name='TX_DEC0 Volume' 89/" "$h"
+      grep -q "ADC1 Volume' 16" "$h" && grep -q "TX_DEC0 Volume' 89" "$h"
     '';
   };
 }

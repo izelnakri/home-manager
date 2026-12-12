@@ -42,16 +42,18 @@ in {
           "webrtc.gain_control" = true;
           "webrtc.noise_suppression" = true;
           "webrtc.high_pass_filter" = true;
-          "webrtc.extended_filter" = true;
+          # (Was also "webrtc.extended_filter" = true: not an option in PipeWire 1.6's WebRTC.)
         };
         # Wired to the phone's own microphone and speakers by name: left to "the default", the
         # capture side found the canceller's own source (the default now) and recorded silence
         # (-70 dBFS while talking, "target not found"; 2026-12-13). Was: { "node.passive" = true; }.
-        "capture.props" = { "node.passive" = true; "target.object" = "alsa_input.platform-sound.HiFi__Mic__source"; };
+        # The microphone side in mono (one microphone; half the work), the speaker side stereo.
+        "capture.props" = { "node.passive" = true; "target.object" = "alsa_input.platform-sound.HiFi__Mic__source"; "audio.position" = [ "MONO" ]; };
         "playback.props" = { "node.passive" = true; "target.object" = "alsa_output.platform-sound.HiFi__Speaker__sink"; };
         "source.props" = {
           "node.name" = "sos-echo-cancel-source";
           "node.description" = "Microphone (echo and noise cancelled)";
+          "audio.position" = [ "MONO" ];
           "priority.session" = 2100;
         };
         "sink.props" = {
@@ -60,6 +62,16 @@ in {
           "priority.session" = 2100;
         };
       };
+    }];
+  };
+
+  # The capture device opens in stereo only (hw:0,1), the microphone on the left channel, the
+  # right one digital silence: as FL+FR, every mono recording (PipeWire averages them) came out
+  # 6 dB low, the echo canceller's too. The left as the mono microphone, the right as unused.
+  services.pipewire.wireplumber.extraConfig."60-sos-fp6-mic" = {
+    "monitor.alsa.rules" = [{
+      matches = [{ "node.name" = "alsa_input.platform-sound.HiFi__Mic__source"; }];
+      actions.update-props."audio.position" = [ "MONO" "AUX0" ];
     }];
   };
 
