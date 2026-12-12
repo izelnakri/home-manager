@@ -19,6 +19,7 @@
     ../../modules/claude-code-policy.nix # Claude Code may never read ~/.ssh, ~/.gnupg, ~/.password-store
     ../../modules/sos-route.nix # `mosh izels-pi4` / `omnibook` on the fastest link
     ../../modules/fairphone/sensors.nix # rotation, light, proximity: the ADSP sensor hub (hexagonrpcd + libssc)
+    ../../modules/fairphone/audio.nix # the speakers (the card is made in the unlock system: its topology here too)
     ../../modules/raspberry-pi/vnc.nix # sos.vnc: the phone's screen over VNC (localhost, via SSH)
     # (The first-install card image moved to ./image.nix: fairphone-6-plus-image. Was:
     #   "${modulesPath}/installer/sd-card/sd-image.nix" # the root image (microSD or USB stick))

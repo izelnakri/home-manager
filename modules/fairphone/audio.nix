@@ -1,0 +1,45 @@
+# The Fairphone 6's sound: its stereo speakers (two AW88261 amplifiers on the ADSP's senary I2S),
+# through the ADSP's AudioReach graph (q6apm), the card's mixer routes set by ALSA's UCM (so
+# PipeWire offers "Speaker"). ROADMAP.md #2.
+#
+# What was missing (2026-12-13): only the AudioReach topology. The kernel (milos-mainline 7.3.7)
+# describes the card and both amplifiers, their settings file ships with the firmware, but the card
+# asked for qcom/milos/MILOS-Fairphone-Gen6-tplg.bin, failed (-ENOENT) and stayed unbound. With
+# the topology (../../pkgs/fairphone-fp6/audio.nix: Jorijn van der Graaf's fp6 branch) it comes up,
+# and a tone plays.
+#
+# In both systems, as sensors.nix: the card is made once, early in the boot, in the unlock system
+# (its firmware), and the main system arrives by soft-reboot without making it again; so the
+# topology is in the unlock system's firmware too, and the main system binds the card if it's
+# still unbound (a firmware missing there once, as before this).
+#
+# The microphone, earpiece and call audio need more: the WCD9378 codec's driver (in review
+# upstream) and its device-tree nodes; ROADMAP.md #2.
+{ pkgs, ... }:
+let
+  audio = pkgs.callPackage ../../pkgs/fairphone-fp6/audio.nix { };
+  ucm2 = "${audio.ucm}/share/alsa/ucm2";
+in {
+  hardware.firmware = [ audio.topology ];
+
+  # ALSA reads its UCM profiles from here, for everything (PipeWire, WirePlumber, alsaucm), in
+  # place of nixpkgs' copy, which alsa-lib links in (overriding it would rebuild most packages).
+  environment.sessionVariables.ALSA_CONFIG_UCM2 = ucm2;
+  environment.variables.ALSA_CONFIG_UCM2 = ucm2;
+  systemd.user.services.pipewire.environment.ALSA_CONFIG_UCM2 = ucm2;
+  systemd.user.services.wireplumber.environment.ALSA_CONFIG_UCM2 = ucm2;
+
+  systemd.services.sos-fp6-sound-card = {
+    description = "The sound card, bound if the boot's first try failed";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "systemd-modules-load.service" "systemd-udev-trigger.service" ];
+    unitConfig.ConditionPathExists = "/sys/bus/platform/devices/sound";
+    serviceConfig.Type = "oneshot";
+    script = ''
+      d=/sys/bus/platform/devices/sound
+      if [ -e "$d/driver" ]; then echo "bound already"; exit 0; fi
+      echo sound > /sys/bus/platform/drivers/snd-sc8280xp/bind && echo "bound now" \
+        || echo "couldn't bind it (the kernel's log says why)"
+    '';
+  };
+}

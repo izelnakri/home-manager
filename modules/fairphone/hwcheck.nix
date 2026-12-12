@@ -168,9 +168,15 @@ let
         fi
       fi
 
-      # Audio: sound cards; the speaker and microphones: known (not in mainline yet). ROADMAP.md #2.
+      # Audio: the speakers' card (MILOS-Fairphone-Gen6, audio.nix: the AudioReach topology) and
+      # the UCM profile ALSA finds for it (its "Speaker"). Expected since 2026-12-13; the microphone
+      # stays a roadmap item (the WCD9378's driver). ROADMAP.md #2.
+      # Was: known audio "$cards playback cards" '[ "$cards" -gt 0 ]'
       cards=$(aplay -l 2>/dev/null | grep -c '^card' || true)
-      known audio "$cards playback cards" '[ "$cards" -gt 0 ]'
+      # (sudo drops ALSA_CONFIG_UCM2: from where NixOS writes it.)
+      [ -n "''${ALSA_CONFIG_UCM2:-}" ] || eval "$(grep -s '^export ALSA_CONFIG_UCM2=' /etc/set-environment || true)"
+      ucm=$(alsaucm -c hw:0 list _devices 2>/dev/null | grep -o Speaker | head -1 || true)
+      expect audio "$cards playback cards, UCM: ''${ucm:-none}" '[ "$cards" -gt 0 ] && [ "$ucm" = Speaker ]'
 
       # Cameras: what libcamera finds: the front and wide ones (since round 13 on this phone: 2;
       # was "known"). The main one (Sony IMX896) needs a newer kernel: a third would be news. ROADMAP.md #3.
