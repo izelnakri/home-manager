@@ -18,6 +18,7 @@ let
   tools = with pkgs; [
     coreutils gnugrep gawk findutils util-linux iproute2 iw bluez libinput mesa-demos
     alsa-utils libcamera usbutils procps systemd networkmanager modemmanager kmod jq
+    iio-sensor-proxy # monitor-sensor: the compass heading
     vulkan-tools curl
   ];
   check = pkgs.writeShellApplication {
@@ -257,6 +258,11 @@ let
         busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy net.hadess.SensorProxy "Has$p" 2>/dev/null | grep -q true && echo "$p"
       done | paste -sd, || true)
       expect sensors "''${has:-none} (hexagonrpcd: $(systemctl is-active hexagonrpcd-sensors || true))" '[ "$has" = Accelerometer,AmbientLight,Proximity ]'
+      # The compass, on its own D-Bus path; a reading needs a claim, which only geoclue (and
+      # root) may make: a heading from monitor-sensor, as root here (2026-12-13: ~19.6°, live).
+      cmp=$(busctl get-property net.hadess.SensorProxy /net/hadess/SensorProxy/Compass net.hadess.SensorProxy.Compass HasCompass 2>/dev/null | grep -q true && echo yes || echo no)
+      hdg=$(timeout 6 monitor-sensor --compass 2>/dev/null | awk '/heading changed/ { printf "%.0f", $4; exit }' || true)
+      expect compass "present: $cmp, heading: ''${hdg:-none}°" '[ "$cmp" = yes ] && [ -n "$hdg" ]'
       # (Was: known sensors … '[ -n "$has" ]')
 
       # GPS, NFC, fingerprint: known (no mainline drivers yet). ROADMAP.md #6, #8, #9.
