@@ -3,19 +3,21 @@
 # 82-84 °C). Raspberry Pi's own kernel leaves throttling to the firmware; here nothing did, the
 # clock stayed at 1.8 GHz all the way up.
 #
-# This adds what Raspberry Pi OS does: from 78 °C the kernel lowers the CPU clock step by step
-# (step_wise governor, checked every second) until it holds 78, and gives it back below 74. In
-# the kernel, so it works even when userspace is stuck (memory pressure). No cost below 78 °C.
+# This adds what Raspberry Pi OS does: from 80 °C the kernel lowers the CPU clock step by step
+# (step_wise governor, checked every second) until it holds 80, and gives it back below 77. In
+# the kernel, so it works even when userspace is stuck (memory pressure). No cost below 80 °C.
 #
 # History: removed on 2026-12-04 ("the firmware already throttles, holding ~85 °C"). On
 # 2026-12-12, 14 h into a day of builds (the Fairphone's system), the firmware's throttling
 # didn't hold: "cpu-thermal: critical temperature reached", HARDWARE PROTECTION shutdown. So back,
-# at 78 °C: this Pi has no heatsink or fan (a bare board), where even 1 GHz on four cores climbed
-# past 85 °C. 78 leaves 12 °C to the power-off, and the clock can go all the way to 600 MHz.
-# Full speed whenever it's cooler (short interactive bursts). With a heatsink + fan: 82.
+# at 80 °C: this Pi has no heatsink or fan (a bare board), where even 1 GHz on four cores climbed
+# past 85 °C. (Was 78, the first day; 80 keeps full speed longer under everyday loads.) The trip
+# is what costs speed, not the floor: the clock may go all the way to 600 MHz, and only does when
+# nothing faster stays cool; a higher floor (1 GHz) would have let it reach the 90 °C power-off.
+# 10 °C of margin with a 1 s poll, and sos-thermal-builds below at 86. With a heatsink + fan: 82.
 #
 # Check: `cat /sys/class/thermal/cooling_device0/type` (cpufreq-cpu0), under load
-# `cat /sys/class/thermal/thermal_zone0/temp` stays near 78000 and scaling_cur_freq drops.
+# `cat /sys/class/thermal/thermal_zone0/temp` stays near 80000 and scaling_cur_freq drops.
 { config, pkgs, ... }:
 {
   hardware.deviceTree.overlays = [
@@ -40,8 +42,8 @@
           polling-delay-passive = <1000>; /* ms; 0 (the default) never re-checks while hot */
           trips {
             cpu_passive: cpu-passive {
-              temperature = <78000>; /* m°C */
-              hysteresis = <4000>;
+              temperature = <80000>; /* m°C */
+              hysteresis = <3000>;
               type = "passive";
             };
           };

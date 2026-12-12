@@ -34,7 +34,7 @@
     # measured 1.1-1.2 GHz real at 84-85 °C while the kernel shows 1800 MHz. A kernel trip at 80 °C
     # would only lower the hot clock further. Faster builds when hot: a heatsink + fan.)
     # ^ Wrong on 2026-12-12: past 90 °C anyway in a long build, a hardware-protection power-off.
-    ../../modules/raspberry-pi/thermal.nix # throttles the CPU from 78 °C (no heatsink here) (mainline only powers off at 90)
+    ../../modules/raspberry-pi/thermal.nix # throttles the CPU from 80 °C (no heatsink here) (mainline only powers off at 90)
     ../../modules/raspberry-pi/passwords.nix # sos.password: the one password (login, sudo, root, disk, ...)
     ../../modules/raspberry-pi/mhs-screen.nix # pi4.screen: MHS SPI screen + sos-dashboard dashboard
     ../../modules/raspberry-pi/crash-log.nix # the kernel log kept through a reset (pstore): sos-crash-log

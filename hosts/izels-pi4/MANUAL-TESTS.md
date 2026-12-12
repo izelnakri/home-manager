@@ -9,9 +9,9 @@ isn't that, the "if not" column of README "Peripheral checklist" has the first c
 
 **Round 15** (2026-12-12): the Pi powered itself off from heat (no heatsink: 90 °C in a long
 build). Both disks written again: restart into either. Then:
-- `cat /sys/class/thermal/thermal_zone*/trip_point_*_temp` → 78000 (passive) and 90000; under a
+- `cat /sys/class/thermal/thermal_zone*/trip_point_*_temp` → 80000 (passive) and 90000; under a
   build (`nix build .#checks.aarch64-linux.sos-display-modes --rebuild`), the temperature holds
-  near 78–84 °C, `journalctl -u sos-thermal-builds` shows builds held to fewer cores past 86, and
+  near 80–84 °C, `journalctl -u sos-thermal-builds` shows builds held to fewer cores past 86, and
   typing in a terminal stays smooth. Best of all for speed: any fan or heatsink.
 - `hyprctl monitors`: HDMI and the DisplayLink screen each at their chosen mode
   (`sos-display-modes` in the journal says why: link and budget).
