@@ -210,7 +210,9 @@ sos_menu() {
       # The count, and a bar of it: what's left of it, green.
       a=$((left * 16 / total)); [ "$a" -le 16 ] || a=16
       printf -v z '%*s' "$a" ""; printf -v sp '%*s' $((16 - a)) ""
-      status="$f_green★$c_off starts in ${left}s  $f_green${z// /█}$f_muted${sp// /░}$c_off  ${f_muted}any key: wait$c_off"
+      status="$f_green★$c_off starts in ${left}s  $f_green${z// /█}$f_muted${sp// /░}$c_off"
+      t="★ starts in ${left}s  ................  any key: wait" # (its width, without the colours)
+      if [ "${#t}" -lt "$w" ]; then status+="  ${f_muted}any key: wait$c_off"; fi
     elif [ -n "$held" ]; then status="$f_orange${menu_hold_text:-Waiting.}$c_off"
     elif [ -n "$note" ]; then status="$f_orange$note$c_off"
     else status=""; fi
@@ -237,7 +239,7 @@ sos_menu() {
       [ -z "$chip" ] || tap 1 1 1 "$cols" filter
       # The rule: neon green, then purple, to the width.
       printf -v line '%*s' "$w" ""; line=${line// /━}
-      buf+="$f_green${line:0:12}$f_purple${line:12}$c_off"$'\e[K\n'
+      buf+="$f_green${line:0:12}$f_purple${line:12}━$c_off"$'\n'
       if [ "$sr" = 1 ]; then
         t="  / $query"; [ "$searching" = 0 ] || t="$t█"
         fm="$N of $n · Esc: clear"; [ "$N" -gt 0 ] || fm="nothing matches · Esc: clear"
@@ -250,9 +252,9 @@ sos_menu() {
         for ((j = 0; j < sb; j++)); do
           if [ "$top" -gt 0 ]; then
             lab=""; if [ "$j" = $((sb / 2)) ]; then lab="▲   $top more   ▲"; fi
-            padto "$lab" "$w" c; buf+="$c_btn$c_b$f_yellow$REPLY$c_off"
+            padto "$lab" "$w" c; buf+="$c_btn$c_b$f_yellow$REPLY"$'\e[K'"$c_off"$'\n'
+          else buf+=$'\e[K\n'
           fi
-          buf+=$'\e[K\n'
         done
         if [ "$top" -gt 0 ]; then tap "$row0" $((row0 + sb - 1)) 1 "$cols" pgup; fi
       fi
@@ -271,20 +273,20 @@ sos_menu() {
           bgc=$c_card fn=$f_bright fd=$f_cyan fm=$f_green
           if [ -n "${menu_why[$i]:-}" ]; then fn=$f_muted fd=$f_muted; fi
         fi
-        if [ "$padded" = 1 ]; then buf+="$bgc$sp$c_off"$'\e[K\n'; fi
+        if [ "$padded" = 1 ]; then buf+="$bgc$sp"$'\e[K'"$c_off"$'\n'; fi
         if [ "$center" = 1 ]; then
-          padto "$mk $((i + 1))  $nm" "$w" c; buf+="$bgc$fn$REPLY$c_off"$'\e[K\n'
-          if [ "$h" -ge 2 ]; then padto "$info" "$w" c; buf+="$bgc$fd$REPLY$c_off"$'\e[K\n'; fi
+          padto "$mk $((i + 1))  $nm" "$w" c; buf+="$bgc$fn$REPLY"$'\e[K'"$c_off"$'\n'
+          if [ "$h" -ge 2 ]; then padto "$info" "$w" c; buf+="$bgc$fd$REPLY"$'\e[K'"$c_off"$'\n'; fi
         else
           padto "$nm" $((w - ${#pre})); nm=$REPLY
-          if [ "$i" = "$sel" ]; then buf+="$bgc$fm $mk $num  $fn$nm$c_off"
-          else buf+="$bgc$fm $mk $f_yellow$num  $fn$nm$c_off"; fi
-          buf+=$'\e[K\n'
+          if [ "$i" = "$sel" ]; then buf+="$bgc$fm $mk $num  $fn$nm"
+          else buf+="$bgc$fm $mk $f_yellow$num  $fn$nm"; fi
+          buf+=$'\e[K'"$c_off"$'\n'
           if [ "$h" -ge 2 ]; then
-            printf -v t '%*s' "${#pre}" ""; padto "$t$info" "$w"; buf+="$bgc$fd$REPLY$c_off"$'\e[K\n'
+            printf -v t '%*s' "${#pre}" ""; padto "$t$info" "$w"; buf+="$bgc$fd$REPLY"$'\e[K'"$c_off"$'\n'
           fi
         fi
-        if [ "$padded" = 1 ]; then buf+="$bgc$sp$c_off"$'\e[K\n'; fi
+        if [ "$padded" = 1 ]; then buf+="$bgc$sp"$'\e[K'"$c_off"$'\n'; fi
         if [ "$spare" = 1 ] && { [ "$scroll" = 1 ] || [ "$q" -lt $((top + vis - 1)) ]; }; then buf+=$'\e[K\n'; fi
         # (its padding, details and spare row count as it)
         tap "$row0" $((row0 + h - 1)) 1 "$cols" "item:$i"
@@ -295,9 +297,9 @@ sos_menu() {
         for ((j = 0; j < sb; j++)); do
           if [ $((top + vis)) -lt "$N" ]; then
             lab=""; if [ "$j" = $((sb / 2)) ]; then lab="▼   $((N - top - vis)) more   ▼"; fi
-            padto "$lab" "$w" c; buf+="$c_btn$c_b$f_yellow$REPLY$c_off"
+            padto "$lab" "$w" c; buf+="$c_btn$c_b$f_yellow$REPLY"$'\e[K'"$c_off"$'\n'
+          else buf+=$'\e[K\n'
           fi
-          buf+=$'\e[K\n'
         done
         if [ $((top + vis)) -lt "$N" ]; then tap "$row0" $((row0 + sb - 1)) 1 "$cols" pgdn; fi
       fi
@@ -310,7 +312,7 @@ sos_menu() {
             [ "${bline[$i]}" = "$lines" ] || continue
             lab=${bl[$i]}; t=${lab%:*}; z=$((${#t} + 4)); xs+=("$i"); lw=$((lw + z))
           done
-          extra=$((w - 1 - lw - (${#xs[@]} - 1))) x=2
+          extra=$((cols - lw - (${#xs[@]} - 1))) x=1 # (was: extra=$((w - 1 - lw - (${#xs[@]} - 1))) x=2)
           for j in "${!xs[@]}"; do
             lab=${bl[${xs[$j]}]}; a=${lab##*:} t=${lab%:*}
             z=$((${#t} + 4))
