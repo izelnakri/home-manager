@@ -86,9 +86,13 @@ Back: Volume Down + Power, `fastboot flash boot_a` the main system's own image
 - Each boot that doesn't finish costs slot a a try; when they're gone ABL stays in fastboot
   ("slot-unbootable:a: yes"): `fastboot set_active a` (the same slot) refills them.
 - **Never flash a boot image whose ramdisk is over 23,388,667 bytes** (`maxRamdisk`,
-  `pkgs/fairphone-fp6/tools.nix`), not even once to try: after one, every *warm* boot fails,
-  even of good images, until a full power-off (hold Power until the screen goes dark, then start
-  it again). 2026-12-13: a hand-built 31 MB one, then the good 23 MB one failed until the morning.
+  `pkgs/fairphone-fp6/tools.nix`), nor one larger than `boot_a` (33,333,248 bytes: fastboot
+  writes it cut off, without an error), not even once to try. After one failed start every
+  NixOS image fails within ~9 s, even known-good ones, warm or after a power-off, **until stock
+  Android's boot.img has started once**: `make fp6-recover` (that, then the NixOS image).
+  2026-12-13: hand-built images too large, then one with an `etc/systemd/system` entry (it
+  replaced the initrd's link to its units: no units, so the initrd died); 7 failed starts
+  and two power-offs, then the stock boot.img once and the next image booted.
 
 **Never relock** on anything but the stock image just flashed: Fairphone warns that relocking on
 an older security patch can brick the phone. **Never switch slots** (`fastboot set_active`,

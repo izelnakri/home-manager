@@ -7,8 +7,10 @@ let
   dtb = "qcom/milos-fairphone-fp6.dtb";
   # The FP6's bootloader can't start a boot image whose ramdisk is larger than about this
   # (round 13b): a 27.1 MB one (and the known-good image padded to 27.7 MB) made Linux die
-  # within a second, ABL marked the slot unbootable, and every warm boot after that failed
-  # too until a full power-off. 23,388,667 bytes is the largest ramdisk proven to boot;
+  # within a second, ABL marked the slot unbootable, and every boot after that failed too,
+  # power-offs included, until stock Android's boot.img had started once (make fp6-recover;
+  # seen again 2026-12-13). 23,388,667 bytes is the largest ramdisk proven to boot;
+  # (Was: "every warm boot after that failed too until a full power-off": a power-off didn't help.)
   # nothing bigger is built or flashed (tests/fp6-boot.nix checks the refusal).
   maxRamdisk = 23388667;
   # (the ramdisk size in a header-2 image: bytes 16..19, little-endian)
