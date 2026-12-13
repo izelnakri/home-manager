@@ -84,6 +84,9 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
 13. **Suspend** (2026-12-13): unplugged, press the power button and leave it 10 min; it wakes on
    the power button, Wi-Fi back within seconds. `journalctl -k | grep "PM: suspend"` shows
    "entry (s2idle)" and an exit 10 min later (`-o short-precise`), not seconds.
+   **USB after the power fix:** unplugged, `cat /sys/devices/platform/soc@0/a600000.usb/power/runtime_status`
+   says suspended; plug the Pi's cable in: within ~10 s `ssh izelnakri@172.16.42.1` works (the
+   gadget comes back), and at the unlock screen after a restart with the cable in, port 2222.
 14. **Heat** (2026-12-13): during something heavy (a build: `nixos-rebuild build`), the phone gets
    warm but `journalctl -u sos-fp6-thermal` shows the fast cores stepping down from 85 °C (2.2,
    1.8, 1.4 GHz) and back below 75 °C; `cat /sys/class/thermal/thermal_zone*/temp` stays under
