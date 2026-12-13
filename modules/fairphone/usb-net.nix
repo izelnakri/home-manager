@@ -38,8 +38,12 @@
         echo "" > $g/UDC 2>/dev/null || true
         echo "nothing plugged in: the gadget waits (the USB controller may power down)"; exit 0
       fi
-      [ "$(cat $g/UDC)" = "$udc" ] || echo "$udc" > $g/UDC || true
-      dev=$(cat $g/functions/ncm.usb0/ifname)
+      # A partner with no USB host behind it (a wall charger) leaves the controller unbindable
+      # ("Device or resource busy") and no usb0: nothing to set up, not a failure (2026-12-13).
+      # Was: `[ "$(cat $g/UDC)" = "$udc" ] || echo "$udc" > $g/UDC || true`, then usb0 assumed.
+      [ "$(cat $g/UDC)" = "$udc" ] || echo "$udc" > $g/UDC 2>/dev/null || true
+      dev=$(cat $g/functions/ncm.usb0/ifname 2>/dev/null) || dev=""
+      [ -n "$dev" ] || { echo "the gadget isn't bound (a charger, no USB host?): nothing to set up"; exit 0; }
       ip link set "$dev" up
       ip addr replace 172.16.42.1/24 dev "$dev"
       # The computer's internet here, when this phone has none better (Wi-Fi 600, mobile data 700):
