@@ -206,6 +206,10 @@
   systemd.sleep.settings.Sleep.MemorySleepMode = "s2idle";
   programs.dconf.profiles.user.databases = [{
     settings."org/gnome/settings-daemon/plugins/power".sleep-inactive-ac-type = "nothing";
+    # Ask for the SIM's PIN (gnome-settings-daemon's wwan plugin, which Phosh runs): off by
+    # default, where GNOME's Settings app turns it on; without it a locked SIM just stayed locked,
+    # no prompt (2026-12-13).
+    settings."org/gnome/settings-daemon/plugins/wwan".unlock-sim = true;
     # Phosh's overview key (empty here): the two-finger swipe back from Waydroid or the dashboard
     # types it (modules/fairphone/gestures.nix). Round 13b.
     settings."org/gnome/shell/keybindings".toggle-overview = [ "<Super>s" ];
