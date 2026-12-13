@@ -46,14 +46,24 @@ in
       # provider database by the SIM's operator (NetworkManager's gsm.auto-config), so a Vodafone
       # TR SIM at home and any other SIM in any country need no setup. Roaming data off by default,
       # as Android does (no surprise bills abroad): calls and SMS roam regardless. Abroad, Phosh's
-      # Settings > Mobile Network > Roaming, or `nmcli connection modify mobile gsm.home-only no`
-      # (until the next switch or boot, which puts the default back). Phosh's mobile-data toggle
-      # turns this connection on and off.
-      networking.networkmanager.ensureProfiles.profiles.mobile = {
-        connection = { id = "mobile"; type = "gsm"; autoconnect = true; };
-        gsm = { auto-config = true; home-only = true; };
-        ipv4.method = "auto";
-        ipv6 = { method = "auto"; addr-gen-mode = "stable-privacy"; };
+      # Settings > Mobile Network > Roaming, or `nmcli connection modify mobile gsm.home-only no`.
+      # Made once, when there's no mobile connection yet: after that it's yours (Settings, nmcli),
+      # kept across switches and boots; delete it to get these defaults back. (Was
+      # networking.networkmanager.ensureProfiles, which rewrote it at every switch: a roaming
+      # switch flipped in Settings went back.)
+      systemd.services.sos-fp6-mobile-connection = {
+        description = "Mobile data: a default connection, once";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "NetworkManager.service" ];
+        requires = [ "NetworkManager.service" ];
+        path = [ config.networking.networkmanager.package pkgs.gnugrep ];
+        serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+        script = ''
+          if nmcli -t -f TYPE connection show | grep -qx gsm; then echo "a mobile connection exists: kept as it is"; exit 0; fi
+          nmcli connection add type gsm con-name mobile ifname "*" connection.autoconnect yes \
+            gsm.auto-config yes gsm.home-only yes ipv4.method auto ipv6.method auto ipv6.addr-gen-mode stable-privacy
+          echo "made the default mobile connection (APN by the SIM's operator, no data roaming)"
+        '';
       };
     }
     # The phone's own modem (not in the VM test, which has none).
