@@ -1,0 +1,17 @@
+qmicli-pdc: don't g_free() the contents of a mapped file
+
+load_config_file_from_string() freed the pointer g_mapped_file_get_contents()
+returned: memory the GMappedFile owns (mmap), not a heap block. Every
+`qmicli --pdc-load-config` died with SIGSEGV in free() (libqmi 1.38.0, the
+Fairphone 6, 2026-12-13). The mapped file is unreffed by its own g_autoptr.
+
+--- a/src/qmicli/qmicli-pdc.c
++++ b/src/qmicli/qmicli-pdc.c
+@@ -1127,7 +1127,6 @@
+     hash_size = g_checksum_type_get_length (G_CHECKSUM_SHA1);
+     checksum = g_checksum_new (G_CHECKSUM_SHA1);
+     g_checksum_update (checksum, file_contents, file_size);
+-    g_free (file_contents);
+ 
+     data = g_slice_new (LoadConfigFileData);
+     data->mapped_file = g_mapped_file_ref (mapped_file);

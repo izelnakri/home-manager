@@ -191,6 +191,28 @@ in
       networking.modemmanager.package = pkgs.modemmanager.overrideAttrs (o: {
         patches = (o.patches or [ ]) ++ [ ./modemmanager-netlink-uaf.patch ];
       });
+      # The modem's carrier profile for the SIM (fp6-carrier.py, fp6-carriers.conf): VoLTE, the
+      # operator's APNs and network policy; ROW for operators without one. And every network type
+      # and band on. In the background: the SIM's operator is readable only after its PIN.
+      systemd.services.sos-fp6-carrier = {
+        description = "The modem's carrier profile for the SIM, and its radio settings";
+        after = [ "ModemManager.service" "sos-fp6-modem-fw.service" "sos-fp6-imei.service" ];
+        wants = [ "ModemManager.service" ];
+        wantedBy = [ "multi-user.target" ];
+        environment = {
+          # qmicli with --pdc-load-config fixed (it crashed on every load); only for this service.
+          SOS_QMICLI = "${pkgs.libqmi.overrideAttrs (o: {
+            patches = (o.patches or [ ]) ++ [ ./libqmi-pdc-load-config-free.patch ];
+            doCheck = false;
+          })}/bin/qmicli";
+          SOS_MMCLI = "${config.networking.modemmanager.package}/bin/mmcli";
+          SOS_CARRIERS = "${./fp6-carriers.conf}";
+        };
+        serviceConfig = {
+          Type = "exec";
+          ExecStart = "${pkgs.python3Minimal}/bin/python3 -I ${./fp6-carrier.py}";
+        };
+      };
       systemd.services.ModemManager = {
         after = [ "rmtfs.service" "sos-fp6-uim.service" "sos-fp6-imei.service" ];
         wants = [ "rmtfs.service" "sos-fp6-uim.service" "sos-fp6-imei.service" ];

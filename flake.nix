@@ -192,6 +192,7 @@
       #   sos-keypad        the touch password keypad alone in a terminal: keys, taps, layers, bounce, show (seconds)
       #   fp6-boot          the Fairphone 6's boot image and its flash guard, on stand-ins (no phone, no VM)
       #   fp6-imei          the IMEIs from traceability into the modem: parsing and NV 550 encoding (seconds, no VM)
+      #   fp6-carrier       the carrier-profile table and choice (the SIM's operator -> its MCFG, else ROW): seconds
       #   fp6-firmware      the Fairphone 6+ firmware is where its kernel asks for it (device tree, GPU driver): seconds
       #   pi4-host          the real host config (what `nixos-rebuild switch --flake .#izels-pi4`
       #                     deploys) in a VM, only the Pi platform swapped: run it before switching
@@ -218,6 +219,7 @@
         sos-headset = import ./tests/sos-headset.nix { inherit pkgs; };
         fp6-boot = import ./tests/fp6-boot.nix { inherit pkgs; };
         fp6-imei = import ./tests/fp6-imei.nix { inherit pkgs; };
+        fp6-carrier = import ./tests/fp6-carrier.nix { inherit pkgs; };
         sos-menu = import ./tests/sos-menu.nix { inherit pkgs; };
         sos-keypad = import ./tests/sos-keypad.nix { inherit pkgs; };
         pi4-host = import ./tests/pi4-host.nix { inherit pkgs inputs pi4Modules pi4FullModule overlay-unstable; };
