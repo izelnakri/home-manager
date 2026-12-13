@@ -71,20 +71,26 @@ in
         path = [ pkgs.libqmi pkgs.gawk pkgs.coreutils pkgs.gnugrep ];
         serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
         script = ''
-          # The modem answers QMI once it's up (rmtfs -s starts it): wait up to a minute.
-          for _ in $(seq 30); do
-            status=$(qmicli -d qrtr://0 --uim-get-card-status 2>/dev/null) && break
-            sleep 2
-          done
-          [ -n "''${status:-}" ] || { echo "the modem doesn't answer (no QMI): nothing to do"; exit 0; }
-          if grep -q "Primary GW:   slot" <<<"$status"; then echo "the SIM's session is already open"; exit 0; fi
           # slot,aid of the first USIM application on a present card.
-          pick=$(awk '
+          pick() { awk '
             /^Slot \[[0-9]+\]:/ { gsub(/[^0-9]/, "", $2); slot = $2; present = 0 }
             /Card state: .present./ { present = 1 }
             /Application type: .*usim/ { usim = present }
-            /Application ID:/ { getline; if (usim) { gsub(/[ \t]/, ""); print slot "," $0; exit } }' <<<"$status")
-          [ -n "$pick" ] || { echo "no USIM on a present card (no SIM?)"; exit 0; }
+            /Application ID:/ { getline; if (usim) { gsub(/[ \t]/, ""); print slot "," $0; exit } }' <<<"$status"; }
+          # Until the card lists its USIM, up to a minute: the modem answers QMI once it's up (rmtfs
+          # -s starts it), but the card a moment later still has no applications (2026-12-13: run
+          # 2.5 s after the modem came up, "no USIM on a present card" with the SIM in, and no
+          # modem in ModemManager). Was: the first answer decided.
+          status=""; p=""
+          for _ in $(seq 30); do
+            status=$(qmicli -d qrtr://0 --uim-get-card-status 2>/dev/null) || status=""
+            if grep -q "Primary GW:   slot" <<<"$status"; then echo "the SIM's session is already open"; exit 0; fi
+            p=$(pick); [ -z "$p" ] || break
+            sleep 2
+          done
+          [ -n "$status" ] || { echo "the modem doesn't answer (no QMI): nothing to do"; exit 0; }
+          [ -n "$p" ] || { echo "no USIM on a present card after a minute (no SIM?)"; exit 0; }
+          pick=$p
           qmicli -d qrtr://0 --uim-change-provisioning-session="slot=''${pick%%,*},activate=yes,session-type=primary-gw-provisioning,aid=''${pick#*,}"
           echo "the SIM's session: slot ''${pick%%,*}"
         '';

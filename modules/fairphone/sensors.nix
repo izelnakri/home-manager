@@ -71,6 +71,11 @@ in
   services.udev.extraRules = ''
     KERNEL=="fastrpc-adsp", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hexagonrpcd-root.service hexagonrpcd-sensors.service"
     SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-light ssc-proximity ssc-compass"
+    # The accelerometer sits upside down in the phone: without this, held upright it read
+    # "bottom-up" and Phosh turned the screen over. Measured by hand (2026-12-13): upright,
+    # every 90° turn of the matrix tried, only this one read "normal"; in landscape, the top to the
+    # left, it read "right-up" (the mirrored one: "left-up", wrong).
+    SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp", ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"
   '';
   systemd.services.hexagonrpcd-root = {
     description = "The ADSP's root process domain (hexagonrpcd, FastRPC): its files, as the sensors one";
