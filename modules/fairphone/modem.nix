@@ -185,11 +185,19 @@ in
           PrivateTmp = true;
         };
       };
-      # ModemManager 1.24.2 crashed (SIGSEGV, a use-after-free in mm-netlink.c) as every mobile data
-      # connection started, right after the first registration (2026-12-13). Only the daemon is
-      # patched: NetworkManager, Calls and Phosh keep nixpkgs' libmm-glib (the bug isn't there).
+      # ModemManager 1.24.2 (the latest release, 2025-07) crashed (SIGSEGV, a use-after-free in
+      # mm-netlink.c) as every mobile data connection started (2026-12-13): fixed upstream after
+      # 1.24.2, commit 9317cbc4 (2026-10-04), here verbatim; drop it with the next release. Only the
+      # daemon is patched: NetworkManager, Calls and Phosh keep nixpkgs' libmm-glib.
+      # (Was: our own patch of the same fix, plus NLMSG_DATA (hdr) for NLMSG_DATA (buf), still in
+      # upstream main: it matters only with several replies in one read, not what crashed.)
       networking.modemmanager.package = pkgs.modemmanager.overrideAttrs (o: {
-        patches = (o.patches or [ ]) ++ [ ./modemmanager-netlink-uaf.patch ];
+        patches = (o.patches or [ ]) ++ [
+          ./modemmanager-netlink-uaf.patch
+          # It aborted at every incoming call: a QMI call state it doesn't map (2026-12-13).
+          # Not fixed upstream (main still asserts): ours, to send upstream.
+          ./modemmanager-voice-unknown-state.patch
+        ];
       });
       # The modem's carrier profile for the SIM (fp6-carrier.py, fp6-carriers.conf): VoLTE, the
       # operator's APNs and network policy; ROW for operators without one. And every network type
@@ -200,7 +208,8 @@ in
         wants = [ "ModemManager.service" ];
         wantedBy = [ "multi-user.target" ];
         environment = {
-          # qmicli with --pdc-load-config fixed (it crashed on every load); only for this service.
+          # qmicli with --pdc-load-config fixed (it crashed on every load; libqmi 1.38.0, the latest
+          # release, and main still free the mapped file); only for this service.
           SOS_QMICLI = "${pkgs.libqmi.overrideAttrs (o: {
             patches = (o.patches or [ ]) ++ [ ./libqmi-pdc-load-config-free.patch ];
             doCheck = false;

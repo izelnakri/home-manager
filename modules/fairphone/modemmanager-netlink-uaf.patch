@@ -1,30 +1,41 @@
-mm-netlink: don't call the completion function of a freed transaction
+From 9317cbc4702c7d6283e42a498cd9812e19eeccf3 Mon Sep 17 00:00:00 2001
+From: Dan Williams <dan@ioncontrol.co>
+Date: Sun, 4 Oct 2026 23:03:32 -0500
+Subject: [PATCH] netlink: fix use-after-free calling completion_fn on
+ transaction completion
 
-transaction_complete() removed the transaction from self->transactions, whose
-value destroy function (transaction_free) frees it, then called
-tr->completion_fn through the freed pointer. Every netlink reply that
-completes a transaction (RTM_NEWLINK for get_hwaddr, the ack of setlink) took
-that path; on the Fairphone 6 (qcom-soc, IPA, MM 1.24.2) it jumped to 0x30
-and ModemManager died with SIGSEGV as each mobile data connection started
-(2026-12-13). Also read the error from the message's own header, not the
-buffer's start.
+'tr' is freed when removed from the hash table so we must cache any of its
+member values that we need after removal.
 
+Re-implementation of https://gitlab.freedesktop.org/mobile-broadband/ModemManager/-/merge_requests/1442
+
+Signed-off-by: Dan Williams <dan@ioncontrol.co>
+---
+ src/mm-netlink.c | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/src/mm-netlink.c b/src/mm-netlink.c
+index a71b699ff..004b4d4f0 100644
 --- a/src/mm-netlink.c
 +++ b/src/mm-netlink.c
-@@ -229,9 +229,12 @@
+@@ -227,11 +227,14 @@ transaction_complete (Transaction     *tr,
+                       struct nlmsghdr *hdr,
+                       gint             saved_errno)
  {
-     GTask *task;
-     guint32 sequence_id;
-+    MsgFunc completion_fn;
+-    GTask *task;
+-    guint32 sequence_id;
++    GTask   *task;
++    guint32  sequence_id;
++    MsgFunc  completion_fn;
  
++    /* tr is freed by hashtable remove; cache values we need after */
      task = g_steal_pointer (&tr->completion_task);
      sequence_id = tr->sequence_id;
-+    /* Read before the removal: the table frees the transaction (transaction_free) */
 +    completion_fn = tr->completion_fn;
  
      g_hash_table_remove (tr->self->transactions,
                           GUINT_TO_POINTER (tr->sequence_id));
-@@ -239,7 +242,7 @@
+@@ -239,7 +242,7 @@ transaction_complete (Transaction     *tr,
      if (!saved_errno) {
          GError *error = NULL;
  
@@ -33,12 +44,6 @@ buffer's start.
              g_task_return_error (task, error);
      } else {
          g_task_return_new_error (task, G_IO_ERROR, g_io_error_from_errno (saved_errno),
-@@ -522,7 +525,7 @@
- 
-         switch (hdr->nlmsg_type) {
-         case NLMSG_ERROR:
--            err = NLMSG_DATA (buf);
-+            err = NLMSG_DATA (hdr);
-             nlerr = err->error;
-             break;
-         case RTM_NEWLINK:
+-- 
+GitLab
+
