@@ -163,6 +163,13 @@ pkgs.testers.runNixOSTest {
         assert "failed to start twice" in out and "Starting 00000000000000000000000000000001-nixos-system-fake-1" in out, out
         machine.succeed(key + "mount -o subvol=@nix /dev/mapper/fp6-ufs /t && test $(readlink /t/var/nix/profiles/system) = system-1-link" + done)
         machine.succeed(at + f"grep -qx {g2} /t/var/lib/sos-boot/rolled-back" + done)
+        # After a factory image userdata holds no LUKS (Android's data): the password is checked
+        # against the card's, whose system starts (here the same disk stands in for the card; the
+        # VM's own root disk, not encrypted, for the wiped userdata).
+        out = machine.succeed(f"echo '{pw}' | SOS_UNLOCK_DRY=1 SOS_UNLOCK_UFS=/dev/vda SOS_UNLOCK_SD=/dev/disk/by-partlabel/userdata sos-fp6-unlock 2>&1")
+        assert "microSD card" in out and "Wrong password" not in out, out
+        out = machine.fail(f"printf 'wrong\\n' | SOS_UNLOCK_DRY=1 SOS_UNLOCK_UFS=/dev/vda SOS_UNLOCK_SD=/dev/disk/by-partlabel/userdata sos-fp6-unlock 2>&1")
+        assert "Wrong password (1 of 6)" in out, out
 
     with subtest("sos-fp6-mark-good: only the active slot's 'successful' bit, nothing else"):
         # The phone's own bits (round 13): boot_a active, priority 3, retries 6, not successful;

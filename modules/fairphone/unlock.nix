@@ -57,8 +57,11 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
       if [ -n "$addr" ]; then notes+=("Wi-Fi''${ssid:+ $ssid}: ssh -p 2222 unlock@$addr")
       else notes+=("Wi-Fi: not connected (the networks saved on the phone come here after its first start)"); fi
       if ip route show default 2>/dev/null | grep -q .; then notes+=("Online"); else notes+=("Offline"); fi
-      first=$ufs; [ -b "$first" ] || first=$sd
-      [ -b "$first" ] || { echo "  No encrypted system on this phone ($ufs, $sd)."; sleep 30; exit 1; }
+      # The password is checked against the first of them that is encrypted: after a factory image
+      # userdata exists but holds Android's data (or nothing), and the card's system starts.
+      # (Was: first=$ufs; [ -b "$first" ] || first=$sd: every password "wrong" with UFS wiped.)
+      first=$ufs; cryptsetup isLuks "$first" 2>/dev/null || first=$sd
+      cryptsetup isLuks "$first" 2>/dev/null || { echo "  No encrypted system on this phone ($ufs, $sd)."; sleep 30; exit 1; }
       keypad_status="" pw=""
       for try in 1 2 3 4 5 6; do
         if [ -t 0 ] && [ -t 1 ]; then
@@ -109,7 +112,7 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
 
       # The phone's system (UFS), open; the card's, peeked at (read-only) for its generations.
       have_ufs=""; have_sd=""
-      if [ -b "$ufs" ] && open "$ufs" fp6-ufs; then mountroot fp6-ufs "$mnt"; have_ufs=1; fi
+      if cryptsetup isLuks "$ufs" 2>/dev/null && open "$ufs" fp6-ufs; then mountroot fp6-ufs "$mnt"; have_ufs=1; fi
       if [ -b "$sd" ] && open "$sd" fp6-sd-peek --readonly 2>/dev/null; then
         if mountroot fp6-sd-peek "$peek" ro 2>/dev/null; then have_sd=1; else umount -R "$peek" 2>/dev/null || true; fi
       fi
