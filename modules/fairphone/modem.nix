@@ -80,8 +80,70 @@ in
         # the factory copy can't change, whatever the modem asks. Backup of all four from before:
         # /var/lib/sos-modem-backup/2026-12-13 (root only, never off the phone: it holds the IMEI).
         # Was: rmtfs -r -P -s (-r: writes kept in a RAM shadow, never on the partitions).
+        after = [ "sos-fp6-modem-fw.service" "sos-fp6-modemst-reset.service" ];
+        wants = [ "sos-fp6-modem-fw.service" "sos-fp6-modemst-reset.service" ];
         serviceConfig.ExecStartPre = [ "${pkgs.util-linux}/bin/blockdev --setro /dev/disk/by-partlabel/fsg" ];
         serviceConfig.ExecStart = [ "" "${pkgs.rmtfs}/bin/rmtfs -P -s" ];
+      };
+      # The modem's firmware from the phone's own modem_a, not ours: FairBlobs' modem is
+      # MPSS.DE.3.1.4-00683, the phone's (Fairphone's factory image, Oct 2026) MPSS.DE.3.1.4.c4-00209,
+      # the build its factory copy of the modem's file system (fsg) is from. With ours the modem
+      # rebuilt its file system without the IMEI (2026-12-13). The partition read-only, its modem
+      # files over ours in the firmware directory (a bind mount of a copy of that directory: every
+      # other file the same). No modem.mdt there (another phone): ours, as before.
+      systemd.services.sos-fp6-modem-fw = {
+        description = "The modem's firmware from the phone's own modem_a partition";
+        before = [ "rmtfs.service" ];
+        wantedBy = [ "multi-user.target" ];
+        path = [ pkgs.util-linux pkgs.coreutils pkgs.gnugrep ];
+        serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+        script = ''
+          m=/run/sos-modem-a
+          mkdir -p $m
+          mountpoint -q $m || mount -o ro /dev/disk/by-partlabel/modem_a $m
+          [ -e $m/image/modem.mdt ] || { echo "no modem.mdt on modem_a: our modem firmware stays"; exit 0; }
+          d=$(readlink -f "$(cat /sys/module/firmware_class/parameters/path)/qcom/milos/fairphone/fp6")
+          if mountpoint -q "$d"; then echo "already in place"; exit 0; fi
+          o=/run/sos-fw-fp6; rm -rf $o; mkdir -p $o
+          for f in "$d"/*; do ln -s "$(readlink -f "$f")" $o/; done
+          rm -f $o/modem.mbn.zst $o/modemr.jsn.zst $o/modem_pr
+          for f in $m/image/modem.mdt $m/image/modem.b* $m/image/modemr.jsn $m/image/modem_pr; do ln -s "$f" $o/; done
+          ln -s modem.mdt $o/modem.mbn # (the loader takes the segments' names from it: modem.b00, ...)
+          mount --bind $o "$d"
+          # The kernel started the modem at boot, from ours: once more, from modem_a's, before rmtfs
+          # serves its file system. Only the remoteproc named "modem" (never the ADSP's).
+          for r in /sys/class/remoteproc/remoteproc*; do
+            [ "$(cat $r/name)" = modem ] || continue
+            [ "$(cat $r/state)" = running ] && echo stop > $r/state
+            echo start > $r/state
+          done
+          echo "the modem's firmware: modem_a's ($(grep -aoE "MPSS\.[A-Z]+\.[0-9.a-z]+-[0-9]+" $m/image/modem.b0* | head -1 | cut -d: -f2))"
+        '';
+      };
+      # Once, when asked for (/var/lib/sos-modem-backup/reset-modemst): modemst1/2 back to the
+      # backup's state (as Fairphone's script leaves them: empty), before the modem starts, so it
+      # rebuilds its file system from fsg as on Android's first boot.
+      systemd.services.sos-fp6-modemst-reset = {
+        description = "The modem's file system back to the backup (once, when asked)";
+        before = [ "rmtfs.service" "sos-fp6-modem-fw.service" ];
+        wantedBy = [ "multi-user.target" ];
+        unitConfig.ConditionPathExists = "/var/lib/sos-modem-backup/reset-modemst";
+        path = [ pkgs.coreutils ];
+        serviceConfig.Type = "oneshot";
+        script = ''
+          b=$(cat /var/lib/sos-modem-backup/reset-modemst)
+          n=/var/lib/sos-modem-backup/before-reset-$(date +%F-%H%M%S); mkdir -m 700 $n
+          for p in modemst1 modemst2 fsc; do dd if=/dev/disk/by-partlabel/$p of=$n/$p.img bs=1M status=none; done
+          chmod 400 $n/*; echo "the state before: $n"
+          for p in modemst1 modemst2; do
+            [ -s "$b/$p.img" ] || { echo "no $b/$p.img: nothing done"; exit 1; }
+          done
+          for p in modemst1 modemst2; do
+            dd if="$b/$p.img" of=/dev/disk/by-partlabel/$p bs=1M conv=fsync status=none
+            [ "$(sha256sum < "$b/$p.img")" = "$(sha256sum < /dev/disk/by-partlabel/$p)" ] && echo "$p: back to the backup" || { echo "$p: MISMATCH"; exit 1; }
+          done
+          rm /var/lib/sos-modem-backup/reset-modemst
+        '';
       };
       # ModemManager after the modem's storage is served (it probes the QRTR modem at start),
       # and after the SIM's session is set up (below).
