@@ -35,7 +35,7 @@ have no sound. This repo now builds that kernel and its firmware for NixOS:
   `--slot=other`. postmarketOS's wiki says it bricks the FP6, and only Fairphone's repair centre
   recovers it (EDL). Nothing in this repo does it. The install writes only the *running* slot's
   `boot`, and only after checking its size and that it holds a boot image (`ANDROID!`).
-- Never flash `modem`, `persist`, `fsg`, `modemst*` (IMEI, calibration), `xbl*`, `abl*`, `tz*`.
+- Never flash `modem`, `persist`, `fsg`, `modemst*` (calibration), `traceability` (the IMEIs), `xbl*`, `abl*`, `tz*`.
 - Never relock the bootloader on anything but Fairphone's stock image.
 
 ## Step 1: on stock Android, no unlocking (today)
@@ -63,13 +63,17 @@ Done on the Fairphone 6+ on 2026-12-10 (Android 17, FP6.QREL.17.43.0). What it t
 5. In fastboot again: `fastboot flashing unlock_critical`, confirmed the same way. **Wipes again.**
    Needed for the factory image to restore every partition (its script refuses otherwise).
 
-**After Fairphone's factory script, boot Android once (to its setup screen) before anything
-else.** The script erases `modemst1`/`modemst2` (the modem's file system, with the IMEI) and
-leaves it to Android's first boot to rebuild them. On 2026-12-10 the script ran and NixOS went on
-without that boot: the modem came up with IMEI "unknown" and every network refused the phone
-("illegal ME"); our modem rebuilt its storage from `fsg` but not the IMEI (ROADMAP row 12).
+**The IMEI comes from `traceability`, at every boot** (found 2026-12-13): the modem keeps no IMEI
+of its own. Android's vendor daemon `tctd` reads both from the factory `traceability` partition
+and writes them into the modem at each start (Fairphone's QMI service 0x2ff); NixOS's
+`sos-fp6-imei` does the same (`modules/fairphone/fp6-imei.py`). Without it the modem reports none
+and networks refuse the phone ("illegal ME"). Check: `systemctl status sos-fp6-imei` ("SIM slot 1:
+written") and `mmcli -m any` (an IMEI line; never paste the number anywhere).
+(Was: "After Fairphone's factory script, boot Android once before anything else: the script
+erases `modemst1/2`, with the IMEI". Wrong: an Android boot made Android show the IMEI, but NixOS
+still had none afterwards, because it is written again at every boot and never stored.)
 
-**Booting Android once later, keeping NixOS** (done 2026-12-13, for the IMEI): Fairphone's
+**Booting Android once later, keeping NixOS** (done 2026-12-13, chasing the IMEI; not needed for it): Fairphone's
 script with `DATA_WIPE="false"` (the zip verified, then every image against its `SHA256SUMS`;
 `super.img` unpacked sparse, `dd conv=sparse`, 7 GB in about 6). It rewrites both slots' firmware,
 `boot`, `vendor_boot`, `dtbo`, `vbmeta` and `super` (the unlock system: gone), erases `modemst1/2`,

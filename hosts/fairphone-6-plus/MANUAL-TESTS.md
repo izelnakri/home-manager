@@ -138,6 +138,9 @@ audio, the main camera, sensors, GPS, NFC. **Yours: the SIM's PIN** (below).
 
 **Phone**
 - [ ] With the SIM in: `mmcli -m any` shows the SIM, your operator, signal.
+- [ ] The IMEI: `systemctl status sos-fp6-imei` says "SIM slot 1: written", and `mmcli -m any`
+      has an `imei` line (check it's there; don't copy the number anywhere).
+- [ ] Enter the SIM PIN when Phosh asks: `mmcli -m any` goes to "registered", an operator name.
 - [ ] Settings › Mobile Network: data on, Wi-Fi off, a web page loads in Web.
 - [ ] Chatty: send an SMS to yourself, receive one. (`mmcli -m any --messaging-list-sms` too.)
 - [ ] Calls: a call connects (no sound yet: the speaker and mics are "known" upstream; note if it
