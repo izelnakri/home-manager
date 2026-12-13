@@ -30,7 +30,15 @@
       fi
       udc=$(ls /sys/class/udc | head -1)
       [ -n "$udc" ] || { echo "no USB device controller (the port is a host now?)"; exit 0; }
-      echo "$udc" > $g/UDC || true
+      # Only while something is plugged in (a Type-C partner; udev below re-runs this on plug-in
+      # and detaches on unplug): bound, the controller never powers down, and kept the SoC's CX
+      # rail at its 256 vote asleep: 79 mA suspended against 53 with it off (2026-12-13). With no
+      # Type-C reporting at all (no port), bound always, as before. Was: always `echo "$udc" > UDC`.
+      if ls -d /sys/class/typec/port* >/dev/null 2>&1 && ! ls -d /sys/class/typec/port*-partner >/dev/null 2>&1; then
+        echo "" > $g/UDC 2>/dev/null || true
+        echo "nothing plugged in: the gadget waits (the USB controller may power down)"; exit 0
+      fi
+      [ "$(cat $g/UDC)" = "$udc" ] || echo "$udc" > $g/UDC || true
       dev=$(cat $g/functions/ncm.usb0/ifname)
       ip link set "$dev" up
       ip addr replace 172.16.42.1/24 dev "$dev"
@@ -40,6 +48,20 @@
       ip route replace default via 172.16.42.2 dev "$dev" metric 900
     '';
   };
+  # The USB controller may power down when idle: DWC3 leaves runtime PM off ("on") for userspace
+  # to allow (Android does), and the plug-in and unplug of a Type-C partner attach and detach the
+  # gadget above (the UCSI firmware keeps the role at "device" after an unplug, so nothing else
+  # tells the controller). Re-run on plug-in, not just bound: binding makes usb0 anew, without
+  # its address.
+  services.udev.extraRules = let
+    detach = pkgs.writeShellScript "sos-usb-detach" ''
+      echo "" > /sys/kernel/config/usb_gadget/sos/UDC 2>/dev/null; true
+    '';
+  in ''
+    ACTION=="add", SUBSYSTEM=="platform", DRIVER=="dwc3-qcom", ATTR{power/control}="auto"
+    ACTION=="add", SUBSYSTEM=="typec", KERNEL=="port[0-9]*-partner", RUN+="${pkgs.systemd}/bin/systemctl --no-block restart sos-fp6-usb-net.service"
+    ACTION=="remove", SUBSYSTEM=="typec", KERNEL=="port[0-9]*-partner", RUN+="${detach}"
+  '';
   # Awake while a computer holds the cable's data link (the gadget "configured"): deploys, SSH and
   # fastboot work without waking the phone by hand (round 13: it slept on battery mid-session;
   # the Pi's USB-A port doesn't charge it, so it counted as on battery). Unplugged, or on a
