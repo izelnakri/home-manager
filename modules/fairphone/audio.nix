@@ -48,8 +48,12 @@ in {
         # capture side found the canceller's own source (the default now) and recorded silence
         # (-70 dBFS while talking, "target not found"; 2026-12-13). Was: { "node.passive" = true; }.
         # The microphone side in mono (one microphone; half the work), the speaker side stereo.
-        "capture.props" = { "node.passive" = true; "target.object" = "alsa_input.platform-sound.HiFi__Mic__source"; "audio.position" = [ "MONO" ]; };
-        "playback.props" = { "node.passive" = true; "target.object" = "alsa_output.platform-sound.HiFi__Speaker__sink"; };
+        # By the names below, which stay the same in a call (UCM's Voice Call verb: the earpiece
+        # or the top speaker): by the profile's own names the canceller lost both devices when a
+        # call switched the profile. Was "alsa_input.platform-sound.HiFi__Mic__source" and
+        # "alsa_output.platform-sound.HiFi__Speaker__sink".
+        "capture.props" = { "node.passive" = true; "target.object" = "sos-fp6-mic"; "audio.position" = [ "MONO" ]; };
+        "playback.props" = { "node.passive" = true; "target.object" = "sos-fp6-speaker"; };
         "source.props" = {
           "node.name" = "sos-echo-cancel-source";
           "node.description" = "Microphone (echo and noise cancelled)";
@@ -64,6 +68,15 @@ in {
       };
     }];
   };
+
+  # One name for the card's output and one for its input, whichever profile is on (HiFi; Voice
+  # Call's earpiece or speakerphone, which callaudiod switches to when a call starts and back after
+  # it): a profile has one of each, so the names never meet. Their descriptions stay UCM's
+  # ("Earpiece (top speaker)", ...), so the settings show which one plays.
+  services.pipewire.wireplumber.extraConfig."60-sos-fp6-names"."monitor.alsa.rules" = [
+    { matches = [{ "node.name" = "~alsa_output.platform-sound.*"; }]; actions.update-props."node.name" = "sos-fp6-speaker"; }
+    { matches = [{ "node.name" = "~alsa_input.platform-sound.*"; }]; actions.update-props."node.name" = "sos-fp6-mic"; }
+  ];
 
   # The capture device opens in stereo only (hw:0,1): the microphone on the left channel, the
   # right one digital silence. So a mono recording of the raw microphone (PipeWire averages the

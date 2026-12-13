@@ -2,7 +2,10 @@
 # imsd-ofonod, imsd-media, ims-pdn-up.sh, ModemManager. No modem in a VM, so it checks everything
 # around the call:
 #  - imsd-media's self-test (RTP payload round trips, the AMR codecs loaded: their rpath);
-#  - the setuid sudo on imsd's PATH (imsd-media runs pw-record/pw-play with `sudo -u`);
+#  - a call's audio settings: the microphone unboosted (GAIN=1.0: imsd's own 10 clipped every
+#    word), the downlink's PLAY_GAIN, through the echo canceller's nodes by name; the screen-wake
+#    user service for incoming calls. (Was: the setuid sudo on imsd's PATH, for imsd-media's
+#    `sudo -u`, which it no longer uses.)
 #  - imsd-ofonod owns org.ofono on the system bus, and an ordinary user (GNOME Calls) reaches it:
 #    oFono's Manager.GetModems answers; an ordinary user can't take the name;
 #  - imsd's bring-up (ims-pdn-up.sh, store paths substituted) runs and finds no modem;
@@ -42,10 +45,16 @@ pkgs.testers.runNixOSTest {
     with subtest("imsd-media: its self-test, codecs loaded"):
         imsd.succeed("imsd-media --selftest")
 
-    with subtest("imsd: a call's audio helpers can run as the seat's user (sudo -u on its PATH)"):
-        path = imsd.succeed("systemctl show -p Environment imsd | grep -o 'PATH=[^ ]*'").strip()[5:]
-        imsd.succeed(f"PATH={path} sh -c 'command -v sudo' | grep -x /run/wrappers/bin/sudo")
-        imsd.succeed(f"PATH={path} sudo -u alice true")
+    # Was (imsd-media ran its helpers with `sudo -u`; it drops to the user itself now):
+    #   with subtest("imsd: a call's audio helpers can run as the seat's user (sudo -u on its PATH)"):
+    #       path = imsd.succeed("systemctl show -p Environment imsd | grep -o 'PATH=[^ ]*'").strip()[5:]
+    #       imsd.succeed(f"PATH={path} sh -c 'command -v sudo' | grep -x /run/wrappers/bin/sudo")
+    #       imsd.succeed(f"PATH={path} sudo -u alice true")
+    with subtest("imsd: a call's audio unboosted, through the echo canceller; the screen wakes"):
+        env = imsd.succeed("systemctl show -P Environment imsd").split()
+        for want in ["GAIN=1.0", "PLAY_GAIN=1.8", "PW_PLAY_TARGET=sos-echo-cancel-sink", "PW_RECORD_TARGET=sos-echo-cancel-source"]:
+            assert want in env, (want, env)
+        imsd.succeed("test -e /etc/systemd/user/sos-fp6-call-wake.service")
 
     with subtest("imsd-ofonod owns org.ofono; a user reaches it, can't own it"):
         imsd.wait_for_unit("imsd-ofonod.service")

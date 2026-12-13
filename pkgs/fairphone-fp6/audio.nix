@@ -48,6 +48,11 @@
       rev = "b57f2a06ac700bf574fc92909abe04fcf18bb537"; # fp6: "ucm2: Qualcomm: add Fairphone (Gen. 6) (milos) profile"
       hash = "sha256-S04ExvnxMSOYDcXYIuOe1y8L/U9jzMEQp1jPrJIIago=";
     };
+    # A Voice Call verb: calls on the top speaker (earpiece: the amplifier's receiver profile;
+    # speakerphone: its voice profile), the bottom one beside the microphone off: 17-27 dB less of
+    # the far end's voice at the microphone, which the echo canceller then no longer answers by
+    # muting the near end (2026-12-14). For upstream: hosts/fairphone-6-plus/UPSTREAM.md.
+    patches = [ ./patches/ucm/0001-fp6-voice-call-verb.patch ];
     # The profile is filed under the card's name in Jorijn's kernel, "Fairphone (Gen. 6)"; in
     # milos-mainline's (ours) the card is "MILOS-Fairphone-Gen6": the same profile under that too.
     postInstall = ''
@@ -70,9 +75,17 @@
       # (modules/fairphone/audio.nix) does. (Was: 18 and 94, from a test that read 6 dB low:
       # PipeWire averaged the microphone with the silent right channel; before that the profile's
       # 12 and 84, ~15 dB too quiet at arm's length.)
-      h=$out/share/alsa/ucm2/Qualcomm/milos/Fairphone-Gen6/HiFi.conf
-      sed -i "s/name='ADC1 Volume' 12/name='ADC1 Volume' 16/; s/name='TX_DEC0 Volume' 84/name='TX_DEC0 Volume' 89/" "$h"
-      grep -q "ADC1 Volume' 16" "$h" && grep -q "TX_DEC0 Volume' 89" "$h"
+      for h in $out/share/alsa/ucm2/Qualcomm/milos/Fairphone-Gen6/{HiFi,VoiceCall}.conf; do  # (both verbs' microphone)
+        sed -i "s/name='ADC1 Volume' 12/name='ADC1 Volume' 16/; s/name='TX_DEC0 Volume' 84/name='TX_DEC0 Volume' 89/" "$h"
+        grep -q "ADC1 Volume' 16" "$h" && grep -q "TX_DEC0 Volume' 89" "$h"
+      done
+      # The speakers at the amplifiers' full level, 360 (0 dB; the control attenuates, 0.25 dB a
+      # step): at the profile's 352 (-2 dB) 100% wasn't loud enough (2026-12-14). The volume is
+      # PipeWire's (software) either way.
+      for h in $out/share/alsa/ucm2/Qualcomm/milos/Fairphone-Gen6/{HiFi,Fairphone-Gen6}.conf; do
+        sed -i "s/PCM Playback Volume' 352/PCM Playback Volume' 360/" "$h"
+        ! grep -q "Volume' 352" "$h"
+      done
     '';
   };
 }

@@ -179,6 +179,12 @@
       phosh = prev.phosh.overrideAttrs (old: {
         patches = (old.patches or [ ]) ++ [ ../../pkgs/fairphone-fp6/patches/phosh/0001-overview-dangling-activity.patch ];
       });
+      # The speakerphone button in a call: PipeWire gives the Voice Call verb's earpiece and speaker
+      # (one PCM, ../../pkgs/fairphone-fp6/audio.nix) a profile each, and callaudiod switched only
+      # ports, so the speaker never came on (2026-12-14). For upstream.
+      callaudiod = prev.callaudiod.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ../../pkgs/fairphone-fp6/patches/callaudiod/0001-speaker-voice-profiles.patch ];
+      });
     })
   ];
   # No ibus (nixpkgs' Phosh module turns it on, "else stevia doesn't work in text fields"): its

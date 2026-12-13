@@ -1,0 +1,111 @@
+From 584223cf65c6aa36cf8b8b0c7000b2cada1ae670 Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Sun, 13 Dec 2026 23:57:16 +0300
+Subject: [PATCH] imsd-media: become the session's user in the helper's own
+ child, not through sudo
+
+imsd-media ran each call's pw-record and pw-play as `sudo -u <user> env
+XDG_RUNTIME_DIR=/run/user/<uid> <tool>`. sudo forks the tool and waits, so
+the pid imsd-media holds is sudo's: the teardown's SIGKILL ends sudo, which
+cannot relay it, and the tool lives on. Every call left its pw-record
+running and capturing (two after two calls on a Fairphone 6, 2026-12-13).
+It also needs a sudo on the service's PATH: on NixOS that is the setuid
+wrapper in /run/wrappers/bin, off a system service's PATH, and every
+helper failed to start (no audio either way; the far end heard the
+silence fallback as beeps).
+
+The forked child now drops to the session's account itself (initgroups,
+setgid, setuid, then XDG_RUNTIME_DIR) and execs the tool, so the pid is
+the tool's own and the SIGKILL reaches it. The account's gid comes with
+its uid from the same getpwnam_r. Unchanged without a session to aim at
+(the helpers run as the caller), or when not root.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ implementations/media.cpp | 31 +++++++++++++++++++++----------
+ 1 file changed, 21 insertions(+), 10 deletions(-)
+
+diff --git a/implementations/media.cpp b/implementations/media.cpp
+index cdca9ab..04164c8 100644
+--- a/implementations/media.cpp
++++ b/implementations/media.cpp
+@@ -55,10 +55,12 @@ with no PipeWire and no network.)
+ #include <arpa/inet.h>
+ #include <dlfcn.h>
+ #include <fcntl.h>
++#include <grp.h>
+ #include <netinet/in.h>
+ #include <poll.h>
+ #include <pwd.h>
+ #include <signal.h>
++#include <stdlib.h>
+ #include <sys/socket.h>
+ #include <sys/wait.h>
+ #include <unistd.h>
+@@ -436,7 +438,7 @@ std::size_t RtpPayloadOffset(std::span<const std::uint8_t> pkt) {
+ // an imsd older than 0.3.10, still running while an upgrade replaces this
+ // binary, or a hand run — so its calls keep their audio.
+ // Logged per call so a journal shows which session the helpers were aimed at.
+-struct AudioSession { uid_t uid = 0; std::string name; };
++struct AudioSession { uid_t uid = 0; gid_t gid = 0; std::string name; };
+ 
+ const AudioSession& Session() {
+     static std::once_flag once;
+@@ -450,7 +452,7 @@ const AudioSession& Session() {
+         if (!given) std::println(std::cerr, "imsd-media: no AUDIO_USER in the environment (a caller older than 0.3.10, or a hand run); trying the account `user`");
+         if (want.empty())
+             std::println(std::cerr, "imsd-media: AUDIO_USER empty (no session to aim at); the helpers run as uid 0 (no audio)");
+-        else if (getpwnam_r(want.c_str(), &pw, buf, sizeof buf, &res) == 0 && res) { s.uid = res->pw_uid; s.name = want; }
++        else if (getpwnam_r(want.c_str(), &pw, buf, sizeof buf, &res) == 0 && res) { s.uid = res->pw_uid; s.gid = res->pw_gid; s.name = want; }
+         else
+             std::println(std::cerr, "imsd-media: AUDIO_USER '{}' is not an account; the helpers run as uid 0 (no audio)", want);
+         std::println(std::cerr, "imsd-media: audio session: {} -> /run/user/{}", s.name.empty() ? std::string("(none)") : s.name, s.uid);
+@@ -458,8 +460,14 @@ const AudioSession& Session() {
+     return s;
+ }
+ 
+-// Spawn pw-record/pw-play in the desktop session's PipeWire instance (sudo -u
+-// when run as root; as ourselves when there is no session to aim at).
++// Spawn pw-record/pw-play in the desktop session's PipeWire instance: as
++// root, the child itself becomes the session's user (its groups, gid, uid)
++// before the exec, so the pid we hold is the helper's own and the teardown's
++// SIGKILL ends it. (Was `sudo -u <user> env XDG_RUNTIME_DIR=…`: sudo forks
++// the helper and cannot relay a SIGKILL, so every call left its pw-record
++// running, still capturing; and a sudo off the PATH — NixOS's setuid wrapper
++// under a system service — meant no audio at all, 2026-12-13.) As ourselves
++// when there is no session to aim at.
+ // `toChild` true = we write the child's stdin (pw-play); false = we read its
+ // stdout (pw-record). Returns {pid, fd}.
+ struct Child { pid_t pid = -1; int fd = -1; };
+@@ -467,12 +475,9 @@ Child SpawnPw(bool play, bool toChild, int rate) {
+     int pipefd[2];
+     if (pipe(pipefd) != 0) return {};
+     std::vector<std::string> argv;
+-    if (geteuid() == 0) {
+-        const AudioSession& session = Session();
+-        if (!session.name.empty())
+-            argv = {"sudo", "-u", session.name, "env",
+-                    std::format("XDG_RUNTIME_DIR=/run/user/{}", session.uid)};
+-    }
++    const AudioSession* drop = nullptr;
++    if (geteuid() == 0 && !Session().name.empty()) drop = &Session();
++    std::string runtimeDir = drop ? std::format("/run/user/{}", drop->uid) : std::string();
+     const char* tool = play ? "pw-play" : "pw-record";
+     const char* lat = play ? "40ms" : "20ms";
+     std::string rateStr = std::to_string(rate);
+@@ -490,6 +495,12 @@ Child SpawnPw(bool play, bool toChild, int rate) {
+             if (!toChild) dup2(devnull, STDIN_FILENO);
+             close(devnull);
+         }
++        if (drop) {
++            // groups first, then the gid, the uid last (no way back after it)
++            if (initgroups(drop->name.c_str(), drop->gid) != 0 || setgid(drop->gid) != 0 || setuid(drop->uid) != 0)
++                _exit(126);
++            setenv("XDG_RUNTIME_DIR", runtimeDir.c_str(), 1);
++        }
+         std::vector<char*> cargv;
+         for (auto& s : argv) cargv.push_back(const_cast<char*>(s.c_str()));
+         cargv.push_back(nullptr);
+-- 
+2.56.1
+

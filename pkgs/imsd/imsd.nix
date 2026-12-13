@@ -28,7 +28,10 @@ stdenvNoCC.mkDerivation (finalAttrs: {
 
   # An IPv4 ims PDN where the carrier grants no IPv6 one (Vodafone TR: cause 33 to IPv6): the
   # bring-up falls back to it, the daemon and imsd-pcscf take its family. For upstream: UPSTREAM.md.
-  patches = [ ./imsd-ipv4-ims-pdn.patch ];
+  # imsd-media drops to the seat's user itself (sudo forked the audio helpers out of reach of the
+  # teardown: every call left its pw-record running). PW_PLAY_TARGET/PW_RECORD_TARGET: a call
+  # through the echo canceller by name (modules/fairphone/voice.nix).
+  patches = [ ./imsd-ipv4-ims-pdn.patch ./imsd-media-helpers-without-sudo.patch ./imsd-media-pipewire-targets.patch ];
 
   nativeBuildInputs = [ crafter-build pkg-config makeWrapper patchelf ];
   buildInputs = [ glib ];
