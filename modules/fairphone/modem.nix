@@ -117,7 +117,7 @@ in
             [ "$(cat $r/state)" = running ] && echo stop > $r/state
             echo start > $r/state
           done
-          echo "the modem's firmware: modem_a's ($(grep -aoE "MPSS\.[A-Z]+\.[0-9.a-z]+-[0-9]+" $m/image/modem.b0* | head -1 | cut -d: -f2))"
+          echo "the modem's firmware: modem_a's ($(grep -o '"modem": *"[^"]*"' $m/verinfo/ver_info.txt 2>/dev/null | cut -d'"' -f4))"
         '';
       };
       # Once, when asked for (/var/lib/sos-modem-backup/reset-modemst): modemst1/2 back to the

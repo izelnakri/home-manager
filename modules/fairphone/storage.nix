@@ -62,11 +62,14 @@ let
         mkdir -p "$snaps/$k" "$dst/$k"
         [ -e "$dst/$k/$name" ] && { echo "$k: $name already there"; continue; }
         btrfs subvolume snapshot -r "$src" "$snaps/$k/$name" >/dev/null
-        # A receive that didn't finish (no received UUID: 2026-12-13, "crc32c mismatch in
-        # command" at 03:00) is no copy: away, else every next run builds on it and fails.
-        for p in $(names "$dst/$k"); do
+        # A receive that didn't finish (2026-12-13, "crc32c mismatch in command" at 03:00) is no
+        # copy: away, else every next run builds on it and fails. Only that: a writable copy
+        # without a received UUID of a snapshot still here (the one being sent). Anything else on
+        # the card stays, whatever it is.
+        for p in $(names "$snaps/$k"); do
           [ "$p" = "$name" ] && continue
-          complete "$dst/$k/$p" || { btrfs subvolume delete -c "$dst/$k/$p" >/dev/null; echo "$k: removed $p (unfinished)"; }
+          [ -d "$dst/$k/$p" ] && ! complete "$dst/$k/$p" && [ "$(btrfs property get -ts "$dst/$k/$p" ro)" = "ro=false" ] || continue
+          btrfs subvolume delete -c "$dst/$k/$p" >/dev/null; echo "$k: removed $p (unfinished)"
         done
         # The parent: the newest local snapshot the card has a complete copy of (its received UUID
         # is the local one's UUID).

@@ -69,6 +69,27 @@ leaves it to Android's first boot to rebuild them. On 2026-12-10 the script ran 
 without that boot: the modem came up with IMEI "unknown" and every network refused the phone
 ("illegal ME"); our modem rebuilt its storage from `fsg` but not the IMEI (ROADMAP row 12).
 
+**Booting Android once later, keeping NixOS** (done 2026-12-13, for the IMEI): Fairphone's
+script with `DATA_WIPE="false"` (the zip verified, then every image against its `SHA256SUMS`;
+`super.img` unpacked sparse, `dd conv=sparse`, 7 GB in about 6). It rewrites both slots' firmware,
+`boot`, `vendor_boot`, `dtbo`, `vbmeta` and `super` (the unlock system: gone), erases `modemst1/2`,
+sets slot a (the running one) and leaves `userdata` alone. Android then stops at its recovery
+("can't load Android system": it can't read the LUKS disk; never pick "Factory data reset").
+Back: Volume Down + Power, `fastboot flash boot_a` the main system's own image
+(`/boot/fp6/boot.img`, copied off first), `fastboot erase dtbo_a`, then from NixOS
+`sos-fp6-storage unlock-format` and a rebuild put the unlock system back.
+- That image's prompt needs a keyboard on the phone: its touch keyboard doesn't react (the touch
+  driver is in the initrd; why it gets no touches is open) and the dock's USB doesn't work there
+  (the Type-C controller starts with the ADSP, later). So copy the main image off **and** keep a
+  way to type: a wired USB-C keyboard, or (2026-12-13's way) the same image with a USB network
+  in its initrd, the password sent over the cable.
+- Each boot that doesn't finish costs slot a a try; when they're gone ABL stays in fastboot
+  ("slot-unbootable:a: yes"): `fastboot set_active a` (the same slot) refills them.
+- **Never flash a boot image whose ramdisk is over 23,388,667 bytes** (`maxRamdisk`,
+  `pkgs/fairphone-fp6/tools.nix`), not even once to try: after one, every *warm* boot fails,
+  even of good images, until a full power-off (hold Power until the screen goes dark, then start
+  it again). 2026-12-13: a hand-built 31 MB one, then the good 23 MB one failed until the morning.
+
 **Never relock** on anything but the stock image just flashed: Fairphone warns that relocking on
 an older security patch can brick the phone. **Never switch slots** (`fastboot set_active`,
 qbootctl): postmarketOS's page warns it bricks this phone (EDL to recover).

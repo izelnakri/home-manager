@@ -94,6 +94,18 @@ pkgs.testers.runNixOSTest {
         machine.succeed(f"test $(readlink /backups/home/latest) = {n2} && test $(readlink /backups/system/latest) = {n2}")
         out = machine.succeed(f"{env} SOS_BACKUP_NAME={n2} sos-backup")
         assert "already there" in out, out
+        # An unfinished receive on the card (2026-12-13: "crc32c mismatch in command" at 03:00 left
+        # a writable copy without a received UUID; every run after sent against it and failed with
+        # "cannot find parent subvolume"): removed, never the parent; the run goes on from n2.
+        n3, n4 = f"{day}_0302", f"{day}_0303"
+        machine.succeed(f"btrfs subvolume snapshot -r /mnt/sos-ufs/home /mnt/sos-ufs/.snapshots/home/{n3} && btrfs subvolume create /backups/home/{n3}")
+        machine.succeed("echo after > /mnt/sos-ufs/home/izelnakri/notes/c.txt")
+        out = machine.succeed(f"{env} SOS_BACKUP_NAME={n4} sos-backup")
+        assert f"home: removed {n3} (unfinished)" in out, out
+        assert f"home: {n4} (changes since {n2})" in out, out
+        machine.fail(f"test -e /backups/home/{n3}")
+        machine.succeed(f"test -e /backups/home/{n4}/izelnakri/notes/c.txt && btrfs property get -ts /backups/home/{n4} ro | grep -q true")
+        n2 = n4  # (the newest, for the --list check below)
         out = machine.succeed(f"{env} sos-backup --list")
         assert f"  {n2}" in out and "latest" in out and "2026-09-01_Tue_0300" in out, out
         machine.succeed("umount /backups")
