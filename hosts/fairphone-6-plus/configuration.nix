@@ -198,6 +198,12 @@
   # Plugged in (a charger, the Pi's cable): no automatic suspend; on battery, as usual. Round 13:
   # idle, the phone suspended twice in the night and its USB network (SSH, `make fp6-deploy`)
   # went with it. (gnome-settings-daemon's power plugin, which Phosh runs.)
+  # Suspend as s2idle, not the kernel's default "deep": deep doesn't sleep on this phone, the
+  # firmware's system suspend comes straight back (CPUs off and on within 1 ms, 1.5 s for a 30 s
+  # rtcwake; 2026-12-13), so every idle suspend left it awake. s2idle sleeps the whole time and
+  # wakes on its alarm: 93 mA asleep (122 s, charge counter, no USB) against 641 awake with the
+  # screen on. (The SoC still doesn't reach its deepest state, CXSD: ROADMAP row 10.)
+  systemd.sleep.settings.Sleep.MemorySleepMode = "s2idle";
   programs.dconf.profiles.user.databases = [{
     settings."org/gnome/settings-daemon/plugins/power".sleep-inactive-ac-type = "nothing";
     # Phosh's overview key (empty here): the two-finger swipe back from Waydroid or the dashboard
