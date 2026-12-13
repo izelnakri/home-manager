@@ -22,6 +22,21 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.sos.fp6;
+  # /run/sos-firmware: the system's firmware (the path NixOS gives the kernel) as links to its
+  # files, modem_a's modem files in place of ours; the kernel's firmware path pointed at it.
+  # (sos-fp6-modem-fw below; and at each switch, whose activation points the path back at the store.)
+  fwTree = pkgs.writeShellScript "sos-fp6-fw-tree" ''
+    export PATH=${lib.makeBinPath [ pkgs.coreutils ]}
+    m=/run/sos-modem-a o=/run/sos-firmware p=/sys/module/firmware_class/parameters/path
+    f=$(cat $p); [ "$f" = $o ] && f=$(cat $o.orig)
+    rm -rf $o.new; mkdir -p $o.new; cp -rsL "$f"/. $o.new/
+    d=$o.new/qcom/milos/fairphone/fp6
+    rm -f $d/modem.mbn* $d/modem.mdt* $d/modem.b* $d/modemr.jsn*; rm -rf $d/modem_pr
+    for x in $m/image/modem.mdt $m/image/modem.b* $m/image/modemr.jsn $m/image/modem_pr; do ln -s "$x" $d/; done
+    ln -s modem.mdt $d/modem.mbn # (the loader takes the segments' names from it: modem.b00, ...)
+    rm -rf $o; mv $o.new $o; printf '%s' "$f" > $o.orig
+    printf '%s' $o > $p
+  '';
 in
 {
   options.sos.fp6.modem = lib.mkEnableOption "the Fairphone 6's modem: mobile data, SMS, calls" // { default = true; };
@@ -88,9 +103,12 @@ in
       # The modem's firmware from the phone's own modem_a, not ours: FairBlobs' modem is
       # MPSS.DE.3.1.4-00683, the phone's (Fairphone's factory image, Oct 2026) MPSS.DE.3.1.4.c4-00209,
       # the build its factory copy of the modem's file system (fsg) is from. With ours the modem
-      # rebuilt its file system without the IMEI (2026-12-13). The partition read-only, its modem
-      # files over ours in the firmware directory (a bind mount of a copy of that directory: every
-      # other file the same). No modem.mdt there (another phone): ours, as before.
+      # rebuilt its file system without the IMEI (2026-12-13). The partition read-only; the kernel's
+      # firmware path pointed at /run/sos-firmware, a tree of links to the system's firmware with
+      # modem_a's modem files in place of ours. No modem.mdt there (another phone): ours, as before.
+      # (Was: a bind mount over the firmware directory in the store. Reads of the store then saw
+      # modem_a's files: copying the closure to the unlock partition failed its hash check, and the
+      # links in it looped back on themselves, so the Wi-Fi's wpss.mbn didn't load.)
       systemd.services.sos-fp6-modem-fw = {
         description = "The modem's firmware from the phone's own modem_a partition";
         before = [ "rmtfs.service" ];
@@ -102,21 +120,7 @@ in
           mkdir -p $m
           mountpoint -q $m || mount -o ro /dev/disk/by-partlabel/modem_a $m
           [ -e $m/image/modem.mdt ] || { echo "no modem.mdt on modem_a: our modem firmware stays"; exit 0; }
-          d=$(readlink -f "$(cat /sys/module/firmware_class/parameters/path)/qcom/milos/fairphone/fp6")
-          if mountpoint -q "$d"; then echo "already in place"; exit 0; fi
-          # The links point at a second mount of the original directory, never into "$d" itself:
-          # under the bind mount below, those would point at themselves (ELOOP), and the Wi-Fi's
-          # wpss.mbn didn't load when this ran before ath11k started it (2026-12-13). That mount
-          # private: /run's mounts are shared, so the one over "$d" would land on it too.
-          # (Was: for f in "$d"/*; do ln -s "$(readlink -f "$f")" $o/; done)
-          src=/run/sos-fw-fp6-orig; mkdir -p $src
-          mountpoint -q $src || { mount --bind -o ro "$d" $src; mount --make-private $src; }
-          o=/run/sos-fw-fp6; rm -rf $o; mkdir -p $o
-          for f in $src/*; do ln -s "$f" $o/; done
-          rm -f $o/modem.mbn.zst $o/modemr.jsn.zst $o/modem_pr
-          for f in $m/image/modem.mdt $m/image/modem.b* $m/image/modemr.jsn $m/image/modem_pr; do ln -s "$f" $o/; done
-          ln -s modem.mdt $o/modem.mbn # (the loader takes the segments' names from it: modem.b00, ...)
-          mount --bind $o "$d"
+          ${fwTree}
           # The kernel started the modem at boot, from ours: once more, from modem_a's, before rmtfs
           # serves its file system. Only the remoteproc named "modem" (never the ADSP's).
           for r in /sys/class/remoteproc/remoteproc*; do
@@ -126,6 +130,12 @@ in
           done
           echo "the modem's firmware: modem_a's ($(grep -o '"modem": *"[^"]*"' $m/verinfo/ver_info.txt 2>/dev/null | cut -d'"' -f4))"
         '';
+      };
+      # A switch points the kernel's firmware path back at the store (udev.nix): at the tree again,
+      # rebuilt for the new system, when the service made one (no modem restart).
+      system.activationScripts.sos-fp6-fw = {
+        deps = [ "udevd" ];
+        text = "[ -e /run/sos-firmware.orig ] && [ -e /run/sos-modem-a/image/modem.mdt ] && ${fwTree} || true";
       };
       # Once, when asked for (/var/lib/sos-modem-backup/reset-modemst): modemst1/2 back to the
       # backup's state (as Fairphone's script leaves them: empty), before the modem starts, so it
