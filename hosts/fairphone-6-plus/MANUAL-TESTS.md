@@ -141,6 +141,15 @@ audio, the main camera, sensors, GPS, NFC. **Yours: the SIM's PIN** (below).
 - [ ] The IMEI: `systemctl status sos-fp6-imei` says "SIM slot 1: written", and `mmcli -m any`
       has an `imei` line (check it's there; don't copy the number anywhere).
 - [ ] Enter the SIM PIN when Phosh asks: `mmcli -m any` goes to "registered", an operator name.
+- [ ] `systemctl status sos-fp6-carrier`: "SIM operator …: profile …", "already active" (or
+      "activating it"), "network types: allowed: 2g, 3g, 4g, 5g", "bands: all 44 on".
+- [ ] VoLTE: `qmicli -p -d qrtr://0 --imsa-bind=0 --client-no-release-cid`, then with that CID
+      `--imsa-get-ims-registration-status`: "registered"; `--imsa-get-ims-services-status`: voice
+      and SMS "available".
+- [ ] Send an SMS from Chats to another phone; it arrives. Reply; it shows in Chats.
+- [ ] Call another phone from Calls: it rings, answer, then hang up from either side. Call audio
+      (earpiece, microphone) isn't routed yet: note what each side hears.
+- [ ] Call the phone: Phosh rings and shows the call; answer, hang up.
 - [ ] Settings › Mobile Network: data on, Wi-Fi off, a web page loads in Web.
 - [ ] Chatty: send an SMS to yourself, receive one. (`mmcli -m any --messaging-list-sms` too.)
 - [ ] Calls: a call connects (no sound yet: the speaker and mics are "known" upstream; note if it
