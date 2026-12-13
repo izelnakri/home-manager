@@ -164,9 +164,30 @@ in
       };
       # ModemManager after the modem's storage is served (it probes the QRTR modem at start),
       # and after the SIM's session is set up (below).
+      # The IMEIs into the modem at every start, as Android's tctd does (fp6-imei.py: Fairphone's QMI
+      # service 0x2ff, from the traceability partition). Without it: no IMEI on Linux, and the
+      # networks reject the phone ("illegal ME"; 2026-12-13, after weeks of "the IMEI was lost").
+      # Again whenever the modem starts again (sos-fp6-modem-fw restarts it; a deploy).
+      systemd.services.sos-fp6-imei = {
+        description = "The phone's IMEIs into its modem (from the traceability partition)";
+        after = [ "rmtfs.service" "sos-fp6-modem-fw.service" ];
+        wants = [ "rmtfs.service" ];
+        partOf = [ "sos-fp6-modem-fw.service" "rmtfs.service" ];
+        before = [ "ModemManager.service" ];
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${pkgs.python3Minimal}/bin/python3 -I ${./fp6-imei.py}";
+          # (read-only: the partition is only read; nothing else written)
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          PrivateTmp = true;
+        };
+      };
       systemd.services.ModemManager = {
-        after = [ "rmtfs.service" "sos-fp6-uim.service" ];
-        wants = [ "rmtfs.service" "sos-fp6-uim.service" ];
+        after = [ "rmtfs.service" "sos-fp6-uim.service" "sos-fp6-imei.service" ];
+        wants = [ "rmtfs.service" "sos-fp6-uim.service" "sos-fp6-imei.service" ];
         # Started at boot, not only on demand (D-Bus/udev): a deploy stopped it as a changed
         # unit and nothing started it again, so the phone had no modem until a reboot (round 13).
         wantedBy = [ "multi-user.target" ];

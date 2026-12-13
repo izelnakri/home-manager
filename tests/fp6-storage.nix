@@ -168,7 +168,7 @@ pkgs.testers.runNixOSTest {
         # VM's own root disk, not encrypted, for the wiped userdata).
         out = machine.succeed(f"echo '{pw}' | SOS_UNLOCK_DRY=1 SOS_UNLOCK_UFS=/dev/vda SOS_UNLOCK_SD=/dev/disk/by-partlabel/userdata sos-fp6-unlock 2>&1")
         assert "microSD card" in out and "Wrong password" not in out, out
-        out = machine.fail(f"printf 'wrong\\n' | SOS_UNLOCK_DRY=1 SOS_UNLOCK_UFS=/dev/vda SOS_UNLOCK_SD=/dev/disk/by-partlabel/userdata sos-fp6-unlock 2>&1")
+        out = machine.fail("printf 'wrong\\n' | SOS_UNLOCK_DRY=1 SOS_UNLOCK_UFS=/dev/vda SOS_UNLOCK_SD=/dev/disk/by-partlabel/userdata sos-fp6-unlock 2>&1")
         assert "Wrong password (1 of 6)" in out, out
 
     with subtest("sos-fp6-mark-good: only the active slot's 'successful' bit, nothing else"):
