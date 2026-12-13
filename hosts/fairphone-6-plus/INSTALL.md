@@ -69,6 +69,10 @@ and writes them into the modem at each start (Fairphone's QMI service 0x2ff); Ni
 `sos-fp6-imei` does the same (`modules/fairphone/fp6-imei.py`). Without it the modem reports none
 and networks refuse the phone ("illegal ME"). Check: `systemctl status sos-fp6-imei` ("SIM slot 1:
 written") and `mmcli -m any` (an IMEI line; never paste the number anywhere).
+If the networks still refuse the phone with the IMEI right ("roaming not allowed in this area" or
+"no suitable cells" in ModemManager's log, on every network type): power off, take the SIM out,
+put it back, start. The modem and SIM kept the refusals from the time without an IMEI; restarting
+the modem alone (SIM still powered) didn't clear them (2026-12-13).
 (Was: "After Fairphone's factory script, boot Android once before anything else: the script
 erases `modemst1/2`, with the IMEI". Wrong: an Android boot made Android show the IMEI, but NixOS
 still had none afterwards, because it is written again at every boot and never stored.)

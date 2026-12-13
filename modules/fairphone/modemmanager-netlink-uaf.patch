@@ -1,0 +1,44 @@
+mm-netlink: don't call the completion function of a freed transaction
+
+transaction_complete() removed the transaction from self->transactions, whose
+value destroy function (transaction_free) frees it, then called
+tr->completion_fn through the freed pointer. Every netlink reply that
+completes a transaction (RTM_NEWLINK for get_hwaddr, the ack of setlink) took
+that path; on the Fairphone 6 (qcom-soc, IPA, MM 1.24.2) it jumped to 0x30
+and ModemManager died with SIGSEGV as each mobile data connection started
+(2026-12-13). Also read the error from the message's own header, not the
+buffer's start.
+
+--- a/src/mm-netlink.c
++++ b/src/mm-netlink.c
+@@ -229,9 +229,12 @@
+ {
+     GTask *task;
+     guint32 sequence_id;
++    MsgFunc completion_fn;
+ 
+     task = g_steal_pointer (&tr->completion_task);
+     sequence_id = tr->sequence_id;
++    /* Read before the removal: the table frees the transaction (transaction_free) */
++    completion_fn = tr->completion_fn;
+ 
+     g_hash_table_remove (tr->self->transactions,
+                          GUINT_TO_POINTER (tr->sequence_id));
+@@ -239,7 +242,7 @@
+     if (!saved_errno) {
+         GError *error = NULL;
+ 
+-        if (!tr->completion_fn (task, hdr, &error))
++        if (!completion_fn (task, hdr, &error))
+             g_task_return_error (task, error);
+     } else {
+         g_task_return_new_error (task, G_IO_ERROR, g_io_error_from_errno (saved_errno),
+@@ -522,7 +525,7 @@
+ 
+         switch (hdr->nlmsg_type) {
+         case NLMSG_ERROR:
+-            err = NLMSG_DATA (buf);
++            err = NLMSG_DATA (hdr);
+             nlerr = err->error;
+             break;
+         case RTM_NEWLINK:

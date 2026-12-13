@@ -185,6 +185,12 @@ in
           PrivateTmp = true;
         };
       };
+      # ModemManager 1.24.2 crashed (SIGSEGV, a use-after-free in mm-netlink.c) as every mobile data
+      # connection started, right after the first registration (2026-12-13). Only the daemon is
+      # patched: NetworkManager, Calls and Phosh keep nixpkgs' libmm-glib (the bug isn't there).
+      networking.modemmanager.package = pkgs.modemmanager.overrideAttrs (o: {
+        patches = (o.patches or [ ]) ++ [ ./modemmanager-netlink-uaf.patch ];
+      });
       systemd.services.ModemManager = {
         after = [ "rmtfs.service" "sos-fp6-uim.service" "sos-fp6-imei.service" ];
         wants = [ "rmtfs.service" "sos-fp6-uim.service" "sos-fp6-imei.service" ];
