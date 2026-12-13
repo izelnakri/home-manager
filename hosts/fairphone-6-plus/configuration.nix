@@ -37,6 +37,8 @@
     ../../modules/fairphone/dock.nix # DisplayLink (sandboxed), the Pi's Hyprland on a dock, awake while docked
     ../../modules/fairphone/xr.nix # VITURE glasses (head tracking) and Stardust XR through Monado, as on the Pi
     ../../modules/fairphone/modem.nix # mobile data, SMS, calls (rmtfs read-only, ModemManager)
+    ../../modules/fairphone/voice.nix # calls: imsd (VoLTE in userspace, audio through PipeWire) or the modem's own
+    ../../modules/fairphone/data-usage.nix # sos-data-usage: mobile data per billing cycle, a warning and a limit
     ../../modules/fairphone/hwcheck.nix # sos-fp6-check: the hardware, on the phone (make fp6-hwtest)
     ../../modules/fairphone/wifi-board.nix # its own Wi-Fi calibration, from its modem partition (5 GHz)
     ../../modules/fairphone/waydroid-gapps.nix # Waydroid's image with Google's apps, fetched once

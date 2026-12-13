@@ -20,8 +20,17 @@
 # every band the hardware has (the default left UMTS band 6 out). Idempotent.
 # (Was: "5G preferred": the modem reloaded "4G" each time and ModemManager reported a failure.)
 #
-#   sos-fp6-carrier [--dry]     (--dry: say what it would do, change nothing)
-#   sos-fp6-carrier --list      (every network the firmware has a profile for, and the pick)
+# With imsd carrying calls (sos.fp6.voice = "imsd", SOS_VOICE): no profile, and the modem's own
+# IMS services off (voice, SMS, USSD, UT; the IMS setting persists in its NV). Its VoLTE client
+# would hold the ims PDN imsd needs ("interface-in-use-config-match"); a profile turns it on and
+# deactivating or deleting the profile leaves it on (2026-12-13). With voice = "modem" they're on
+# again (the revert path). The radio settings apply in both.
+#
+#   sos-fp6-carrier [--dry]         (--dry: say what it would do, change nothing)
+#   sos-fp6-carrier --list          (every network the firmware has a profile for, and the pick)
+#   sos-fp6-carrier --profiles      (every profile the firmware has)
+#   sos-fp6-carrier --set PROFILE   (this SIM's network gets PROFILE, kept in OVERRIDES; then applied)
+#   sos-fp6-carrier --unset         (back to the firmware's choice for this SIM's network)
 import hashlib, os, re, subprocess, sys, time
 
 QMICLI = os.environ.get('SOS_QMICLI', 'qmicli')
@@ -30,6 +39,8 @@ CONF = os.environ.get('SOS_CARRIERS', os.path.join(os.path.dirname(__file__), 'f
 BASE = os.environ.get('SOS_MCFG', '/run/sos-modem-a/image/modem_pr/mcfg/configs/mcfg_sw/generic')
 FALLBACK = 'common/ROW/Commercial'
 MODES = '2g|3g|4g|5g'
+VOICE = os.environ.get('SOS_VOICE', 'modem')
+OVERRIDES = os.environ.get('SOS_OVERRIDES', '/var/lib/sos-fp6-carrier/overrides.conf')
 DRY = '--dry' in sys.argv
 
 
@@ -153,13 +164,25 @@ def sim_operator(wait):
 
 
 def restart_modem():
+    """Stop the modem until it is offline, then start it. Its power is reference-counted (every
+    start adds one: rmtfs's, ours), so one stop may only drop a reference: stop until offline.
+    False if it stays up (then a new profile applies at the next boot)."""
     for r in sorted(os.listdir('/sys/class/remoteproc')):
         d = '/sys/class/remoteproc/' + r
-        if open(d + '/name').read().strip() == 'modem':  # (only the modem: never the ADSP)
-            open(d + '/state', 'w').write('stop')
-            time.sleep(2)
-            open(d + '/state', 'w').write('start')
-            return True
+        if open(d + '/name').read().strip() != 'modem':  # (only the modem: never the ADSP)
+            continue
+        for _ in range(8):
+            if open(d + '/state').read().strip() == 'offline':
+                break
+            try:
+                open(d + '/state', 'w').write('stop')
+            except OSError:
+                pass
+            time.sleep(1)
+        if open(d + '/state').read().strip() != 'offline':
+            return False
+        open(d + '/state', 'w').write('start')
+        return True
     return False
 
 
@@ -173,8 +196,84 @@ def wait_registered(wait):
     return None
 
 
+def overrides():
+    """The built-in exceptions, then the phone's own pins (sos-fp6-carrier --set): those win."""
+    table = mapping(CONF)
+    if os.path.exists(OVERRIDES):
+        table.update(mapping(OVERRIDES))
+    return table
+
+
+def profiles():
+    return sorted(os.path.relpath(r, BASE) for r, _, f in os.walk(BASE) if 'mcfg_sw.mbn' in f)
+
+
+def set_override(code, rel):
+    """Pin REL for CODE's network in OVERRIDES (None: unpin)."""
+    keep = []
+    if os.path.exists(OVERRIDES):
+        for line in open(OVERRIDES):
+            k = line.split('#', 1)[0].split('=', 1)[0].strip()
+            if '=' in line and re.fullmatch(r'\d{5,6}', k) and plmn(k) != plmn(code):
+                keep.append(line)
+    if rel:
+        keep.append('%s = %s\n' % (code, rel))
+    os.makedirs(os.path.dirname(OVERRIDES), exist_ok=True)
+    with open(OVERRIDES + '.new', 'w') as f:
+        f.write("# sos-fp6-carrier --set: this phone's own picks (MCC MNC = profile); --unset removes one.\n")
+        f.writelines(keep)
+    os.replace(OVERRIDES + '.new', OVERRIDES)
+
+
+IMS_SERVICES = ('voice', 'sms', 'ussd', 'ut')
+IMS_LABELS = {'voice': 'Voice service enabled', 'sms': 'SMS service enabled',
+              'ussd': 'USSD service enabled', 'ut': 'UE to TAS service enabled'}
+
+
+def ims_client():
+    """A kept IMS settings client (CID) bound to the default subscription, or None."""
+    rc, out = qmi('--ims-bind=0', '--client-no-release-cid', timeout=30)
+    m = re.search(r"CID: *'?(\d+)", out)
+    return m.group(1) if rc == 0 and m else None
+
+
+def ensure_modem_ims(on):
+    """The modem's own IMS services (IMS_SERVICES) on or off. True if they are as wanted."""
+    cid = ims_client()
+    if not cid:
+        log("no answer from the modem's IMS settings service: its IMS left as it is")
+        return False
+    keep = ('--client-cid=' + cid, '--client-no-release-cid')
+    rc, out = qmi(*keep, '--ims-get-ims-services-enabled-setting', timeout=30)
+    want = 'yes' if on else 'no'
+    now = {k: re.search(r'%s: (yes|no)' % IMS_LABELS[k], out) for k in IMS_SERVICES}
+    wrong = [k for k in IMS_SERVICES if not now[k] or now[k].group(1) != want]
+    if not wrong:
+        log("the modem's own IMS (%s): %s" % (', '.join(IMS_SERVICES), 'on' if on else 'off'))
+        return True
+    if DRY:
+        log("would turn the modem's own %s %s" % (', '.join(wrong), 'on' if on else 'off'))
+        return True
+    rc, out = qmi(*keep, '--ims-set-ims-services-enabled-setting=' +
+                  ','.join('%s=%s' % (k, want) for k in IMS_SERVICES), timeout=30)
+    log("the modem's own IMS (%s) turned %s: %s" % (
+        ', '.join(IMS_SERVICES), 'on' if on else 'off', 'ok' if rc == 0 else out.strip()[-200:]))
+    return rc == 0
+
+
+def modem_volte():
+    """The modem's own VoLTE client: 'registered', 'not-registered', ..., or None (no answer)."""
+    rc, out = qmi('--imsa-bind=0', '--client-no-release-cid', timeout=30)
+    m = re.search(r"CID: *'?(\d+)", out)
+    if rc != 0 or not m:
+        return None
+    rc, out = qmi('--imsa-get-ims-registration-status', '--client-cid=' + m.group(1), timeout=30)
+    m = re.search(r"Status: *'([^']+)'", out)
+    return m.group(1) if rc == 0 and m else None
+
+
 def ensure_profile(code):
-    rel = pick(catalogue(BASE), mapping(CONF), code)
+    rel = pick(catalogue(BASE), overrides(), code)
     path = os.path.join(BASE, rel, 'mcfg_sw.mbn')
     if not os.path.exists(path):
         log('profile %s missing from the modem firmware: %s instead' % (rel, FALLBACK))
@@ -200,8 +299,10 @@ def ensure_profile(code):
         log('activation failed:', out.strip().splitlines()[-1:])
         return False
     time.sleep(3)
-    restart_modem()
-    log('registered again: %s' % (wait_registered(180) or 'not within 3 minutes'))
+    if restart_modem():
+        log('registered again: %s' % (wait_registered(180) or 'not within 3 minutes'))
+    else:
+        log('the modem stays up (held): the profile applies at the next boot')
     return True
 
 
@@ -226,8 +327,11 @@ def ensure_radio():
 
 
 def main():
+    if '--profiles' in sys.argv:
+        print('\n'.join(profiles()))
+        return 0
     if '--list' in sys.argv:
-        cat, over = catalogue(BASE), mapping(CONF)
+        cat, over = catalogue(BASE), overrides()
         for m, n in sorted(set(cat) | set(over)):
             print('MCC %03d MNC %-3d %s' % (m, n, pick(cat, over, '%03d%03d' % (m, n))))
         return 0
@@ -235,7 +339,23 @@ def main():
     if not code:
         log('no SIM operator code (no SIM, or its PIN not entered): nothing changed')
         return 0
-    ok = ensure_profile(code)
+    if '--set' in sys.argv or '--unset' in sys.argv:
+        rel = sys.argv[sys.argv.index('--set') + 1] if '--set' in sys.argv else None
+        if rel and rel not in profiles():
+            log('no profile %s in the firmware (sos-fp6-carrier --profiles)' % rel)
+            return 2
+        if not DRY:
+            set_override(code, rel)
+        log('%s: %s' % (code, ('pinned to ' + rel) if rel else "the firmware's choice again"))
+    if VOICE == 'imsd':
+        log('calls through imsd: no carrier profile (its VoLTE would hold the ims PDN imsd needs)')
+        ok = ensure_modem_ims(False)
+        time.sleep(0 if DRY else 5)
+        if modem_volte() == 'registered':
+            log("WARNING: the modem's own VoLTE is still registered: imsd can't bring the ims PDN up")
+            ok = False
+    else:
+        ok = ensure_modem_ims(True) & ensure_profile(code)
     ensure_radio()
     return 0 if ok else 1
 

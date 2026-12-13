@@ -1,0 +1,241 @@
+From 96e7c7ee7e536b0f29d1a195ec6db1120b4ff3c7 Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Sun, 13 Dec 2026 23:13:14 +0300
+Subject: [PATCH] qmicli,ims: new '--ims-set-ims-services-enabled-setting'
+
+The "Set IMS Services Enabled Setting" request (0x008f) has been in the
+IMS service since 1.38, but qmicli could only read the setting
+('--ims-get-ims-services-enabled-setting').
+
+The new action takes a comma-separated key=value list of the services
+to change; the ones not given are left alone:
+
+  ims=yes|no    IMS service (registration)
+  voice=yes|no  voice over LTE
+  vt=yes|no     video telephony
+  wifi=yes|no   voice over WiFi
+  ut=yes|no     UT (supplementary services towards the TAS)
+  sms=yes|no    SMS over IMS
+  ussd=yes|no   USSD over IMS
+
+E.g. with an IMS stack in the host doing the calls, the modem's own
+client must stay off the ims PDN:
+
+  $ qmicli -p -d qrtr://0 --ims-bind=0 --client-no-release-cid
+  $ qmicli -p -d qrtr://0 --client-cid=1 \
+      --ims-set-ims-services-enabled-setting="voice=no,sms=no,ussd=no,ut=no"
+  [qrtr://0] IMS services enabled setting updated
+
+Tested on a Fairphone 6 (SM7635): the IMSA registration status went
+from 'registered' to 'not-registered', and the setting reads back.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/qmicli/qmicli-ims.c | 163 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 163 insertions(+)
+
+diff --git a/src/qmicli/qmicli-ims.c b/src/qmicli/qmicli-ims.c
+index b690597..dc90868 100644
+--- a/src/qmicli/qmicli-ims.c
++++ b/src/qmicli/qmicli-ims.c
+@@ -47,6 +47,7 @@ static Context *ctx;
+ /* Options */
+ static gint bind_flag = -1;
+ static gboolean get_services_enabled_flag;
++static gchar *set_services_enabled_str;
+ static gboolean noop_flag;
+ 
+ static GOptionEntry entries[] = {
+@@ -61,6 +62,12 @@ static GOptionEntry entries[] = {
+       "Get IMS Services Enabled Setting",
+       NULL
+     },
++#endif
++#if defined HAVE_QMI_MESSAGE_IMS_SET_IMS_SERVICES_ENABLED_SETTING
++    { "ims-set-ims-services-enabled-setting", 0, 0, G_OPTION_ARG_STRING, &set_services_enabled_str,
++      "Set IMS Services Enabled Setting (keys: ims, voice, vt, wifi, ut, sms, ussd; values: yes or no)",
++      "[\"key=value,...\"]"
++    },
+ #endif
+     { "ims-noop", 0, 0, G_OPTION_ARG_NONE, &noop_flag,
+       "Just allocate or release a IMS client. Use with `--client-no-release-cid' and/or `--client-cid'",
+@@ -95,6 +102,7 @@ qmicli_ims_options_enabled (void)
+ 
+     n_actions = ((bind_flag >= 0) +
+                  get_services_enabled_flag +
++                 !!set_services_enabled_str +
+                  noop_flag);
+ 
+     if (n_actions > 1) {
+@@ -221,6 +229,141 @@ get_services_enabled_ready (QmiClientIms *client,
+ 
+ #endif /* HAVE_QMI_MESSAGE_IMS_GET_IMS_SERVICES_ENABLED_SETTING */
+ 
++#if defined HAVE_QMI_MESSAGE_IMS_SET_IMS_SERVICES_ENABLED_SETTING
++
++typedef struct {
++    gint ims;
++    gint voice;
++    gint vt;
++    gint wifi;
++    gint ut;
++    gint sms;
++    gint ussd;
++} SetServicesEnabledProperties;
++
++static gboolean
++set_services_enabled_properties_handle (const gchar  *key,
++                                        const gchar  *value,
++                                        GError      **error,
++                                        gpointer      user_data)
++{
++    SetServicesEnabledProperties *props = user_data;
++    gboolean                      enabled;
++    gint                         *field = NULL;
++
++    if (!value || !value[0]) {
++        g_set_error (error, QMI_CORE_ERROR, QMI_CORE_ERROR_FAILED,
++                     "key '%s' requires a value", key);
++        return FALSE;
++    }
++
++    if (g_ascii_strcasecmp (key, "ims") == 0)
++        field = &props->ims;
++    else if (g_ascii_strcasecmp (key, "voice") == 0)
++        field = &props->voice;
++    else if (g_ascii_strcasecmp (key, "vt") == 0)
++        field = &props->vt;
++    else if (g_ascii_strcasecmp (key, "wifi") == 0)
++        field = &props->wifi;
++    else if (g_ascii_strcasecmp (key, "ut") == 0)
++        field = &props->ut;
++    else if (g_ascii_strcasecmp (key, "sms") == 0)
++        field = &props->sms;
++    else if (g_ascii_strcasecmp (key, "ussd") == 0)
++        field = &props->ussd;
++    else {
++        g_set_error (error, QMI_CORE_ERROR, QMI_CORE_ERROR_FAILED,
++                     "unrecognized key: '%s'", key);
++        return FALSE;
++    }
++
++    if (!qmicli_read_yes_no_from_string (value, &enabled)) {
++        g_set_error (error, QMI_CORE_ERROR, QMI_CORE_ERROR_FAILED,
++                     "failed reading key '%s' value: '%s'", key, value);
++        return FALSE;
++    }
++
++    *field = enabled;
++    return TRUE;
++}
++
++static QmiMessageImsSetImsServicesEnabledSettingInput *
++set_services_enabled_input_create (const gchar *str)
++{
++    g_autoptr(QmiMessageImsSetImsServicesEnabledSettingInput) input = NULL;
++    g_autoptr(GError)                                         error = NULL;
++    SetServicesEnabledProperties props = {
++        .ims   = -1,
++        .voice = -1,
++        .vt    = -1,
++        .wifi  = -1,
++        .ut    = -1,
++        .sms   = -1,
++        .ussd  = -1,
++    };
++
++    if (!qmicli_parse_key_value_string (str,
++                                        &error,
++                                        set_services_enabled_properties_handle,
++                                        &props)) {
++        g_printerr ("error: could not parse input string '%s'\n", error->message);
++        return NULL;
++    }
++
++    if (props.ims < 0 && props.voice < 0 && props.vt < 0 && props.wifi < 0 &&
++        props.ut < 0 && props.sms < 0 && props.ussd < 0) {
++        g_printerr ("error: at least one of 'ims', 'voice', 'vt', 'wifi', 'ut', 'sms' or 'ussd' is required\n");
++        return NULL;
++    }
++
++    input = qmi_message_ims_set_ims_services_enabled_setting_input_new ();
++    if ((props.ims >= 0 &&
++         !qmi_message_ims_set_ims_services_enabled_setting_input_set_ims_service_enabled (input, props.ims, &error)) ||
++        (props.voice >= 0 &&
++         !qmi_message_ims_set_ims_services_enabled_setting_input_set_ims_voice_over_lte_enable (input, props.voice, &error)) ||
++        (props.vt >= 0 &&
++         !qmi_message_ims_set_ims_services_enabled_setting_input_set_ims_video_telephony_service_enable (input, props.vt, &error)) ||
++        (props.wifi >= 0 &&
++         !qmi_message_ims_set_ims_services_enabled_setting_input_set_ims_voice_wifi_service_enable (input, props.wifi, &error)) ||
++        (props.ut >= 0 &&
++         !qmi_message_ims_set_ims_services_enabled_setting_input_set_ims_ut_service_enable (input, props.ut, &error)) ||
++        (props.sms >= 0 &&
++         !qmi_message_ims_set_ims_services_enabled_setting_input_set_ims_sms_service_enable (input, props.sms, &error)) ||
++        (props.ussd >= 0 &&
++         !qmi_message_ims_set_ims_services_enabled_setting_input_set_ims_ussd_service_enabled (input, props.ussd, &error))) {
++        g_printerr ("error: couldn't create input data bundle: '%s'\n", error->message);
++        return NULL;
++    }
++
++    return g_steal_pointer (&input);
++}
++
++static void
++set_services_enabled_ready (QmiClientIms *client,
++                            GAsyncResult *res)
++{
++    g_autoptr(QmiMessageImsSetImsServicesEnabledSettingOutput) output = NULL;
++    g_autoptr(GError)                                          error = NULL;
++
++    output = qmi_client_ims_set_ims_services_enabled_setting_finish (client, res, &error);
++    if (!output) {
++        g_printerr ("error: operation failed: %s\n", error->message);
++        operation_shutdown (FALSE);
++        return;
++    }
++
++    if (!qmi_message_ims_set_ims_services_enabled_setting_output_get_result (output, &error)) {
++        g_printerr ("error: couldn't set IMS services enabled setting: %s\n", error->message);
++        operation_shutdown (FALSE);
++        return;
++    }
++
++    g_print ("[%s] IMS services enabled setting updated\n", qmi_device_get_path_display (ctx->device));
++    operation_shutdown (TRUE);
++}
++
++#endif /* HAVE_QMI_MESSAGE_IMS_SET_IMS_SERVICES_ENABLED_SETTING */
++
+ static gboolean
+ noop_cb (gpointer unused)
+ {
+@@ -269,6 +412,26 @@ qmicli_ims_run (QmiDevice *device,
+         return;
+     }
+ #endif /* HAVE_QMI_MESSAGE_IMS_GET_IMS_SERVICES_ENABLED_SETTING */
++#if defined HAVE_QMI_MESSAGE_IMS_SET_IMS_SERVICES_ENABLED_SETTING
++    if (set_services_enabled_str) {
++        g_autoptr(QmiMessageImsSetImsServicesEnabledSettingInput) input = NULL;
++
++        input = set_services_enabled_input_create (set_services_enabled_str);
++        if (!input) {
++            operation_shutdown (FALSE);
++            return;
++        }
++
++        g_debug ("Asynchronously setting services enabled setting...");
++        qmi_client_ims_set_ims_services_enabled_setting (ctx->client,
++                                                         input,
++                                                         10,
++                                                         ctx->cancellable,
++                                                         (GAsyncReadyCallback)set_services_enabled_ready,
++                                                         NULL);
++        return;
++    }
++#endif /* HAVE_QMI_MESSAGE_IMS_SET_IMS_SERVICES_ENABLED_SETTING */
+ 
+     /* Just client allocate/release? */
+     if (noop_flag) {
+-- 
+2.56.1
+

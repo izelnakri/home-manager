@@ -22,6 +22,20 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.sos.fp6;
+  # qmicli with --pdc-load-config fixed (it crashed on every load; libqmi 1.38.0, the latest release,
+  # and main still free the mapped file: ./libqmi-pdc-load-config-free.patch) and a setter for the
+  # modem's own IMS services (imsd mode turns its VoLTE off: ./libqmi-ims-set-services.patch).
+  # Both are for upstream: UPSTREAM.md.
+  qmicli = "${pkgs.libqmi.overrideAttrs (o: {
+    patches = (o.patches or [ ]) ++ [ ./libqmi-pdc-load-config-free.patch ./libqmi-ims-set-services.patch ];
+    doCheck = false;
+  })}/bin/qmicli";
+  carrierEnv = {
+    SOS_QMICLI = qmicli;
+    SOS_MMCLI = "${config.networking.modemmanager.package}/bin/mmcli";
+    SOS_CARRIERS = "${./fp6-carriers.conf}";
+    SOS_VOICE = cfg.voice; # (voice.nix: with imsd, no carrier profile)
+  };
   # /run/sos-firmware: the system's firmware (the path NixOS gives the kernel) as links to its
   # files, modem_a's modem files in place of ours; the kernel's firmware path pointed at it.
   # (sos-fp6-modem-fw below; and at each switch, whose activation points the path back at the store.)
@@ -207,21 +221,21 @@ in
         after = [ "ModemManager.service" "sos-fp6-modem-fw.service" "sos-fp6-imei.service" ];
         wants = [ "ModemManager.service" ];
         wantedBy = [ "multi-user.target" ];
-        environment = {
-          # qmicli with --pdc-load-config fixed (it crashed on every load; libqmi 1.38.0, the latest
-          # release, and main still free the mapped file); only for this service.
-          SOS_QMICLI = "${pkgs.libqmi.overrideAttrs (o: {
-            patches = (o.patches or [ ]) ++ [ ./libqmi-pdc-load-config-free.patch ];
-            doCheck = false;
-          })}/bin/qmicli";
-          SOS_MMCLI = "${config.networking.modemmanager.package}/bin/mmcli";
-          SOS_CARRIERS = "${./fp6-carriers.conf}";
-        };
+        environment = carrierEnv;
         serviceConfig = {
           Type = "exec";
           ExecStart = "${pkgs.python3Minimal}/bin/python3 -I ${./fp6-carrier.py}";
         };
       };
+      # The same from a terminal: `sudo sos-fp6-carrier --list` (every network the firmware has a
+      # profile for, and the pick), `--dry`; and qmicli, the fixed one, for the modem's QMI services
+      # (MANUAL-TESTS.md: VoLTE status, profiles).
+      environment.systemPackages = [
+        (pkgs.writeShellScriptBin "sos-fp6-carrier" ''
+          ${lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n") carrierEnv)}exec ${pkgs.python3Minimal}/bin/python3 -I ${./fp6-carrier.py} "$@"
+        '')
+        (pkgs.writeShellScriptBin "qmicli" ''exec ${qmicli} "$@"'')
+      ];
       systemd.services.ModemManager = {
         after = [ "rmtfs.service" "sos-fp6-uim.service" "sos-fp6-imei.service" ];
         wants = [ "rmtfs.service" "sos-fp6-uim.service" "sos-fp6-imei.service" ];

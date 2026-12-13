@@ -1,4 +1,8 @@
-broadband-modem-qmi: skip calls in an unmapped QMI state, don't abort
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Sun, 13 Dec 2026 22:31:02 +0300
+Subject: [PATCH] broadband-modem-qmi: skip calls in an unmapped QMI state,
+ don't abort
 
 Both call-status paths (the all-call-status indication and the get-all-call-info
 reply) turn a QMI call state they don't know into MM_CALL_STATE_UNKNOWN and hand
@@ -10,9 +14,16 @@ soon as the modem reports a state ModemManager knows. Seen: state 11 (newer
 than libqmi's list, which ends at 10, SETUP) for about a second before INCOMING;
 the call then rang, was answered and hung up normally.
 
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/mm-broadband-modem-qmi.c | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/src/mm-broadband-modem-qmi.c b/src/mm-broadband-modem-qmi.c
+index 7ce39d5..e6be94d 100644
 --- a/src/mm-broadband-modem-qmi.c
 +++ b/src/mm-broadband-modem-qmi.c
-@@ -10661,6 +10661,16 @@
+@@ -10661,6 +10661,16 @@ all_call_status_indication_cb (QmiClientVoice                        *client,
                      break;
                  }
  
@@ -29,7 +40,7 @@ the call then rang, was answered and hung up normally.
                  call_info_list = g_list_append (call_info_list, call_info);
              }
          }
-@@ -11104,6 +11114,16 @@
+@@ -11104,6 +11114,16 @@ process_get_all_call_info (QmiClientVoice                       *client,
                      break;
                  }
  
@@ -46,3 +57,6 @@ the call then rang, was answered and hung up normally.
                  call_info_list = g_list_append (call_info_list, call_info);
              }
          }
+-- 
+2.56.1
+

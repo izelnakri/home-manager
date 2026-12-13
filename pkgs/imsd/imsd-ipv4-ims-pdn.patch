@@ -1,0 +1,404 @@
+From 6c840449851b7d7abd92080ab786b3449f543bbb Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Sun, 13 Dec 2026 23:33:59 +0300
+Subject: [PATCH] ims-pdn-up, imsd, imsd-pcscf: an IPv4 ims PDN, for carriers
+ without an IPv6 one
+
+Vodafone TR (286 02) grants no IPv6 ims PDN: an IPv6 request on the ims
+profile is refused with cause 33 (service option not subscribed), an
+IPv4v6 one granted IPv4 only, after which the modem disallows and then
+throttles every IPv6 call on the APN (pdn-ipv6-call-disallowed,
+pdn-ipv6-call-throttled). The bring-up only configured an IPv6 address,
+so imsd never registered there.
+
+The daemon already speaks IPv4 (its sockets, the SDP's IN IP4, the
+SIP host:port, the xfrm selectors' /32, the P-CSCF and media routes); only
+the hand-off assumed IPv6:
+
+- ims-pdn-up.sh: with IMS_IP_TYPE unset, such an answer to the IPv6
+  request (cause 33 or 50, or the modem's memory of one) gets one IPv4
+  request at once. The PDN is configured in the family the bearer got
+  (an IPv6 address when it has one, else IPv4: the address, the MTU, a
+  /32 host route to the P-CSCF); discovery asks for that family's list;
+  PCSCF= may be an IPv4 address on an IPv4 PDN. IMS_IP_TYPE=ipv4 starts
+  with IPv4.
+- imsd: PCSCF_DISCOVERED= is read in the family of LOCAL= (the IPv4
+  entries on an IPv4 PDN); PCSCF= may be an IPv4 address, in ip's spelling.
+- imsd-pcscf: --family 4|6 (6): the family whose settings the modem
+  shows the client (Set IP Family), and whose list decides the exit.
+- util: Canonical4 (the dotted quad as ip prints it: no leading zeros,
+  no prefix, no port), ParseAddressList(..., v4); tests for both.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ implementations/main.cpp  | 10 ++++--
+ implementations/pcscf.cpp | 18 +++++++---
+ interfaces/Imsd-Util.cppm | 36 +++++++++++++++++---
+ packaging/ims-pdn-up.sh   | 69 ++++++++++++++++++++++++++++++++-------
+ tests/Util/main.cpp       | 15 +++++++++
+ 5 files changed, 123 insertions(+), 25 deletions(-)
+
+diff --git a/implementations/main.cpp b/implementations/main.cpp
+index 19187b9..72543b5 100644
+--- a/implementations/main.cpp
++++ b/implementations/main.cpp
+@@ -395,9 +395,12 @@ void LogAudioSession() {
+ // list the bring-up read from the PDN's PCO (comma-separated IPv6, PCO
+ // order). `discovered` and `rejected` get the list and what was not an
+ // IPv6 literal, for the caller's log lines.
++// An IPv4 ims PDN (LOCAL= an IPv4 address: a carrier that grants no IPv6
++// one, Vodafone TR) takes the list's IPv4 addresses instead.
+ std::string FreshPcscfFromEnv(std::vector<std::string>* discovered = nullptr, std::vector<std::string>* rejected = nullptr) {
+     std::string configured = imsd::util::CanonicalAddr(EnvOr("PCSCF", ""));
+-    std::vector<std::string> list = imsd::util::ParseAddressList(EnvOr("PCSCF_DISCOVERED", ""), rejected);
++    const bool v4 = imsd::util::Canonical4(EnvOr("LOCAL", "")).has_value();
++    std::vector<std::string> list = imsd::util::ParseAddressList(EnvOr("PCSCF_DISCOVERED", ""), rejected, v4);
+     if (discovered) *discovered = list;
+     if (!configured.empty()) return configured;
+     return list.empty() ? std::string() : list.front();
+@@ -1682,7 +1685,8 @@ public:
+                                              : std::format("pcscf: configured {}; discovery gave {} (ignored: PCSCF= wins)", configured, list));
+             else if (!pcscfCandidates_.empty())
+                 Log(std::format("pcscf: discovered {} (using {})", list, pcscfTarget_));
+-            for (const std::string& r : rejected) Log(std::format("pcscf: PCSCF_DISCOVERED entry '{}' is not an IPv6 address; ignored", r));
++            for (const std::string& r : rejected) Log(std::format("pcscf: PCSCF_DISCOVERED entry '{}' is not an {} address; ignored", r,
++                                                                 imsd::util::Canonical4(EnvOr("LOCAL", "")) ? "IPv4" : "IPv6"));
+         }
+         pcscfPort_ = std::atoi(EnvOr("PCSCF_PORT", "5060").c_str());
+         dev_ = EnvOr("DEV", "qmapmux0.0");
+@@ -2271,7 +2275,7 @@ private:
+         // 5952 — what the journal and `ip xfrm` show). Another spelling is
+         // refused with the one to use rather than normalised, so the bring-up
+         // script, which routes the value as typed, and the daemon agree on it.
+-        if (std::string raw = EnvOr("PCSCF", ""); !raw.empty()) {
++        if (std::string raw = EnvOr("PCSCF", ""); !raw.empty() && !imsd::util::Canonical4(raw)) {  // (an IPv4 one: already in ip's spelling)
+             auto canon = imsd::util::CanonicalIp6(raw);
+             if (!canon || *canon != raw) throw std::runtime_error(std::format("PCSCF='{}' is not written as ip prints it; use PCSCF={}", raw, canon.value_or("<one bare IPv6 address, RFC 5952 form>")));
+         }
+diff --git a/implementations/pcscf.cpp b/implementations/pcscf.cpp
+index 0e180f2..8ccfd41 100644
+--- a/implementations/pcscf.cpp
++++ b/implementations/pcscf.cpp
+@@ -26,15 +26,17 @@ Usage: imsd-pcscf --mux <id> [--ep-type 4] [--ep-iface 1] [--node 0]
+   --profile  the ims profile's 3GPP index: adds the profile's "PCSCF Address
+              Using PCO" flag to the output (did the modem ask the network at
+              all?)
++  --family   the PDN's IP family, 4 or 6 (6): which family's settings the
++             modem shows the client, and which list decides the exit
+   --timeout  the whole run's budget in seconds (10)
+   -v         every request and answer in hex, on stderr
+ Output, one item per line:
+   <ipv6 address>                      the P-CSCF list, PCO order
+-  v4 <address>                        an IPv4 P-CSCF (unusable on an IPv6 PDN)
++  v4 <address>                        an IPv4 P-CSCF (unusable on an IPv6 PDN; the list with --family 4)
+   fqdn <name>                         a P-CSCF name
+   flag pco-requested <0|1>            the call's TLV 0x22
+   flag profile-pcscf-via-pco <0|1>    the profile's flag (with --profile)
+-Exit: 0 at least one IPv6 address; 2 none; 1 an error (text on stderr —
++Exit: 0 at least one address of the family; 2 none; 1 an error (text on stderr —
+       `OutOfCall` means the bound client does not see a call on that mux).
+ */
+ 
+@@ -153,7 +155,7 @@ namespace {
+     };
+ 
+     void Usage() {
+-        std::println(std::cerr, "usage: imsd-pcscf --mux <id> [--ep-type 4] [--ep-iface 1] [--node 0] [--profile <idx>] [--timeout <s>] [-v]");
++        std::println(std::cerr, "usage: imsd-pcscf --mux <id> [--ep-type 4] [--ep-iface 1] [--node 0] [--profile <idx>] [--family 4|6] [--timeout <s>] [-v]");
+     }
+ }
+ 
+@@ -163,6 +165,7 @@ int main(int argc, char** argv) {
+     std::uint32_t epType = imsd::qmi::EndpointEmbedded;
+     std::uint32_t epIface = imsd::qmi::EndpointInterfaceIpa;
+     std::uint32_t node = 0;
++    std::uint8_t family = imsd::qmi::IpFamilyV6;
+     double timeout = 10.0;
+     auto num = [&](int& i, const char* what) -> std::optional<long> {
+         if (i + 1 >= argc) { Err(std::format("{} needs a value", what)); return std::nullopt; }
+@@ -180,6 +183,11 @@ int main(int argc, char** argv) {
+         else if (a == "--ep-type") { if (!(v = num(i, "--ep-type"))) return 1; epType = static_cast<std::uint32_t>(*v); }
+         else if (a == "--ep-iface") { if (!(v = num(i, "--ep-iface"))) return 1; epIface = static_cast<std::uint32_t>(*v); }
+         else if (a == "--node") { if (!(v = num(i, "--node"))) return 1; node = static_cast<std::uint32_t>(*v); }
++        else if (a == "--family") {
++            if (!(v = num(i, "--family"))) return 1;
++            if (*v != 4 && *v != 6) { Err("--family: 4 or 6"); return 1; }
++            family = static_cast<std::uint8_t>(*v);
++        }
+         else if (a == "--timeout") {
+             if (i + 1 >= argc) { Err("--timeout needs a value"); return 1; }
+             timeout = std::atof(argv[++i]);
+@@ -208,7 +216,7 @@ int main(int argc, char** argv) {
+     };
+     using namespace imsd::qmi;
+     if (!step(BindMuxDataPort(c.NextTxn(), epType, epIface, static_cast<std::uint8_t>(*mux)), MsgBindMuxDataPort, "Bind Mux Data Port")) return 1;
+-    if (!step(SetIpFamily(c.NextTxn(), IpFamilyV6), MsgSetIpFamily, "Set IP Family")) return 1;
++    if (!step(SetIpFamily(c.NextTxn(), family), MsgSetIpFamily, "Set IP Family")) return 1;
+     if (Verbose) {
+         if (auto r = step(GetPacketServiceStatus(c.NextTxn()), MsgGetPacketServiceStatus, "Get Packet Service Status"))
+             Err(std::format("packet service status: {}", PacketServiceStatus(*r) ? std::to_string(*PacketServiceStatus(*r)) : "?"));
+@@ -234,5 +242,5 @@ int main(int argc, char** argv) {
+             Err(std::format("Get Profile Settings: error {} ({})", r->error, ErrorName(r->error)));
+         }
+     }
+-    return lists.ipv6.empty() ? 2 : 0;
++    return (family == IpFamilyV6 ? lists.ipv6 : lists.ipv4).empty() ? 2 : 0;
+ }
+diff --git a/interfaces/Imsd-Util.cppm b/interfaces/Imsd-Util.cppm
+index 3578ba9..af0bb16 100644
+--- a/interfaces/Imsd-Util.cppm
++++ b/interfaces/Imsd-Util.cppm
+@@ -116,6 +116,31 @@ export namespace imsd::util {
+         return out;
+     }
+ 
++    // An IPv4 address in the one spelling iproute2 and inet_ntop print: four
++    // decimal fields 0..255, no leading zeros (inet_aton would read "010" as
++    // octal), no surrounding blanks. nullopt for anything else: a name, an
++    // IPv6 literal, a prefix length, a port.
++    inline std::optional<std::string> Canonical4(std::string_view s) {
++        int fields = 0;
++        std::size_t start = 0;
++        while (true) {
++            std::size_t dot = s.find('.', start);
++            std::string_view f = s.substr(start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
++            if (f.empty() || f.size() > 3 || (f.size() > 1 && f.front() == '0')) return std::nullopt;
++            int v = 0;
++            for (char c : f) {
++                if (c < '0' || c > '9') return std::nullopt;
++                v = v * 10 + (c - '0');
++            }
++            if (v > 255) return std::nullopt;
++            fields++;
++            if (dot == std::string_view::npos) break;
++            start = dot + 1;
++        }
++        if (fields != 4) return std::nullopt;
++        return std::string(s);
++    }
++
+     // The canonical text of any address imsd compares or logs: an IPv6
+     // literal in RFC 5952 form, anything else (an IPv4 address, a malformed
+     // IPv6 that the caller's own checks will refuse) unchanged.
+@@ -125,10 +150,11 @@ export namespace imsd::util {
+     }
+ 
+     // A comma-separated address list (PCSCF_DISCOVERED=) → the canonical IPv6
+-    // literals in it, in order, duplicates dropped. Entries that are not an
+-    // IPv6 literal (an IPv4 address, a name, garbage) go to `rejected` when
+-    // the caller asks for them; blanks are skipped.
+-    inline std::vector<std::string> ParseAddressList(std::string_view list, std::vector<std::string>* rejected = nullptr) {
++    // literals in it, in order, duplicates dropped — or with `v4` (an IPv4
++    // ims PDN: the carrier grants no IPv6 one) the IPv4 addresses instead.
++    // Entries not of that family (the other family, a name, garbage) go to
++    // `rejected` when the caller asks for them; blanks are skipped.
++    inline std::vector<std::string> ParseAddressList(std::string_view list, std::vector<std::string>* rejected = nullptr, bool v4 = false) {
+         std::vector<std::string> out;
+         std::size_t start = 0;
+         while (start <= list.size()) {
+@@ -137,7 +163,7 @@ export namespace imsd::util {
+             while (!item.empty() && (item.front() == ' ' || item.front() == '\t')) item.remove_prefix(1);
+             while (!item.empty() && (item.back() == ' ' || item.back() == '\t')) item.remove_suffix(1);
+             if (!item.empty()) {
+-                if (auto c = CanonicalIp6(item)) {
++                if (auto c = v4 ? Canonical4(item) : CanonicalIp6(item)) {
+                     if (std::find(out.begin(), out.end(), *c) == out.end()) out.push_back(*c);
+                 } else if (rejected) {
+                     rejected->emplace_back(item);
+diff --git a/packaging/ims-pdn-up.sh b/packaging/ims-pdn-up.sh
+index 0342941..fbf7688 100644
+--- a/packaging/ims-pdn-up.sh
++++ b/packaging/ims-pdn-up.sh
+@@ -18,7 +18,12 @@
+ # Configuration, via the unit's EnvironmentFile /etc/imsd.env (also read
+ # directly so manual runs behave the same):
+ #   IMS_APN          ims APN name (default ims)
+-#   IMS_IP_TYPE      bearer ip-type (default ipv6)
++#   IMS_IP_TYPE      bearer ip-type (default ipv6; unset, a network that
++#                    answers an IPv6 request with "not subscribed" or
++#                    "IPv4 only allowed" — or a modem that remembers such an
++#                    answer — gets one IPv4 request instead: Vodafone TR's
++#                    ims PDN is IPv4-only, 2026-12-13). ipv4: IPv4 from the
++#                    start
+ #   IMS_PROFILE_ID   3GPP profile index to connect through (default: looked up
+ #                    by APN in the modem's profile list; empty/none = connect by
+ #                    APN string). A profile-indexed call is exempt from the
+@@ -68,6 +73,7 @@ envval() {  # $1 = key — for manual runs; under systemd the vars are inherited
+     sed -n "s/^$1=//p" "$IMSD_ENV" 2>/dev/null | tail -n1 | tr -d '"'
+ }
+ IP_TYPE=${IMS_IP_TYPE:-$(envval IMS_IP_TYPE)}
++IP_FALLBACK=; [ -n "$IP_TYPE" ] || IP_FALLBACK=ipv4   # (only when not set by hand)
+ IP_TYPE=${IP_TYPE:-ipv6}
+ IMS_APN=${IMS_APN:-$(envval IMS_APN)}
+ IMS_APN=${IMS_APN:-ims}
+@@ -308,6 +314,17 @@ while [ -z "$BEARER" ]; do
+         BEARER=$B
+     else
+         ST=$(modem_state); PS=$(packet_state)
++        # the network grants no IPv6 ims PDN: cause 33 (Vodafone TR) or 50, or
++        # the modem's memory of one such answer (its IPv6 calls on the APN
++        # disallowed, then throttled) — one IPv4 request instead, at once
++        case "$IP_FALLBACK:$OUT" in
++            ipv4:*MobileEquipment.ServiceOptionNotSubscribed:*|ipv4:*MobileEquipment.Ipv4OnlyAllowed:*|ipv4:*pdn-ipv6-call-disallowed*|ipv4:*pdn-ipv6-call-throttled*)
++                log "connect attempt $n: no IPv6 ims PDN here ($(squash "$OUT")): asking for IPv4"
++                IP_TYPE=ipv4; IP_FALLBACK=
++                mmcli -m "$MODEM" --delete-bearer="$B" >/dev/null 2>&1 || true
++                n=$((n - 1)); REFUSED=0
++                continue ;;
++        esac
+         log "connect attempt $n failed (state: ${ST:-unknown}, packet service: ${PS:-unknown}): $(squash "$OUT"); retrying in 10 s"
+         # a refusal is the network's answer, as ModemManager types it: a
+         # persistent 3GPP cause — not subscribed, unknown APN, barred, not
+@@ -340,10 +357,20 @@ done
+ log "connected: $BEARER"
+ 
+ # ---- configure the muxed netdev with the MM-assigned address
++# The family is the bearer's own: an IPv6 address when it has one, else an
++# IPv4 one (the fallback above, an adopted IPv4 PDN of an earlier run)
+ INFO=$(kv -b "$BEARER")
+ IFACE=$(echo "$INFO" | sed -n 's/^bearer\.status\.interface  *: *//p')
++FAM=6
+ ADDR=$(echo "$INFO" | sed -n 's/^bearer\.ipv6-config\.address  *: *//p')
+ PREFIX=$(echo "$INFO" | sed -n 's/^bearer\.ipv6-config\.prefix  *: *//p')
++case "$ADDR" in ''|--)
++    FAM=4
++    ADDR=$(echo "$INFO" | sed -n 's/^bearer\.ipv4-config\.address  *: *//p')
++    PREFIX=$(echo "$INFO" | sed -n 's/^bearer\.ipv4-config\.prefix  *: *//p')
++    case "$ADDR" in --) ADDR= ;; esac
++    case "$PREFIX" in ''|--|*[!0-9]*) PREFIX=32 ;; esac ;;
++esac
+ if [ -z "$IFACE" ] || [ -z "$ADDR" ]; then
+     log "bearer up but no interface/address in mmcli output"
+     exit 1
+@@ -366,12 +393,18 @@ fi
+ # option has been processed, and a send in that window would otherwise be
+ # sized by the link's default MTU. NetworkManager does the same for its
+ # bearers. An RA MTU no larger than the link's is still applied.
+-MTU=$(echo "$INFO" | sed -n 's/^bearer\.ipv6-config\.mtu  *: *//p')
++MTU=$(echo "$INFO" | sed -n "s/^bearer\.ipv${FAM}-config\.mtu  *: *//p")
+ case "$MTU" in ''|--|*[!0-9]*) MTU= ;; esac
+ if [ -n "$MTU" ] && [ "$MTU" -ge 1280 ]; then
+     ip link set "$IFACE" mtu "$MTU" || log "could not set mtu $MTU on $IFACE (continuing)"
+ fi
+ ip link set "$IFACE" up || exit 1
++if [ "$FAM" = 4 ]; then
++    # an IPv4 ims PDN: the address and nothing else (no default route: the
++    # P-CSCF and media peers get host routes, as on IPv6)
++    ip -4 addr replace "$ADDR/$PREFIX" dev "$IFACE" || exit 1
++    log "$IFACE up, $ADDR/$PREFIX (IPv4 ims PDN), mtu $(cat "/sys/class/net/$IFACE/mtu" 2>/dev/null)"
++else
+ ip -6 addr replace "$ADDR/${PREFIX:-64}" dev "$IFACE" || exit 1
+ 
+ # wait out IPv6 DAD: binding a tentative address gives EADDRNOTAVAIL
+@@ -383,6 +416,7 @@ while ip -6 addr show dev "$IFACE" | grep -q tentative; do
+     sleep 1
+ done
+ log "$IFACE up, $ADDR/${PREFIX:-64}, ipv6 mtu $(cat "/proc/sys/net/ipv6/conf/$IFACE/mtu" 2>/dev/null)"
++fi
+ 
+ # a default route an earlier RA already installed (the link was up before
+ # this run: an imsd restart) — accept_ra_defrtr=0 leaves an existing one in
+@@ -423,7 +457,9 @@ fi
+ # target) needs its own host route. Without the route imsd cannot reach the
+ # P-CSCF, so a route failure is the unit's failure.
+ route_pcscf() {  # $1 = address
+-    OUT=$(ip -6 route replace "$1/128" dev "$IFACE" 2>&1) ||
++    if [ "$FAM" = 4 ]; then R="-4 route replace $1/32"; else R="-6 route replace $1/128"; fi
++    # shellcheck disable=SC2086
++    OUT=$(ip $R dev "$IFACE" 2>&1) ||
+         { log "host route to P-CSCF $1 failed: $(squash "$OUT")"; exit 1; }
+     log "host route to P-CSCF $1 dev $IFACE"
+ }
+@@ -432,23 +468,28 @@ DISCOVERED=
+ DISCOVERY=skipped
+ case "$PCSCF" in
+     '')
+-        if [ "$IP_TYPE" = ipv4 ]; then
+-            log "P-CSCF discovery: not for IMS_IP_TYPE=$IP_TYPE — the bring-up configures only the PDN's IPv6 address"
++        if false; then
++            :   # (Was: no discovery for IMS_IP_TYPE=ipv4 — the bring-up configured only an IPv6 address)
+         else
+             MUX=$(ip -d link show "$IFACE" 2>/dev/null | sed -n 's/.*rmnet mux_id \([0-9]*\).*/\1/p' | head -n1)
+             if [ -z "$MUX" ]; then
+                 log "P-CSCF discovery: no rmnet mux id on $IFACE (ip -d link); set PCSCF="
+             else
+                 DISCOVERY=failed
+-                OUT=$("${IMSD_PCSCF:-/usr/libexec/imsd-pcscf}" --mux "$MUX" ${PROFILE_ID:+--profile "$PROFILE_ID"} --timeout 10 2>&1); rc=$?
++                OUT=$("${IMSD_PCSCF:-/usr/libexec/imsd-pcscf}" --mux "$MUX" --family "$FAM" ${PROFILE_ID:+--profile "$PROFILE_ID"} --timeout 10 2>&1); rc=$?
+                 V6=; SHOWN=; OTHER=; FLAGS=; ERR=; n=0
+                 while IFS= read -r line; do
+                     case "$line" in
+                         '') ;;
+-                        v4\ *|fqdn\ *) OTHER="${OTHER:+$OTHER }$line" ;;
++                        v4\ *) if [ "$FAM" = 4 ] && [ "$n" -lt 8 ]; then
++                                  n=$((n + 1)); a=${line#v4 }
++                                  V6="${V6:+$V6 }$a"; DISCOVERED="${DISCOVERED:+$DISCOVERED,}$a"; SHOWN="${SHOWN:+$SHOWN, }$a"
++                              elif [ "$FAM" = 6 ]; then OTHER="${OTHER:+$OTHER }$line"; fi ;;
++                        fqdn\ *) OTHER="${OTHER:+$OTHER }$line" ;;
+                         flag\ *) FLAGS="${FLAGS:+$FLAGS, }${line#flag }" ;;
+                         *[!0-9a-f:]*) ERR="${ERR:+$ERR }$line" ;;
+-                        *:*) [ "$n" -ge 8 ] && continue; n=$((n + 1))
++                        *:*) [ "$FAM" = 4 ] && { OTHER="${OTHER:+$OTHER }$line"; continue; }
++                             [ "$n" -ge 8 ] && continue; n=$((n + 1))
+                              V6="${V6:+$V6 }$line"; DISCOVERED="${DISCOVERED:+$DISCOVERED,}$line"; SHOWN="${SHOWN:+$SHOWN, }$line" ;;
+                         *) ERR="${ERR:+$ERR }$line" ;;
+                     esac
+@@ -458,12 +499,12 @@ EOF
+                 if [ -n "$V6" ]; then
+                     DISCOVERY=found
+                     log "P-CSCF discovered: $SHOWN${FLAGS:+ ($FLAGS)}"
+-                    [ -n "$OTHER" ] && log "P-CSCF discovery also gave $OTHER (not usable on the IPv6-only ims PDN)"
++                    [ -n "$OTHER" ] && log "P-CSCF discovery also gave $OTHER (not usable on the IPv$FAM ims PDN)"
+                     route_pcscf "${V6%% *}"   # the first: the daemon's fresh target; imsd routes the P-CSCF it uses itself as well (the fresh target, the resumed peer)
+                 else
+                     case $rc in
+                         0) log "P-CSCF discovery: nothing usable (imsd-pcscf printed no address${ERR:+: $ERR})" ;;
+-                        2) DISCOVERY=none; log "P-CSCF discovery: nothing usable (the PCO carried no IPv6 P-CSCF${OTHER:+; it gave $OTHER}${FLAGS:+; $FLAGS})" ;;
++                        2) DISCOVERY=none; log "P-CSCF discovery: nothing usable (the PCO carried no IPv$FAM P-CSCF${OTHER:+; it gave $OTHER}${FLAGS:+; $FLAGS})" ;;
+                         *) log "P-CSCF discovery: nothing usable (imsd-pcscf rc $rc${ERR:+: $ERR})" ;;
+                     esac
+                 fi
+@@ -471,8 +512,12 @@ EOF
+         fi ;;
+     *,*) log "PCSCF '$PCSCF' is a list; one address here (a list is PCSCF_DISCOVERED, the bring-up's)"; exit 1 ;;
+     *\[*) log "PCSCF '$PCSCF': write the bare address, as ip prints it (no brackets)"; exit 1 ;;
+-    *:*) log "P-CSCF $PCSCF configured: discovery skipped"; route_pcscf "$PCSCF" ;;
+-    *)   log "PCSCF '$PCSCF' is not an IPv6 address; the ims PDN is brought up IPv6-only"; exit 1 ;;
++    *:*) [ "$FAM" = 6 ] || { log "PCSCF '$PCSCF' is an IPv6 address; the ims PDN is IPv4"; exit 1; }
++         log "P-CSCF $PCSCF configured: discovery skipped"; route_pcscf "$PCSCF" ;;
++    *[!0-9.]*|*..*|.*|*.) log "PCSCF '$PCSCF' is not an IP address"; exit 1 ;;
++    *.*.*.*) [ "$FAM" = 4 ] || { log "PCSCF '$PCSCF' is an IPv4 address; the ims PDN is IPv6"; exit 1; }
++         log "P-CSCF $PCSCF configured: discovery skipped"; route_pcscf "$PCSCF" ;;
++    *)   log "PCSCF '$PCSCF' is not an IP address"; exit 1 ;;
+ esac
+ 
+ # ---- hand the connected ims netdev, the PDN's own address and the
+diff --git a/tests/Util/main.cpp b/tests/Util/main.cpp
+index 15b1925..1eae5bf 100644
+--- a/tests/Util/main.cpp
++++ b/tests/Util/main.cpp
+@@ -134,6 +134,21 @@ int main() {
+         Check(ParseAddressList("").empty(), "list: empty string");
+         Check(ParseAddressList(" , ,").empty(), "list: blanks only");
+         Check(ParseAddressList("2001:db8::1").size() == 1, "list: single entry, no rejected sink");
++        // an IPv4 ims PDN (Vodafone TR grants no IPv6 one): the IPv4 entries,
++        // the IPv6 ones rejected
++        rejected.clear();
++        auto l4 = ParseAddressList("10.1.1.1, 2001:db8::23,10.1.1.1,10.2.0.9 ,pcscf.example", &rejected, true);
++        Check(l4.size() == 2 && l4[0] == "10.1.1.1" && l4[1] == "10.2.0.9", "list v4: ordered, deduped");
++        Check(rejected.size() == 2 && rejected[0] == "2001:db8::23" && rejected[1] == "pcscf.example", "list v4: rejects reported in order");
++    }
++
++    // ---- Canonical4: the dotted quad as ip prints it
++    {
++        Check(Canonical4("10.156.44.121") == std::optional<std::string>("10.156.44.121"), "v4: plain");
++        Check(Canonical4("0.0.0.0").has_value() && Canonical4("255.255.255.255").has_value(), "v4: bounds");
++        for (std::string_view s : {"", "10.1.1", "10.1.1.1.1", "10.1.1.256", "010.1.1.1", "10.1.1.1/30",
++                                   "10.1.1.1:5060", " 10.1.1.1", "a.b.c.d", "10..1.1", "2001:db8::1", "1.2.3.4."})
++            Check(!Canonical4(s), std::format("v4 rejects '{}'", s));
+     }
+ 
+     // ---- WholeSeconds: a setting that counts seconds (CRLF_KEEPALIVE=)
+-- 
+2.56.1
+

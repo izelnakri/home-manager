@@ -4,6 +4,8 @@
 #  - the choice, on a tree of profiles built here the same way: the one listing the SIM's network;
 #    of several, the full one (VoLTE/Commercial) over Non_VoLTE/IMSless/VoWiFi/Cricket, never a
 #    Lab/Test/M2M one; fp6-carriers.conf's exceptions win; no profile -> ROW; 3-digit MNCs;
+#  - the phone's own pins (--set/--unset): they win over both, --unset drops only that network's;
+#  - the modem's own IMS toggle: the FP6's readback parsed, one set request only when it differs;
 #  - fp6-carriers.conf: every line an MCC MNC and a path, no network twice.
 # The modem's side (loading, activating, VoLTE) needs the phone: `sos-fp6-carrier --list` and
 # `systemctl status sos-fp6-carrier` there, and MANUAL-TESTS.md.
@@ -68,6 +70,46 @@ pkgs.runCommand "fp6-carrier-test" { nativeBuildInputs = [ pkgs.python3Minimal ]
   assert pick(cat, {}, '28601') == 'common/ROW/Commercial'                # Turkcell: none
   assert pick(cat, over, '311480') == 'NA/Verizon/hVoLTE'                 # the exceptions win
   assert pick(cat, over, '20416') == 'EU/DT/Commercial/NL'
+
+  # The phone's own pins (sos-fp6-carrier --set/--unset): they win, --unset drops only that network's.
+  g['OVERRIDES'] = d + '/state/overrides.conf'
+  g['CONF'] = conf
+  g['set_override']('28602', 'common/ROW/Commercial')
+  g['set_override']('310410', 'NA/ATT/Non_VoLTE')
+  assert pick(cat, g['overrides'](), '28602') == 'common/ROW/Commercial'
+  assert pick(cat, g['overrides'](), '310410') == 'NA/ATT/Non_VoLTE'
+  assert pick(cat, g['overrides'](), '311480') == 'NA/Verizon/hVoLTE'   # (the built-in ones stay)
+  g['set_override']('28602', 'EU/Vodafone/VoLTE/Turkey')                # (a new pin replaces it)
+  assert open(g['OVERRIDES']).read().count('28602') == 1
+  g['set_override']('28602', None)
+  assert pick(cat, g['overrides'](), '28602') == 'EU/Vodafone/VoLTE/Turkey'
+  assert pick(cat, g['overrides'](), '310410') == 'NA/ATT/Non_VoLTE'
+
+  # The modem's own IMS services (imsd mode: off; modem mode: on again). Its readback as qmicli
+  # prints it on the FP6 (2026-12-13); a set only for what differs, the four services in one request.
+  sent, state = [], {'voice': 'yes', 'sms': 'yes', 'ussd': 'yes', 'ut': 'yes'}
+  def fake_qmi(*args, timeout=90):
+    sent.append(args)
+    if '--ims-bind=0' in args:
+      return 0, "[qrtr://0] IMS Settings bind successful\n[qrtr://0] Client ID not released:\n\tService: 'ims'\n\t    CID: '3'\n"
+    if '--ims-get-ims-services-enabled-setting' in args:
+      return 0, ("[qrtr://0] IMS services:\n\t          Voice service enabled: %(voice)s\n"
+                 "\tVideo Telephony service enabled: no\n\t     Voice WiFi service enabled: no\n"
+                 "\t       IMS registration enabled: yes\n\t      UE to TAS service enabled: %(ut)s\n"
+                 "\t            SMS service enabled: %(sms)s\n\t           USSD service enabled: %(ussd)s\n") % state
+    for a in args:
+      if a.startswith('--ims-set-ims-services-enabled-setting='):
+        state.update(kv.split('=') for kv in a.split('=', 1)[1].split(','))
+        return 0, '[qrtr://0] IMS services enabled setting updated\n'
+    return 1, 'unexpected'
+  g['qmi'], g['log'] = fake_qmi, lambda m: None
+  assert g['ensure_modem_ims'](False) and set(state.values()) == {'no'}, state
+  sets = [a for c in sent for a in c if a.startswith('--ims-set')]
+  assert sets == ['--ims-set-ims-services-enabled-setting=voice=no,sms=no,ussd=no,ut=no'], sets
+  assert all('--client-cid=3' in c for c in sent if '--ims-bind=0' not in c)
+  del sent[:]
+  assert g['ensure_modem_ims'](False) and not [c for c in sent if any(a.startswith('--ims-set') for a in c)]
+  assert g['ensure_modem_ims'](True) and set(state.values()) == {'yes'}, state
 
   # fp6-carriers.conf
   seen = {}
