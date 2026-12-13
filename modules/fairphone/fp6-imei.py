@@ -10,8 +10,12 @@
 # 14 digits two per byte, low nibble first), then the SIM slot (0, 1). The reply: TLV 1 the
 # length, TLV 2 the status (0: written), TLV 3 the data.
 #
+# Where: tctd reads 15 bytes at 0x24 for SIM slot 1 and 15 at 0x263 for slot 2 (lseek64/read
+# before the two sends); so does this, each checked (15 digits, the Luhn checksum) before use.
 # Only this phone's own numbers, read from its own factory partition (read-only): nothing to pass
 # in, and nothing printed but their count. `--check FILE`: parse FILE only (the tests).
+# (Was: every checksum-valid 15-digit run in the partition, in order of appearance: the same two
+# here, but the slots only by luck.)
 import socket, struct, sys, time
 
 AF_QIPCRTR = 42
@@ -19,6 +23,7 @@ QRTR_PORT_CTRL = 0xFFFFFFFE
 QRTR_TYPE_NEW_SERVER, QRTR_TYPE_NEW_LOOKUP = 4, 10
 SERVICE, MSG_NV_WRITE, NV_UE_IMEI = 0x2FF, 0x30, 550
 TRACEABILITY = '/dev/disk/by-partlabel/traceability'
+OFFSETS = (0x24, 0x263)  # SIM slot 1, slot 2 (tctd's)
 
 
 def luhn(s):
@@ -32,19 +37,15 @@ def luhn(s):
 
 
 def imeis(data):
-    """The checksum-valid 15-digit numbers standing alone in DATA, in order, each once."""
-    found, i = [], 0
-    while i < len(data):
-        if 0x30 <= data[i] <= 0x39:
-            j = i
-            while j < len(data) and 0x30 <= data[j] <= 0x39:
-                j += 1
-            s = data[i:j].decode()
-            if len(s) == 15 and luhn(s) and s not in found:
-                found.append(s)
-            i = j
-        else:
-            i += 1
+    """The IMEIs at tctd's offsets in DATA (slot 1, then slot 2), up to the first not valid."""
+    found = []
+    for o in OFFSETS:
+        f = data[o:o + 15]
+        ok = len(f) == 15 and f.isdigit() and luhn(f.decode())
+        ok = ok and not data[o + 15:o + 16].isdigit() and not (o and data[o - 1:o].isdigit())
+        if not ok:
+            break
+        found.append(f.decode())
     return found
 
 

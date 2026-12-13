@@ -1,5 +1,5 @@
 # sos-fp6-imei (modules/fairphone/fp6-imei.py) without a phone, in seconds: which numbers it takes
-# from a traceability partition (checksum-valid, 15 digits standing alone, each once) and how it
+# from a traceability partition (at tctd's offsets, checksum-valid, 15 digits alone) and how it
 # encodes them for the modem (NV item 550). Only published example numbers here (3GPP TS 23.003's
 # and Wikipedia's), never a real phone's. The modem's side (QMI service 0x2ff over QRTR) needs the
 # phone: sos-fp6-check's mobile network part, and `systemctl status sos-fp6-imei` there.
@@ -9,15 +9,22 @@
 pkgs.runCommand "fp6-imei-test" { nativeBuildInputs = [ pkgs.python3Minimal ]; } ''
   set -euo pipefail
   s=${../modules/fairphone/fp6-imei.py}
-  # A stand-in partition: two good numbers among decoys (a bad checksum, 16 digits, a repeat).
+  # Stand-in partitions: the two numbers at tctd's offsets (0x24 slot 1, 0x263 slot 2), decoys
+  # elsewhere; a bad checksum in slot 2; nothing.
   python3 -I - <<'EOF'
-  b = b'\0' * 64 + b'490154203237518' + b'\0' * 9 + b'490154203237519' + b'X1234567890123456'
-  b += b'\xff' * 20 + b'356938035643809' + b'\0' + b'490154203237518' + b'\0' * 100
-  open('trace.img', 'wb').write(b)
+  def img(a, b):
+      d = bytearray(b'\0' * 4096)
+      d[0x24:0x24 + 15] = a; d[0x263:0x263 + 15] = b
+      d[0x100:0x100 + 15] = b'356938035643809'  # (valid, but not where tctd reads)
+      return bytes(d)
+  open('trace.img', 'wb').write(img(b'490154203237518', b'356938035643809'))
+  open('bad2.img', 'wb').write(img(b'490154203237518', b'356938035643808'))
   open('none.img', 'wb').write(b'\0' * 4096 + b'12345')
   EOF
   r=$(python3 -I $s --check trace.img); echo "$r"
   [ "$r" = "sos-fp6-imei: 2 IMEI(s) found" ]
+  r=$(python3 -I $s --check bad2.img); echo "$r"
+  [ "$r" = "sos-fp6-imei: 1 IMEI(s) found" ]
   r=$(python3 -I $s --check none.img); echo "$r"
   [ "$r" = "sos-fp6-imei: 0 IMEI(s) found" ]
   # The encoding: TS 23.003's example IMEI as NV item 550 holds it (0x08, 0xA + first digit, BCD).
@@ -25,7 +32,10 @@ pkgs.runCommand "fp6-imei-test" { nativeBuildInputs = [ pkgs.python3Minimal ]; }
   import sys
   src = open(sys.argv[1]).read().replace('\nsys.exit(main())\n', '\n')
   g = {}; exec(src, g)
-  assert g['imeis'](b'a490154203237518b') == ['490154203237518']
+  d = bytearray(4096); d[0x24:0x24 + 15] = b'490154203237518'
+  assert g['imeis'](bytes(d)) == ['490154203237518']
+  d[0x24 + 15] = ord('7')  # (16 digits: not an IMEI)
+  assert g['imeis'](bytes(d)) == []
   got = g['nv550']('490154203237518').hex()
   assert got == '084a09512430325781', got
   assert g['luhn']('356938035643809') and not g['luhn']('356938035643808')
