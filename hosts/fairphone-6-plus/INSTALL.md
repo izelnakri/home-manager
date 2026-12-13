@@ -63,6 +63,12 @@ Done on the Fairphone 6+ on 2026-12-10 (Android 17, FP6.QREL.17.43.0). What it t
 5. In fastboot again: `fastboot flashing unlock_critical`, confirmed the same way. **Wipes again.**
    Needed for the factory image to restore every partition (its script refuses otherwise).
 
+**After Fairphone's factory script, boot Android once (to its setup screen) before anything
+else.** The script erases `modemst1`/`modemst2` (the modem's file system, with the IMEI) and
+leaves it to Android's first boot to rebuild them. On 2026-12-10 the script ran and NixOS went on
+without that boot: the modem came up with IMEI "unknown" and every network refused the phone
+("illegal ME"); our modem rebuilt its storage from `fsg` but not the IMEI (ROADMAP row 12).
+
 **Never relock** on anything but the stock image just flashed: Fairphone warns that relocking on
 an older security patch can brick the phone. **Never switch slots** (`fastboot set_active`,
 qbootctl): postmarketOS's page warns it bricks this phone (EDL to recover).
