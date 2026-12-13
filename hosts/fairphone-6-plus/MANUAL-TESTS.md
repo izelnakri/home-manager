@@ -81,7 +81,10 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
    before its window shows), wait for "failed to start", then swipe up from the bottom a few
    times: the overview opens, no restart of the session (`coredumpctl list | grep phosh` has
    nothing new).
-13. **Heat** (2026-12-13): during something heavy (a build: `nixos-rebuild build`), the phone gets
+13. **Suspend** (2026-12-13): unplugged, press the power button and leave it 10 min; it wakes on
+   the power button, Wi-Fi back within seconds. `journalctl -k | grep "PM: suspend"` shows
+   "entry (s2idle)" and an exit 10 min later (`-o short-precise`), not seconds.
+14. **Heat** (2026-12-13): during something heavy (a build: `nixos-rebuild build`), the phone gets
    warm but `journalctl -u sos-fp6-thermal` shows the fast cores stepping down from 85 °C (2.2,
    1.8, 1.4 GHz) and back below 75 °C; `cat /sys/class/thermal/thermal_zone*/temp` stays under
    ~90000. In everyday use it never acts (`scaling_max_freq` of policy7 stays 2707200).
