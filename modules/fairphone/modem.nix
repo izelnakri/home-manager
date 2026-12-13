@@ -104,8 +104,15 @@ in
           [ -e $m/image/modem.mdt ] || { echo "no modem.mdt on modem_a: our modem firmware stays"; exit 0; }
           d=$(readlink -f "$(cat /sys/module/firmware_class/parameters/path)/qcom/milos/fairphone/fp6")
           if mountpoint -q "$d"; then echo "already in place"; exit 0; fi
+          # The links point at a second mount of the original directory, never into "$d" itself:
+          # under the bind mount below, those would point at themselves (ELOOP), and the Wi-Fi's
+          # wpss.mbn didn't load when this ran before ath11k started it (2026-12-13). That mount
+          # private: /run's mounts are shared, so the one over "$d" would land on it too.
+          # (Was: for f in "$d"/*; do ln -s "$(readlink -f "$f")" $o/; done)
+          src=/run/sos-fw-fp6-orig; mkdir -p $src
+          mountpoint -q $src || { mount --bind -o ro "$d" $src; mount --make-private $src; }
           o=/run/sos-fw-fp6; rm -rf $o; mkdir -p $o
-          for f in "$d"/*; do ln -s "$(readlink -f "$f")" $o/; done
+          for f in $src/*; do ln -s "$f" $o/; done
           rm -f $o/modem.mbn.zst $o/modemr.jsn.zst $o/modem_pr
           for f in $m/image/modem.mdt $m/image/modem.b* $m/image/modemr.jsn $m/image/modem_pr; do ln -s "$f" $o/; done
           ln -s modem.mdt $o/modem.mbn # (the loader takes the segments' names from it: modem.b00, ...)
