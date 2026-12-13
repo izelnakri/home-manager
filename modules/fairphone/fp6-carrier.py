@@ -1,13 +1,19 @@
 # sos-fp6-carrier: the modem's carrier profile (MCFG) for the SIM in it, and its radio settings.
 #
-# The modem ships ~160 operator profiles (modem_a: image/modem_pr/mcfg/configs/mcfg_sw) but holds
+# The modem ships ~155 operator profiles (modem_a: image/modem_pr/mcfg/configs/mcfg_sw) but holds
 # none until one is loaded: Android's radio stack loads and picks them; on Linux nothing did, so
-# the modem ran without one (no VoLTE: IMS "InvalidOperation"). ModemManager picks profiles only
-# for one Foxconn module, not for qcom-soc. This: the SIM's operator code (MCC MNC: no personal
-# data) -> fp6-carriers.conf -> the profile; not listed -> common/ROW/Commercial. Loaded if the
-# modem lacks it (qmicli's config ID is the file's SHA-1), activated if not active, then the modem
-# restarted (the SIM stays powered: no PIN again). A profile is written into the modem's own
-# storage (modemst, backed up), once per operator.
+# the modem ran without one. ModemManager picks profiles only for one Foxconn module, not for
+# qcom-soc. This picks the way Android does, from the profiles themselves: each one ends in
+# Qualcomm's metadata (MCFG_TRL), with the networks (MCC MNC) it is for, kept by Qualcomm and
+# Fairphone with the firmware (152 of the 155 list theirs: 284 networks). The SIM's operator code
+# (MCC MNC: no personal data) -> the profile listing it; several -> the full one (VoLTE,
+# Commercial) over its variants (Non_VoLTE, IMSless, VoWiFi, ...), never Lab/Test ones;
+# fp6-carriers.conf only for what that rule can't decide; none -> common/ROW/Commercial.
+# (Was: fp6-carriers.conf, our own table of 74 operators: it agreed with the profiles' lists on
+# all 71 they share.)
+# Loaded if the modem lacks it (qmicli's config ID is the file's SHA-1), activated if not active,
+# then the modem restarted (the SIM stays powered: no PIN again). A profile is written into the
+# modem's own storage (modemst, backed up), once per operator.
 #
 # Radio: every network type allowed (2G-5G), the order left to the operator's profile (Vodafone
 # TR's insists on 4G first: its 5G is NSA, on top of LTE: LTE+NR measured fastest, 129 Mbit/s),
@@ -15,6 +21,7 @@
 # (Was: "5G preferred": the modem reloaded "4G" each time and ModemManager reported a failure.)
 #
 #   sos-fp6-carrier [--dry]     (--dry: say what it would do, change nothing)
+#   sos-fp6-carrier --list      (every network the firmware has a profile for, and the pick)
 import hashlib, os, re, subprocess, sys, time
 
 QMICLI = os.environ.get('SOS_QMICLI', 'qmicli')
@@ -48,20 +55,75 @@ def mm_keys(*args):
     return keys
 
 
+def plmn(code):
+    """'28602' -> (286, 2), '310410' -> (310, 410): compared as numbers, as the profiles keep them."""
+    return int(code[:3]), int(code[3:])
+
+
 def mapping(path):
+    """fp6-carriers.conf: {(MCC, MNC): profile} (the choices the rule below can't make)."""
     table = {}
     for line in open(path):
         line = line.split('#', 1)[0].strip()
         if '=' in line:
             k, v = (x.strip() for x in line.split('=', 1))
             if re.fullmatch(r'\d{5,6}', k):
-                table[k] = v
+                table[plmn(k)] = v
     return table
 
 
-def pick(table, code):
-    """The profile for operator CODE (MCC MNC, 5 or 6 digits): itself, its 5-digit form, else ROW."""
-    return table.get(code) or table.get(code[:5]) or FALLBACK
+def trailer(path):
+    """A profile's MCFG_TRL, Qualcomm's metadata at its end: {type: bytes}; 3: its name,
+    4: the SIM issuers (ICCID prefixes) it is for, 6: the networks it is for."""
+    d = open(path, 'rb').read()
+    i, t = d.rfind(b'MCFG_TRL'), {}
+    if i < 0:
+        return t
+    p = i + 13  # (the magic, then a 5-byte header; then type u8, length u16 LE, value)
+    while p + 3 <= len(d):
+        ty, ln = d[p], int.from_bytes(d[p + 1:p + 3], 'little')
+        if p + 3 + ln > len(d):
+            break
+        t.setdefault(ty, d[p + 3:p + 3 + ln])
+        p += 3 + ln
+    return t
+
+
+def networks(t):
+    """The networks a trailer lists: [(MCC, MNC)] (a reserved byte, a count, then u16 MCC, u16 MNC)."""
+    v = t.get(6, b'')
+    n = v[1] if len(v) >= 2 else 0
+    return [(int.from_bytes(v[2 + 4 * k:4 + 4 * k], 'little'), int.from_bytes(v[4 + 4 * k:6 + 4 * k], 'little'))
+            for k in range(n) if 6 + 4 * k <= len(v)]
+
+
+def catalogue(base):
+    """{(MCC, MNC): [profile, ...]} from every profile's own list."""
+    cat = {}
+    for root, _, files in os.walk(base):
+        if 'mcfg_sw.mbn' in files:
+            rel = os.path.relpath(root, base)
+            for n in networks(trailer(os.path.join(root, 'mcfg_sw.mbn'))):
+                cat.setdefault(n, []).append(rel)
+    return cat
+
+
+NEVER = re.compile(r'(^|/)(Lab|Test|CustomLab|M2M)(/|$)')           # bench and machine profiles
+VARIANT = re.compile(r'Non_VoLTE|IMSless|CDMAless|VoWiFi|Cricket|FirstNet', re.I)
+FULL = re.compile(r'VoLTE', re.I)
+
+
+def rank(rel):
+    variant = bool(VARIANT.search(rel))
+    return (variant, variant or not FULL.search(rel), len(rel), rel)
+
+
+def pick(cat, overrides, code):
+    """The profile for operator CODE (MCC MNC): the override, else the best that lists it, else ROW."""
+    if plmn(code) in overrides:
+        return overrides[plmn(code)]
+    found = [r for r in cat.get(plmn(code), []) if not NEVER.search(r)]
+    return min(found, key=rank) if found else FALLBACK
 
 
 def configs():
@@ -112,8 +174,7 @@ def wait_registered(wait):
 
 
 def ensure_profile(code):
-    table = mapping(CONF)
-    rel = pick(table, code)
+    rel = pick(catalogue(BASE), mapping(CONF), code)
     path = os.path.join(BASE, rel, 'mcfg_sw.mbn')
     if not os.path.exists(path):
         log('profile %s missing from the modem firmware: %s instead' % (rel, FALLBACK))
@@ -165,6 +226,11 @@ def ensure_radio():
 
 
 def main():
+    if '--list' in sys.argv:
+        cat, over = catalogue(BASE), mapping(CONF)
+        for m, n in sorted(set(cat) | set(over)):
+            print('MCC %03d MNC %-3d %s' % (m, n, pick(cat, over, '%03d%03d' % (m, n))))
+        return 0
     code = sim_operator(int(os.environ.get('SOS_WAIT', '1800')))
     if not code:
         log('no SIM operator code (no SIM, or its PIN not entered): nothing changed')
