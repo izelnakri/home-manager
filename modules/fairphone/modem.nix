@@ -7,9 +7,10 @@
 #
 #   rmtfs         the modem's own storage (modemst1/2, fsg, fsc on the phone's UFS), served to
 #                 it; `-s` starts the modem once that's ready (first boot: modem "offline"
-#                 without it). `-r`: READ-ONLY. The partitions are only read; what the modem
-#                 writes stays in RAM (rmtfs's storage.c: a shadow buffer). The rule since the
-#                 first install: nothing ever writes the phone's modem partitions.
+#                 without it). Writable since 2026-12-13 (approved; below): the modem keeps its
+#                 file system in modemst1/2 and fsc, as on Android; fsg, the factory copy, is
+#                 read-only by the kernel. (Was `-r`, read-only: the rule until the IMEI was
+#                 found missing.)
 #   ModemManager  the modem over QRTR (nixpkgs builds it and libqmi with qrtr); NetworkManager
 #                 uses it for mobile data: Phosh's Settings > Mobile Network (APN from
 #                 mobile-broadband-provider-info), or `nmcli connection add type gsm ...`.
@@ -40,14 +41,37 @@ in
       # Also from a terminal: `mmcli -m any --messaging-list-sms`.
       environment.systemPackages = [ pkgs.chatty pkgs.fractal pkgs.mobile-broadband-provider-info ];
       nixpkgs.config.permittedInsecurePackages = [ "olm-3.2.16" ];
+
+      # Mobile data, any SIM, anywhere: the APN (and user/password) from the mobile broadband
+      # provider database by the SIM's operator (NetworkManager's gsm.auto-config), so a Vodafone
+      # TR SIM at home and any other SIM in any country need no setup. Roaming data off by default,
+      # as Android does (no surprise bills abroad): calls and SMS roam regardless. Abroad, Phosh's
+      # Settings > Mobile Network > Roaming, or `nmcli connection modify mobile gsm.home-only no`
+      # (until the next switch or boot, which puts the default back). Phosh's mobile-data toggle
+      # turns this connection on and off.
+      networking.networkmanager.ensureProfiles.profiles.mobile = {
+        connection = { id = "mobile"; type = "gsm"; autoconnect = true; };
+        gsm = { auto-config = true; home-only = true; };
+        ipv4.method = "auto";
+        ipv6 = { method = "auto"; addr-gen-mode = "stable-privacy"; };
+      };
     }
     # The phone's own modem (not in the VM test, which has none).
     (lib.mkIf cfg.hardware {
       systemd.packages = [ pkgs.rmtfs ];
       systemd.services.rmtfs = {
         wantedBy = [ "multi-user.target" ];
-        # Pinned here, not left to the package's unit: -r (read-only) above all.
-        serviceConfig.ExecStart = [ "" "${pkgs.rmtfs}/bin/rmtfs -r -P -s" ];
+        # Writable since 2026-12-13 (approved): modemst1/2 were all zeros, Fairphone's flashing
+        # erases them for Android's first boot to rebuild from fsg (the factory copy), and this
+        # phone never booted Android after. Read-only, the modem's rebuilt file system lived in RAM
+        # and it came up with IMEI "unknown": every network refused it (Turkcell, Türk Telekom,
+        # Vodafone: "roaming not allowed", "network timeout"). Now the modem keeps its file system
+        # (modemst1/2, fsc), as on Android. fsg stays read-only, by the kernel (blockdev --setro):
+        # the factory copy can't change, whatever the modem asks. Backup of all four from before:
+        # /var/lib/sos-modem-backup/2026-12-13 (root only, never off the phone: it holds the IMEI).
+        # Was: rmtfs -r -P -s (-r: writes kept in a RAM shadow, never on the partitions).
+        serviceConfig.ExecStartPre = [ "${pkgs.util-linux}/bin/blockdev --setro /dev/disk/by-partlabel/fsg" ];
+        serviceConfig.ExecStart = [ "" "${pkgs.rmtfs}/bin/rmtfs -P -s" ];
       };
       # ModemManager after the modem's storage is served (it probes the QRTR modem at start),
       # and after the SIM's session is set up (below).
