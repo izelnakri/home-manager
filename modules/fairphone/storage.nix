@@ -31,7 +31,7 @@ let
 
   sos-backup = pkgs.writeShellApplication {
     name = "sos-backup";
-    runtimeInputs = with pkgs; [ btrfs-progs coreutils util-linux gnugrep findutils ];
+    runtimeInputs = with pkgs; [ btrfs-progs coreutils util-linux gnugrep findutils gawk ];
     text = ''
       # Today's read-only snapshots of / and /home, sent to /backups incrementally (btrfs send -p:
       # only what changed since the last one). Browse them like folders: /backups/home/<date>/...
@@ -51,22 +51,43 @@ let
       mountpoint -q "$dst" || { echo "sos-backup: $dst isn't mounted (no card?): skipped"; exit 0; }
       name=''${SOS_BACKUP_NAME:-$(date +%Y-%m-%d_%a_%H%M)}
       # The dated snapshots in a folder, oldest first (a glob: sorted; `latest` is a link, skipped).
+      # A subvolume's UUID ("" or Received), and whether a received copy is whole (read-only with
+      # a received UUID).
+      uuid() { btrfs subvolume show "$1" | awk -v k="''${2:+$2 }UUID:" '{ l=$0; sub(/^[ \t]+/, "", l) } index(l, k) == 1 { print $NF; exit }'; }
+      complete() { [ "$(uuid "$1" Received)" != "-" ] && [ -n "$(uuid "$1" Received)" ] && [ "$(btrfs property get -ts "$1" ro)" = "ro=true" ]; }
+      failed=""
       names() { local d; for d in "$1"/[0-9][0-9][0-9][0-9]-*; do [ -d "$d" ] && [ ! -L "$d" ] && echo "''${d##*/}"; done; return 0; }
       for k in home system; do
         if [ $k = home ]; then src=$src_home; else src=$src_system; fi
         mkdir -p "$snaps/$k" "$dst/$k"
         [ -e "$dst/$k/$name" ] && { echo "$k: $name already there"; continue; }
         btrfs subvolume snapshot -r "$src" "$snaps/$k/$name" >/dev/null
-        # The parent: the newest local snapshot the card has too.
+        # A receive that didn't finish (no received UUID: 2026-12-13, "crc32c mismatch in
+        # command" at 03:00) is no copy: away, else every next run builds on it and fails.
+        for p in $(names "$dst/$k"); do
+          [ "$p" = "$name" ] && continue
+          complete "$dst/$k/$p" || { btrfs subvolume delete -c "$dst/$k/$p" >/dev/null; echo "$k: removed $p (unfinished)"; }
+        done
+        # The parent: the newest local snapshot the card has a complete copy of (its received UUID
+        # is the local one's UUID).
         parent=""
         for p in $(names "$snaps/$k" | sort -r); do
-          [ "$p" != "$name" ] && [ -d "$dst/$k/$p" ] && { parent=$p; break; }
+          [ "$p" != "$name" ] && [ -d "$dst/$k/$p" ] && [ "$(uuid "$dst/$k/$p" Received)" = "$(uuid "$snaps/$k/$p")" ] && { parent=$p; break; }
         done
-        if [ -n "$parent" ]; then
-          btrfs send -q -p "$snaps/$k/$parent" "$snaps/$k/$name" | btrfs receive -q "$dst/$k"
-        else
-          btrfs send -q "$snaps/$k/$name" | btrfs receive -q "$dst/$k"
-        fi
+        # Once more if it fails (the stream broken on the way): the unfinished copy away first.
+        sent=""
+        for try in 1 2; do
+          if [ -n "$parent" ]; then
+            btrfs send -q -p "$snaps/$k/$parent" "$snaps/$k/$name" | btrfs receive -q "$dst/$k" && sent=1
+          else
+            btrfs send -q "$snaps/$k/$name" | btrfs receive -q "$dst/$k" && sent=1
+          fi
+          [ -n "$sent" ] && complete "$dst/$k/$name" && break
+          sent=""
+          if [ -d "$dst/$k/$name" ]; then btrfs subvolume delete -c "$dst/$k/$name" >/dev/null; fi
+          echo "$k: $name didn't arrive whole (try $try)"
+        done
+        [ -n "$sent" ] || { btrfs subvolume delete -c "$snaps/$k/$name" >/dev/null; echo "$k: failed"; failed=1; continue; }
         ln -sfn "$name" "$dst/$k/latest"
         echo "$k: $name''${parent:+ (changes since $parent)}"
         # Locally only the newest is needed (the next one's parent).
@@ -91,6 +112,7 @@ let
         for k in home system; do [ -d "$dst/$k/$old" ] && btrfs subvolume delete -c "$dst/$k/$old" >/dev/null; done
         echo "card full: removed $old"
       done
+      [ -z "$failed" ]
     '';
   };
 
