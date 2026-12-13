@@ -70,6 +70,14 @@ pkgs.testers.runNixOSTest {
     # the test console after its 90 s device timeout ("Timed out waiting for device /dev/hvc0"):
     # no backdoor, no test. Devices may take as long as the boot does.
     systemd.settings.Manager.DefaultDeviceTimeoutSec = lib.mkForce "20min"; # (the test framework sets its own)
+    # Open (2026-12-13, five diagnostic runs on the Pi): the backdoor never starts because udevd
+    # never gets to /dev/hvc0's event. udevd isn't stuck: every 3 s its rules check says "Udev rules
+    # need reloading" (12-17 reloads in 11-20 min) and each reload re-reads all 115 rule files
+    # through the store's virtiofs at 0.3-2.5 s a file (kernel stack: fuse request_wait_answer
+    # under ovl_flush/fuse_file_ioctl). Not the cause: an event storm (0 events in 5 s), a frozen
+    # cgroup, a lock, the writable store overlay (off: the same), 4 vs 2 vCPUs (the same). Next: why
+    # the rule files' stat changes between checks here (the /etc overlay over the virtiofs store?
+    # its st_ino/st_dev/mount id); the phone itself, without virtiofs, doesn't do it.
     virtualisation.cores = 4;
     virtualisation.diskSize = 8192;
     virtualisation.qemu.networkingOptions = lib.mkForce [ ];
