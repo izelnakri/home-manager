@@ -6,7 +6,8 @@
 #    Lab/Test/M2M one; fp6-carriers.conf's exceptions win; no profile -> ROW; 3-digit MNCs;
 #  - the phone's own pins (--set/--unset): they win over both, --unset drops only that network's;
 #  - the modem's own IMS toggle: the FP6's readback parsed, one set request only when it differs;
-#  - fp6-carriers.conf: every line an MCC MNC and a path, no network twice.
+#  - fp6-carriers.conf: every line an MCC MNC and a path, no network twice;
+#  - the radio's network types: 2G-5G with the modem's voice, 4G-5G with imsd's (no SRVCC/CSFB).
 # The modem's side (loading, activating, VoLTE) needs the phone: `sos-fp6-carrier --list` and
 # `systemctl status sos-fp6-carrier` there, and MANUAL-TESTS.md.
 #
@@ -57,6 +58,25 @@ pkgs.runCommand "fp6-carrier-test" { nativeBuildInputs = [ pkgs.python3Minimal ]
   for rel, nets in tree.items():
       os.makedirs(base + '/' + rel)
       open(base + '/' + rel + '/mcfg_sw.mbn', 'wb').write(mbn(nets))
+  # The radio's network types: every one with the modem's own voice; with imsd's, no 2G/3G (a
+  # call there has no audio on the phone: SRVCC, CSFB); SOS_MODES over both.
+  def modes(env):
+      saved = dict(os.environ); os.environ.update(env)
+      try:
+          h = {'__name__': 'test', '__file__': sys.argv[1]}; exec(open(sys.argv[1]).read(), h); return h['MODES']
+      finally:
+          os.environ.clear(); os.environ.update(saved)
+  assert modes({'SOS_VOICE': 'modem'}) == '2g|3g|4g|5g'
+  assert modes({'SOS_VOICE': 'imsd'}) == '4g|5g', modes({'SOS_VOICE': 'imsd'})
+  assert modes({'SOS_VOICE': 'imsd', 'SOS_MODES': '3g|4g'}) == '3g|4g'
+  print('ok: network types: 2G-5G with the modem\'s voice, 4G-5G with imsd, SOS_MODES over both')
+  g2 = {'__name__': 'test', '__file__': sys.argv[1]}; exec(open(sys.argv[1]).read(), g2)
+  g2['MODES'] = '4g|5g'
+  assert g2['mode_args']() == ['--set-allowed-modes=4g|5g', '--set-preferred-mode=4g'], g2['mode_args']()
+  g2['MODES'] = '4g'
+  assert g2['mode_args']() == ['--set-allowed-modes=4g']
+  print('ok: 4G preferred when it is among several (the modem has no 4G+5G without a preferred one)')
+
   cat = g['catalogue'](base)
   assert sorted(cat[(310, 150)]) == ['NA/ATT/Cricket', 'NA/ATT/Non_VoLTE', 'NA/ATT/VoLTE'], cat[(310, 150)]
   pick, over = g['pick'], g['mapping'](conf)

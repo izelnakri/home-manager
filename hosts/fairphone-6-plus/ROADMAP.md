@@ -56,3 +56,38 @@ sound.
 The phone becomes its own build machine: `nixos-rebuild switch --flake .#fairphone-6-plus` on
 the phone, with ccache for its kernel (no Pi, no flashing). Items 2–5 then iterate at kernel
 rebuild + kexec speed.
+
+## Calls: next (from the first manual round, 2026-12-14)
+
+- **The earpiece louder at the top, its volume steps even.** The amplifier is at its maximum
+  (0 dB, receiver profile) and the call's digital gain (PLAY_GAIN 1.8) already reaches full scale
+  on loud speech (a real call: peaks at 0 dBFS, 0.02 % clipped): louder needs a limiter in the
+  call's playback, then +3-4 dB. The limiter is in now (imsd-media, 2026-12-14: 5 ms look-ahead,
+  -3 dBFS, measured in `checks.fp6-call-audio`): next, PLAY_GAIN 2.5 at the earpiece with the
+  same distortion scene, and per-route gain (the speakerphone needs less).
+  The steps: the earpiece has no hardware volume in the UCM profile, so the volume keys move
+  PipeWire's software volume on a cubic curve (1.6 dB a step at the top, 10+ near the bottom):
+  even steps in dB over the useful range. Both with a scene in `checks.fp6-call-audio`.
+- **The echo in a call's first seconds** (heard at the earpiece, gone after a few seconds): the
+  canceller re-learns the echo path at each call (the card's profile changes it). A tap of the
+  raw microphone for the call recorder (the smart filter catches its recorder too), then measure
+  the first seconds on the phone and tune (AEC3's initial state, a start-of-call ramp). The
+  same after switching to the speakerphone: `checks.fp6-call-audio` measures 6.5-46 dB of echo
+  removed in the first 2 s after the switch, run to run, once -3.6 (40-48 dB after that); the
+  scene reports it without checking it: the check comes back with the fix.
+- **VoLTE back faster after a drop** (70 s, 2026-12-14): ims-pdn-up asks for IPv6 first and the
+  carrier always refuses it (cause 33), then throttles the retries: remember the refusal per
+  operator and ask for IPv4 first.
+- **Call waiting, hold, swap; then conference calls** (round 17: a second call got "busy").
+  imsd's engine holds one `CallMachine` (`std::optional call_`) and answers any INVITE during a
+  call with 486; oFono's HoldAndAnswer/SwapCalls/CreateMultiparty are stubs. The plan: a map of
+  calls by Call-ID; a second INVITE answered 180 Ringing and announced as "waiting" (Phosh's
+  call UI shows answer/decline for it); hold = re-INVITE with `a=sendonly` (RFC 3264/6337) and
+  the media stopped for that call; swap = hold one, resume the other; imsd-media one RTP session
+  per call, only the active one to PipeWire. Conference: the IMS conference factory URI (3GPP TS
+  24.147: INVITE to the factory, REFER each party in). A scene per step in `checks.fp6-voice`
+  with a SIP peer (two INVITEs, the re-INVITE's SDP checked), and upstream to imsd. About a week
+  of work; after the trip.
+- **2G/3G calls with sound** (MANUAL-TESTS.md round 18): an AudioReach voice graph for the
+  modem's circuit-switched voice; research first (the vendor topology, the modem's voice
+  service). Until then imsd keeps the modem on 4G/5G.

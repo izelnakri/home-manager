@@ -1,0 +1,35 @@
+From fe8f266911c91c83aac08ece024c34f77c110fbf Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Mon, 14 Dec 2026 08:16:45 +0300
+Subject: [PATCH] ims-pdn-up: ask for the ims bearer with roaming allowed
+
+The ims PDN carries calls and SMS abroad as at home: the user's switch
+for data roaming (off by default on most phones, for the internet PDN)
+must not leave a roaming phone unreachable. ModemManager allows roaming
+by default; saying so keeps it so whatever the stored profile or a
+future default.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ packaging/ims-pdn-up.sh | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/packaging/ims-pdn-up.sh b/packaging/ims-pdn-up.sh
+index fbf7688..9c08299 100644
+--- a/packaging/ims-pdn-up.sh
++++ b/packaging/ims-pdn-up.sh
+@@ -295,9 +295,9 @@ while [ -z "$BEARER" ]; do
+     B=$(find_ims_bearer no)   # reuse a stale disconnected ims bearer of this run's shape
+     if [ -z "$B" ]; then
+         if [ -n "$PROFILE_ID" ]; then
+-            SPEC="profile-id=$PROFILE_ID,ip-type=$IP_TYPE"
++            SPEC="profile-id=$PROFILE_ID,ip-type=$IP_TYPE,allow-roaming=yes"
+         else
+-            SPEC="apn=$IMS_APN,ip-type=$IP_TYPE"
++            SPEC="apn=$IMS_APN,ip-type=$IP_TYPE,allow-roaming=yes"
+         fi
+         OUT=$(mmcli -m "$MODEM" --create-bearer="$SPEC" 2>&1)
+         B=$(printf '%s' "$OUT" | sed -n 's,.*\(/org/freedesktop/ModemManager1/Bearer/[0-9]*\).*,\1,p')
+-- 
+2.56.1
+

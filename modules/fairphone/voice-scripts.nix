@@ -42,7 +42,7 @@
   # changed, "keepalive re-REGISTER failed: ... cannot bind", and imsd stayed unreachable: calls
   # went to the modem's own line). Restarts imsd (a fresh PDN and registration, ~20 s) on:
   #  - imsd's own word that a registration failed;
-  #  - an address gone from a mobile interface (qmapmux*: the PDN went away);
+  #  - an address gone from the ims PDN's interface (DEV in /run/imsd.env: the PDN went away);
   #  - the modem's network registration changing, or a call coming over the modem's own line (the
   #    network no longer reaching imsd).
   # Once things settle (5 s quiet), and not within 30 s of imsd's last start (its own start
@@ -55,7 +55,13 @@
         journalctl -f -n0 -o cat -t imsd |
           grep --line-buffered -E "re-REGISTER failed|REGISTER failed|registration failed|deregistered" |
           sed -u 's/^/imsd: /' &
-        ip -o monitor address | grep --line-buffered -E "^Deleted.* qmapmux" | sed -u 's/^/address: /' &
+        # The ims PDN's own interface only (ims-pdn-up.sh's DEV, read at each event: it changes):
+        # the internet one reconnects on its own (was: any qmapmux*: a data reconnect cost a
+        # minute of VoLTE, 2026-12-14).
+        ip -o monitor address | while read -r line; do
+          dev=$(sed -n 's/^DEV=//p' "''${IMSD_ENV:-/run/imsd.env}" 2>/dev/null || true)   # (set -e: no file yet)
+          case "$line" in "Deleted"*" ''${dev:-qmapmux-none} "*) echo "address: $line" ;; esac
+        done &
         gdbus monitor --system --dest org.freedesktop.ModemManager1 |
           grep --line-buffered -E "Modem.Voice.CallAdded|'RegistrationState'" | sed -u 's/^/modem: /' &
         wait -n
@@ -74,6 +80,101 @@
           systemctl restart --no-block imsd
         fi
         pending=""
+      done
+    '';
+  };
+
+  # A headset that connects becomes the default (its speaker and microphone): a call then starts
+  # in it, and one under way moves to it. WirePlumber kept the default callaudiod had stored (the
+  # phone's speaker) and a connected JBL never played a call; it took the call only for the second
+  # the phone's devices were gone in a profile switch (2026-12-14). Each headset once per
+  # connection: chosen back to the phone (the top panel's sound menu), it stays there. Gone, the
+  # phone's devices are the defaults again (WirePlumber's own fallback). Headsets: Bluetooth
+  # (bluez_output.*) and USB (alsa_output.usb-*) speakers, HEADSET_RE overrides; the microphone:
+  # the source whose name carries the speaker's device name (bluez_input.<address>,
+  # alsa_input.usb-<id>.*).
+  headsetRoute = pkgs.writeShellApplication {
+    name = "sos-fp6-headset-route";
+    runtimeInputs = [ pkgs.pipewire pkgs.wireplumber pkgs.jq pkgs.coreutils pkgs.gnugrep pkgs.gnused ];
+    text = ''
+      re=''${HEADSET_RE:-^(bluez_output[.]|alsa_output[.]usb-)}
+      known=" "
+      nodes() { pw-dump 2>/dev/null | jq -r '.[] | select(.type == "PipeWire:Interface:Node") | [.id, .info.props["node.name"] // "", .info.props["media.class"] // ""] | @tsv'; }
+      check() {
+        local all now="" id name class dev src
+        all=$(nodes)
+        while IFS=$'\t' read -r id name class; do
+          if [ "$class" != Audio/Sink ] || ! echo "$name" | grep -qE "$re"; then continue; fi
+          now="$now$name "
+          case "$known" in *" $name "*) continue ;; esac
+          dev=$(echo "$name" | sed -E 's/^(bluez_output|alsa_output)[.]//; s/[.][^.]*$//; s/^usb-//')
+          src=$(echo "$all" | awk -F'\t' -v d="$dev" '$3 ~ /^Audio\/Source/ && index($2, d) && $2 !~ /monitor/ {print $1; exit}')
+          echo "headset: $name -> the default speaker''${src:+ and microphone}"
+          wpctl set-default "$id" || true
+          [ -z "$src" ] || wpctl set-default "$src" || true
+        done <<< "$all"
+        known=" $now"
+      }
+      check
+      pw-dump --monitor --no-colors 2>/dev/null | grep --line-buffered -E '"type": "PipeWire:Interface:Node"|"info": null' | while true; do
+        if read -r -t 1 _; then
+          while read -r -t 0.5 _; do :; done   # (a burst: a device's nodes come together)
+          check
+        else
+          rc=$?; [ "$rc" -gt 128 ] || exit 1    # EOF: PipeWire gone (systemd starts it again)
+        fi
+      done
+    '';
+  };
+
+  # Whether calls can reach the phone, said when they can't: imsd not registered for 3 minutes
+  # while the modem is on a network (abroad: a network without VoLTE roaming for the SIM; 2G/3G
+  # calls have no sound on this phone, so it stays on 4G/5G: modem.nix, fp6-carrier.py). A
+  # notification that stays, with the network and whether it's roaming; replaced by "available
+  # again" when imsd registers. SMS and data don't depend on it. VOLTE_POLL / VOLTE_GRACE (s):
+  # the tests' timings.
+  volteStatus = pkgs.writeShellApplication {
+    name = "sos-fp6-volte-status";
+    runtimeInputs = [ pkgs.glib pkgs.systemd pkgs.gnugrep pkgs.gnused pkgs.libnotify pkgs.coreutils ];
+    text = ''
+      poll=''${VOLTE_POLL:-30} grace=''${VOLTE_GRACE:-180}
+      registered() {
+        busctl --system call net.catcrafts.IMS1 /net/catcrafts/IMS1 net.catcrafts.IMS1 GetStatus 2>/dev/null \
+          | grep -q '"registered" b true'
+      }
+      # The modem's 3GPP registration (1 home, 5 roaming) and operator, from ModemManager's objects.
+      modem() {
+        gdbus call --system --dest org.freedesktop.ModemManager1 --object-path /org/freedesktop/ModemManager1 \
+          --method org.freedesktop.DBus.ObjectManager.GetManagedObjects 2>/dev/null || true
+      }
+      down=0 id="" said=""
+      while true; do
+        if registered; then
+          if [ -n "$said" ]; then
+            notify-send -a Calls -i call-start-symbolic -r "$id" -t 10000 "Calls available again" \
+              "VoLTE is registered: calls reach this phone." || true
+            echo "calls available again"; said=""
+          fi
+          down=0
+        else
+          m=$(modem)
+          state=$(echo "$m" | grep -oE "'RegistrationState': <uint32 [0-9]+>" | grep -oE "[0-9]+>" | tr -d '>' | head -1)
+          op=$(echo "$m" | grep -oE "'OperatorName': <'[^']*'>" | sed -E "s/.*<'(.*)'>/\1/" | head -1)
+          if [ "''${state:-0}" = 1 ] || [ "''${state:-0}" = 5 ]; then
+            down=$(( down + poll ))
+            if [ "$down" -ge "$grace" ] && [ -z "$said" ]; then
+              where=''${op:-this network}; hint=""
+              # Abroad, VoLTE roaming depends on the network the phone roams on: another may have it.
+              if [ "$state" = 5 ]; then where="$where (roaming)"; hint=" Another network may have VoLTE roaming: Settings, Mobile Network, Network."; fi
+              id=$(notify-send -a Calls -i call-missed-symbolic -u critical -t 0 -p "Calls unavailable" \
+                "VoLTE isn't registering on $where: calls can't reach this phone. SMS and mobile data still work.$hint" || true)
+              echo "calls unavailable on $where"; said=1
+            fi
+          else
+            down=0   # no network at all: the status bar says so already
+          fi
+        fi
+        sleep "$poll"
       done
     '';
   };

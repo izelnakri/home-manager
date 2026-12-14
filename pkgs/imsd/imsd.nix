@@ -30,8 +30,12 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   # bring-up falls back to it, the daemon and imsd-pcscf take its family. For upstream: UPSTREAM.md.
   # imsd-media drops to the seat's user itself (sudo forked the audio helpers out of reach of the
   # teardown: every call left its pw-record running). PW_PLAY_TARGET/PW_RECORD_TARGET: a call
-  # through the echo canceller by name (modules/fairphone/voice.nix).
-  patches = [ ./imsd-ipv4-ims-pdn.patch ./imsd-media-helpers-without-sudo.patch ./imsd-media-pipewire-targets.patch ];
+  # through the echo canceller by name (modules/fairphone/voice.nix). pw-record/pw-play started
+  # again when they exit mid-call (the card's devices remade at a call's start: a call answered
+  # then had no audio, 2026-12-14). PLAY_GAIN through a peak limiter (was a hard clip: speakerphone
+  # crackled on loud syllables). The ims bearer with roaming allowed (calls abroad, data roaming off).
+  patches = [ ./imsd-ipv4-ims-pdn.patch ./imsd-media-helpers-without-sudo.patch ./imsd-media-pipewire-targets.patch
+              ./imsd-media-restart-pw-helpers.patch ./imsd-media-play-limiter.patch ./ims-pdn-up-allow-roaming.patch ];
 
   nativeBuildInputs = [ crafter-build pkg-config makeWrapper patchelf ];
   buildInputs = [ glib ];

@@ -12,8 +12,8 @@
 #    oFono's Manager.GetModems answers; an ordinary user can't take the name;
 #  - imsd's bring-up (ims-pdn-up.sh, store paths substituted) runs and finds no modem;
 #  - imsd registered again when what it registered over changes: restarted with ModemManager, and
-#    by its watchdog on a failed re-registration or a mobile interface's address going away (not
-#    within 30 s of its own start: no loop);
+#    by its watchdog on a failed re-registration or the ims PDN's address going away (not the
+#    internet one's; not within 30 s of its own start: no loop);
 #  - the firewall: the IMS protected ports and ESP accepted from qmapmux* only;
 #  - GNOME Calls' default: autoload-plugins ['ofono']; polkit's net.catcrafts.IMS1.Voice action;
 #  - "modem" (the revert) leaves all of it out.
@@ -117,13 +117,18 @@ pkgs.testers.runNixOSTest {
         imsd.sleep(10)
         assert started() == t, "imsd restarted again within 30 s of its start"
 
-    with subtest("the watchdog: an address gone from a mobile interface restarts imsd"):
-        imsd.succeed("ip link add qmapmux7 type dummy && ip link set qmapmux7 up && ip addr add 10.99.0.1/32 dev qmapmux7")
+    with subtest("the watchdog: the ims PDN's address gone restarts imsd; the internet one's doesn't"):
+        imsd.succeed("for d in qmapmux7 qmapmux8; do ip link add $d type dummy && ip link set $d up; done",
+                     "ip addr add 10.99.0.1/32 dev qmapmux7 && ip addr add 10.98.0.1/32 dev qmapmux8",
+                     "echo DEV=qmapmux7 > /run/imsd.env")
         settled()
         t = started()
+        imsd.succeed("ip addr del 10.98.0.1/32 dev qmapmux8")   # the internet PDN's
+        imsd.sleep(8)
+        assert started() == t, "imsd restarted for the internet PDN's address"
         imsd.succeed("ip addr del 10.99.0.1/32 dev qmapmux7")
-        restarted_after(t, "the PDN's address went away")
-        imsd.succeed("ip link del qmapmux7")
+        restarted_after(t, "the ims PDN's address went away")
+        imsd.succeed("ip link del qmapmux7; ip link del qmapmux8; rm /run/imsd.env")
 
     with subtest("firewall: IMS ports and ESP, qmapmux* only"):
         rules = imsd.succeed("nft list ruleset")

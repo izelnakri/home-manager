@@ -67,6 +67,26 @@ in
     # The screen on for an incoming call: Calls' (imsd's), and one over the modem's own line, with
     # a notification (why: ./voice-scripts.nix). Was the first alone, inline: gdbus monitor on
     # org.gnome.Calls, InterfacesAdded with 'Inbound': <true> -> PowerSaveMode 0.
+    # Said when calls can't reach the phone (why: ./voice-scripts.nix).
+    systemd.user.services.sos-fp6-volte-status = {
+      description = "Say when calls can't reach the phone (VoLTE not registered)";
+      wantedBy = [ "graphical-session.target" ];
+      partOf = [ "graphical-session.target" ];
+      after = [ "graphical-session.target" ];
+      serviceConfig.ExecStart = lib.getExe scripts.volteStatus;
+      serviceConfig.Restart = "always";
+      serviceConfig.RestartSec = 5;
+    };
+    # A headset that connects becomes the default (why: ./voice-scripts.nix).
+    systemd.user.services.sos-fp6-headset-route = {
+      description = "Make a headset the default when it connects";
+      wantedBy = [ "graphical-session.target" ];
+      partOf = [ "graphical-session.target" ];
+      after = [ "graphical-session.target" "pipewire.service" "wireplumber.service" ];
+      serviceConfig.ExecStart = lib.getExe scripts.headsetRoute;
+      serviceConfig.Restart = "always";
+      serviceConfig.RestartSec = 2;
+    };
     systemd.user.services.sos-fp6-call-wake = {
       description = "Turn the screen on for an incoming call";
       wantedBy = [ "graphical-session.target" ];

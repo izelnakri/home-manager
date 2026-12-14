@@ -1,0 +1,99 @@
+From c1e25008d11bf6353d6903bffe958d87593f15fd Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Mon, 14 Dec 2026 06:12:35 +0300
+Subject: [PATCH] imsd-media: start pw-record and pw-play again when they exit
+ mid-call
+
+The session manager ends a stream it finds no device for. On a phone the
+call audio daemon (callaudiod) switches the sound card's profile when a
+call starts and ends, and its speaker and microphone go away and come
+back meanwhile: a call answered in that moment got no audio at all
+("mic: pw-record EOF; silence fallback", and the playout's writes
+failing: rx_played=0), the far end heard silence and the user heard
+nothing for the rest of the call.
+
+Both helpers are now started again while the call lasts (50 ms, then
+every 250 ms), the silence fallback carrying the uplink's slots and the
+frame that failed going to the new pw-play.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ implementations/media.cpp | 39 +++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 37 insertions(+), 2 deletions(-)
+
+diff --git a/implementations/media.cpp b/implementations/media.cpp
+index 2911c65..00138f4 100644
+--- a/implementations/media.cpp
++++ b/implementations/media.cpp
+@@ -933,8 +933,29 @@ int main(int argc, char** argv) {
+             std::vector<std::uint8_t> raw(frameSamples * 2);
+             std::vector<std::int16_t> samples(frameSamples);
+             auto next = Clock::now();
++            int restarts = 0;
+             while (!stop.load()) {
+                 if (!ReadExact(fd, raw.data(), raw.size())) {
++                    // pw-record gone mid-call: started again while the call lasts. The session
++                    // manager ends a stream it finds no device for, and a phone's devices go
++                    // away and come back while its call audio daemon switches the card's
++                    // profile at a call's start and end (a call answered then had no audio
++                    // either way, 2026-12-14). Meanwhile the silence fallback carries the slot.
++                    if (pid > 0 && !stop.load()) {
++                        st.micOn.store(false);
++                        close(fd);
++                        kill(pid, SIGKILL);
++                        waitpid(pid, nullptr, 0);
++                        fd = -1; pid = -1;
++                        while (!stop.load()) {
++                            std::this_thread::sleep_for(std::chrono::milliseconds(restarts == 0 ? 50 : 250));
++                            Child again = SpawnPw(false, /*toChild=*/false, rate);
++                            if (again.pid >= 0) { fd = again.fd; pid = again.pid; break; }
++                        }
++                        if (pid < 0) break;
++                        if (restarts++ < 20) std::println(std::cerr, "imsd-media: mic: pw-record exited; started again ({})", restarts);
++                        continue;
++                    }
+                     std::println(std::cerr, "imsd-media: mic: {} EOF; silence fallback", pid > 0 ? "pw-record" : "MIC_SRC");
+                     break;
+                 }
+@@ -962,7 +983,7 @@ int main(int argc, char** argv) {
+                 { std::scoped_lock g(st.lock); st.txMic++; }
+             }
+             st.micOn.store(false);
+-            close(fd);
++            if (fd >= 0) close(fd);
+             if (pid > 0) {
+                 kill(pid, SIGKILL);
+                 waitpid(pid, nullptr, 0);
+@@ -998,6 +1019,7 @@ int main(int argc, char** argv) {
+     std::uint64_t rxDtmf = 0;    // telephone-event packets from the far end
+     std::uint64_t tones = 0;     // events of theirs rendered as a tone
+     std::jthread playThread;
++    int playRestarts = 0;
+     if (decodeOn) {
+         playThread = std::jthread([&] {
+             auto writePcm = [&](std::span<const std::int16_t> pcm) {
+@@ -1008,7 +1030,20 @@ int main(int argc, char** argv) {
+                 std::size_t off = 0;
+                 while (off < bytes) {
+                     ssize_t w = write(playCh.fd, p + off, bytes - off);
+-                    if (w <= 0) return false;
++                    if (w <= 0) {
++                        // pw-play gone mid-call (as pw-record, above): started again, the frame
++                        // given to the new one. Was: the playout ended for the rest of the call.
++                        if (stop.load()) return false;
++                        close(playCh.fd);
++                        kill(playCh.pid, SIGKILL);
++                        waitpid(playCh.pid, nullptr, 0);
++                        std::this_thread::sleep_for(std::chrono::milliseconds(playRestarts == 0 ? 50 : 250));
++                        playCh = SpawnPw(true, /*toChild=*/true, rate);
++                        if (playCh.pid < 0) { playOn = false; return false; }
++                        if (playRestarts++ < 20) std::println(std::cerr, "imsd-media: play: pw-play exited; started again ({})", playRestarts);
++                        off = 0;
++                        continue;
++                    }
+                     off += static_cast<std::size_t>(w);
+                 }
+                 return true;
+-- 
+2.56.1
+

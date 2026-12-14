@@ -49,9 +49,11 @@ own(session, 'org.gnome.Mutter.DisplayConfig')
 
 # The notification server.
 notes = []
+bodies = []   # (replaces_id, summary, body)
 def n_call(c, s, p, i, method, args, inv):
     if method == 'Notify':
-        notes.append(args.unpack()[3]); inv.return_value(GLib.Variant('(u)', (len(notes),)))
+        a = args.unpack(); notes.append(a[3]); bodies.append((a[1], a[3], a[4]))
+        inv.return_value(GLib.Variant('(u)', (a[1] or len(notes),)))
     elif method == 'GetServerInformation':
         inv.return_value(GLib.Variant('(ssss)', ('test', 'test', '1', '1.2')))
     else:
@@ -117,4 +119,51 @@ release(system, 'org.freedesktop.ModemManager1'); pump(0.5); own(system, 'org.fr
 scene("a call on the modem's own line after ModemManager restarted", 3, mm_call, 0)
 assert wake.poll() is None, "FAIL: sos-fp6-call-wake exited"
 os.killpg(wake.pid, signal.SIGTERM)
+
+# ---- sos-fp6-volte-status: says when calls can't reach the phone
+if len(sys.argv) > 2:
+    ims = {'registered': True}
+    own(system, 'net.catcrafts.IMS1')
+    def i_call(c, s_, p, i, method, args, inv):
+        inv.return_value(GLib.Variant('(a{sv})', ({'registered': GLib.Variant('b', ims['registered']), 'expiry': GLib.Variant('u', 600)},)))
+    export(system, '/net/catcrafts/IMS1', '''<node><interface name="net.catcrafts.IMS1">
+      <method name="GetStatus"><arg type="a{sv}" direction="out"/></method></interface></node>''', i_call)
+    net = {'state': 1, 'op': 'Vodafone TR'}
+    def om_call(c, s_, p, i, method, args, inv):
+        objs = {'/org/freedesktop/ModemManager1/Modem/0': {
+            'org.freedesktop.ModemManager1.Modem.Modem3gpp': {
+                'RegistrationState': GLib.Variant('u', net['state']), 'OperatorName': GLib.Variant('s', net['op'])}}}
+        inv.return_value(GLib.Variant('(a{oa{sa{sv}}})', (objs,)))
+    export(system, '/org/freedesktop/ModemManager1', '''<node><interface name="org.freedesktop.DBus.ObjectManager">
+      <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method></interface></node>''', om_call)
+    env = dict(os.environ, VOLTE_POLL='1', VOLTE_GRACE='2')
+    vs = subprocess.Popen([sys.argv[2]], start_new_session=True, env=env)
+    def stopvs():
+        try: os.killpg(vs.pid, signal.SIGTERM)
+        except Exception: pass
+    def fail(m): print("FAIL: " + m); stopvs(); sys.exit(1)
+    n0 = len(bodies); pump(3.5)
+    if len(bodies) != n0: fail(f"a notice while calls work: {bodies[-1]}")
+    print("ok: calls registered: no notice")
+    ims['registered'] = False; net.update(state=0); pump(4.5)
+    if len(bodies) != n0: fail(f"a notice with no network at all: {bodies[-1]}")
+    print("ok: no network at all: no notice (the status bar says it)")
+    net.update(state=5, op='Movistar'); pump(1.0)
+    if len(bodies) != n0: fail("a notice before the grace period")
+    end = time.time() + 6
+    while time.time() < end and len(bodies) == n0: pump(0.2)
+    if len(bodies) == n0: fail("no notice: abroad, VoLTE not registering")
+    rid, summ, body = bodies[-1]
+    if summ != 'Calls unavailable' or 'Movistar (roaming)' not in body or 'Another network' not in body: fail(f"the notice: {summ!r} {body!r}")
+    print(f"ok: roaming, VoLTE not registering: \"{summ}: {body}\"")
+    n1 = len(bodies); pump(3.5)
+    if len(bodies) != n1: fail("the notice repeated")
+    print("ok: said once")
+    ims['registered'] = True
+    end = time.time() + 4
+    while time.time() < end and len(bodies) == n1: pump(0.2)
+    if len(bodies) == n1 or bodies[-1][1] != 'Calls available again': fail(f"no all-clear: {bodies[-1:]}")
+    if bodies[-1][0] == 0: fail("the all-clear did not replace the notice")
+    print("ok: registered again: the notice replaced by \"Calls available again\"")
+    stopvs()
 print("all scenes passed")

@@ -15,7 +15,7 @@
 # then the modem restarted (the SIM stays powered: no PIN again). A profile is written into the
 # modem's own storage (modemst, backed up), once per operator.
 #
-# Radio: every network type allowed (2G-5G), the order left to the operator's profile (Vodafone
+# Radio: every network type allowed (2G-5G; with imsd 4G-5G: MODES), the order left to the operator's profile (Vodafone
 # TR's insists on 4G first: its 5G is NSA, on top of LTE: LTE+NR measured fastest, 129 Mbit/s),
 # every band the hardware has (the default left UMTS band 6 out). Idempotent.
 # (Was: "5G preferred": the modem reloaded "4G" each time and ModemManager reported a failure.)
@@ -38,8 +38,14 @@ MMCLI = os.environ.get('SOS_MMCLI', 'mmcli')
 CONF = os.environ.get('SOS_CARRIERS', os.path.join(os.path.dirname(__file__), 'fp6-carriers.conf'))
 BASE = os.environ.get('SOS_MCFG', '/run/sos-modem-a/image/modem_pr/mcfg/configs/mcfg_sw/generic')
 FALLBACK = 'common/ROW/Commercial'
-MODES = '2g|3g|4g|5g'
 VOICE = os.environ.get('SOS_VOICE', 'modem')
+# With imsd carrying calls: 4G and 5G only. On 2G/3G a call is the modem's own (circuit-switched),
+# which has no audio path on this phone: the network moved a live VoLTE call there (SRVCC: the far
+# end stayed connected after the hang-up, 2026-12-14) and rang calls there unseen while imsd
+# re-registered (CSFB, 05:17). Kept off, a call stays on VoLTE or doesn't reach the phone at all
+# (the network's voicemail / "unreachable"), never a silent one. SOS_MODES overrides.
+MODES = os.environ.get('SOS_MODES') or ('4g|5g' if VOICE == 'imsd' else '2g|3g|4g|5g')
+# Was: MODES = '2g|3g|4g|5g' (every type, either voice).
 OVERRIDES = os.environ.get('SOS_OVERRIDES', '/var/lib/sos-fp6-carrier/overrides.conf')
 DRY = '--dry' in sys.argv
 
@@ -306,6 +312,15 @@ def ensure_profile(code):
     return True
 
 
+def mode_args():
+    """mmcli's arguments for MODES: with 4G among several, 4G preferred (the modem lists 4G+5G
+    only with a preferred one; Vodafone TR's profile wants 4G first: its 5G is NSA, on LTE)."""
+    a = ['--set-allowed-modes=' + MODES]
+    if '4g' in MODES.split('|') and '|' in MODES:
+        a.append('--set-preferred-mode=4g')
+    return a
+
+
 def ensure_radio():
     k = mm_keys('-m', 'any')
     modes = (k.get('modem.generic.current-modes') or [''])[0]
@@ -313,7 +328,10 @@ def ensure_radio():
     if allowed != set(MODES.split('|')):
         log('network types: %s -> allowed: %s (order: the operator\'s)' % (modes or '?', MODES))
         if not DRY:
-            run(MMCLI, '-m', 'any', '--set-allowed-modes=' + MODES)
+            rc, out = run(MMCLI, '-m', 'any', *mode_args())
+            log('network types set' if rc == 0 else 'network types not set: %s' % out.strip()[-200:])
+            # (Was: the result unread: "4g|5g" alone is no combination the modem has (it needs a
+            # preferred one), refused, and 2G/3G stayed on unseen, 2026-12-14.)
     else:
         log('network types: %s' % modes)
     sup = sorted(v for v in k.get('modem.generic.supported-bands.value', []) if v != '--')

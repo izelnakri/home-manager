@@ -1,0 +1,64 @@
+From 3ca454bd851659cc20d9307d0228fe5a36276acb Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Mon, 14 Dec 2026 06:47:16 +0300
+Subject: [PATCH] imsd-media: PLAY_GAIN through a smooth peak limiter, not a
+ hard clip
+
+The downlink's PLAY_GAIN was applied and the result clipped at full
+scale: loud syllables crackled on a phone's small speaker (a real call at
+PLAY_GAIN 1.8 had 40 of its 331 half-seconds at full scale). The gain now
+goes through a look-ahead peak limiter: each sample's allowed gain, its
+minimum over the next 5 ms, held and released over ~80 ms, averaged over
+5 ms. The gain glides into a peak (no step at a word's onset, which a
+per-sample gain jump made audible as roughness) and no sample passes
+-3 dBFS (headroom for the speaker amplifier's own processing). Unity gain
+leaves the samples untouched, as before. 5 ms of delay.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ implementations/media.cpp | 26 ++++++++++++++++++++++++--
+ 1 file changed, 24 insertions(+), 2 deletions(-)
+
+diff --git a/implementations/media.cpp b/implementations/media.cpp
+index 00138f4..fec04ac 100644
+--- a/implementations/media.cpp
++++ b/implementations/media.cpp
+@@ -1048,11 +1048,33 @@ int main(int argc, char** argv) {
+                 }
+                 return true;
+             };
++            // PLAY_GAIN through a peak limiter: no sample past -3 dBFS, the gain changed smoothly.
++            // Each sample's allowed gain (the ceiling over its level), its minimum over the next
++            // 5 ms (the look-ahead), held and let back up over ~80 ms, then averaged over 5 ms: the
++            // gain glides down into a peak (no step at a word's onset) and never lets it through.
++            // Was: the gain, then a hard clip: loud syllables crackled on a phone's small speaker
++            // (40 of 331 half-seconds of a call at full scale, PLAY_GAIN 1.8). Unity gain passes
++            // the samples as they are. Delay: 5 ms.
++            constexpr std::size_t kLook = 80;                     // 5 ms at 16 kHz
++            const double ceiling = 0.708 * 32767.0;               // -3 dBFS: headroom for the amplifier's own DSP
++            const double release = 1.0 - std::exp(-1.0 / (0.08 * rate));
++            std::deque<double> delay(kLook - 1, 0.0), allowed(kLook, 1.0), held(kLook, 1.0);
++            double heldNow = 1.0, heldSum = static_cast<double>(kLook);
+             auto applyGain = [&](std::vector<std::int16_t>& pcm) {
+                 if (playGain == 1.0) return;
+                 for (auto& sample : pcm) {
+-                    int v = static_cast<int>(sample * playGain);
+-                    sample = static_cast<std::int16_t>(v < -32768 ? -32768 : (v > 32767 ? 32767 : v));
++                    double x = sample * playGain;
++                    delay.push_back(x);
++                    allowed.push_back(std::fabs(x) > ceiling ? ceiling / std::fabs(x) : 1.0);
++                    allowed.pop_front();
++                    double ahead = *std::min_element(allowed.begin(), allowed.end());
++                    heldNow = ahead < heldNow ? ahead : heldNow + (ahead - heldNow) * release;
++                    heldSum += heldNow - held.front();
++                    held.pop_front();
++                    held.push_back(heldNow);
++                    double out = delay.front() * (heldSum / kLook);
++                    delay.pop_front();
++                    sample = static_cast<std::int16_t>(std::lround(std::clamp(out, -32768.0, 32767.0)));
+                 }
+             };
+             // Decoder state is time-ordered: the CNG fill for a gap must be
+-- 
+2.56.1
+

@@ -2,7 +2,8 @@
 # on one timeline (seconds):
 #   far:  2-8 alone (the echo, the canceller learning it) | 14-20 with the near end | 20-25 alone
 #   near:                     8-14 alone                  | 14-20 with the far end
-# and for the earpiece-to-speakerphone scene (nearsw.s16): the near end again at 25.5-30, alone,
+# and for the earpiece-to-speakerphone scene (farsw.s16: the far end on to 29.5; nearsw.s16): the
+# near end again at 30-34.5, alone,
 # 10 dB quieter (the phone on the table now, not at the ear), plus speakerphone's microphone
 # boost (UCM's, in dB: the analog stage is outside the simulated graph).
 #
@@ -34,8 +35,13 @@ place(near, load('near1', -30), 8, 14)
 place(near, load('near2', -30), 14, 20)
 place(far, load('far2', -20), 14, 20)
 place(far, load('far3', -20), 20, 25)
+# The speakerphone scenes: the far end talks on alone to 29.5 s (the canceller re-learning the new
+# echo path after the switch at 21 s, then measured); the near end on the table after it. Was: the
+# far end to 25 s, the near end at 25.5-30: 2 s of echo after the switch, too little (flaky).
+farsw = far.copy()
+place(farsw, load('far1', -20), 25, 29.5)
 nearsw, nearsw0 = near.copy(), near.copy()
-place(nearsw, load('near1', -40 + boost), 25.5, 30)
-place(nearsw0, load('near1', -40), 25.5, 30)        # without the boost: the test's check of itself
-for name, t in (('near', near), ('far', far), ('nearsw', nearsw), ('nearsw0', nearsw0)):
+place(nearsw, load('near1', -40 + boost), 30, 34.5)
+place(nearsw0, load('near1', -40), 30, 34.5)        # without the boost: the test's check of itself
+for name, t in (('near', near), ('far', far), ('farsw', farsw), ('nearsw', nearsw), ('nearsw0', nearsw0)):
     (np.clip(t, -1, 32767 / 32768) * 32768).astype('<i2').tofile(f'{out}/{name}.s16')

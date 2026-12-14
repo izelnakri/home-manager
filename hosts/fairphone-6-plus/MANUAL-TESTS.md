@@ -7,17 +7,93 @@ the phone on its USB cable:
 make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-check)
 ```
 
+## Round 18 (for 2026-12-15, before the flight): calls again, a Bluetooth headset, roaming
+
+What changed since round 17 (round 17's results: the earpiece good; the speakerphone rough at
+voice onsets; the JBL headset never took the call; a second call got "busy"):
+
+- **The speakerphone's roughness:** imsd-media's playback gain (PLAY_GAIN 1.8) clipped loud
+  syllables hard. Now through a smooth look-ahead peak limiter (5 ms, at -3 dBFS, leaving the
+  amplifier's own processing headroom). Measured in `checks.fp6-call-audio` by comparing the
+  played call with the same call at unity gain: at the phone's settings the difference is
+  32 dB under the voice; a 4x louder far end clips 0.0 % of samples (the old hard clip: 1.4 %,
+  10 dB worse distortion: the scene's check of itself).
+- **The Bluetooth headset:** WirePlumber keeps the speaker the call last used as the default,
+  so a headset connecting later never became the default (the speaker button's toggle moved the
+  call to it for a moment only). Now `sos-fp6-headset-route` (a user service) makes a Bluetooth
+  or USB headset the default speaker and microphone the moment it connects; when it goes, the
+  call falls back to the phone. In `checks.fp6-call-audio`: a headset that connects mid-call
+  takes the call and gives it back (and without the router the call stays on the phone: the
+  check of the check).
+- **A dead call after a profile change:** imsd-media starts its PipeWire helpers again when the
+  session manager ends them (the round 17 silent call).
+- **Unreachable after a call moved to 2G:** the modem is 4G/5G only with imsd.
+- **"Calls unavailable" notice:** if VoLTE stays unregistered for 3 minutes while the phone has
+  a network, a lasting notification says so (calls can't reach the phone; SMS and data still
+  work), and "Calls available again" replaces it. Abroad it says "(roaming)" and suggests
+  another network (Settings > Mobile Network > Network).
+- **Roaming:** the IMS connection (calls and SMS) is asked for with roaming allowed (checked on
+  the modem), independent of the data-roaming switch.
+
+Still not there (see ROADMAP.md, "Calls: next"): a second call while in one gets "busy"
+(imsd handles one call at a time; call waiting, hold and swap are the next imsd work, then
+conference calls); 2G/3G calls have no sound (the reason below).
+
+Steps (round 17's steps 1-8b, then):
+
+12. **The JBL headset:** connect it before a call: a call starts in it (check `journalctl
+    --user -u sos-fp6-headset-route`: "headset: bluez_output... -> the default speaker and
+    microphone"). Connect it mid-call (call first, then switch the JBL on): the call moves to it
+    within 2 s. Switch it off mid-call: back on the phone.
+13. **Speakerphone at loud speech:** ask the other side to speak loudly and close to their
+    phone: no crackle at their voice's onsets, at any volume step.
+14. **In Madrid:** after landing, the phone on: within a few minutes the top bar shows the
+    Spanish network with the roaming mark. Call the Fairphone from another phone: it rings.
+    If "Calls unavailable" appears and stays: Settings > Mobile Network > Network: choose
+    another operator (Movistar, Orange, Vodafone, Digi), wait 2-3 minutes. SMS works either way.
+    Mobile data abroad: off by default (Settings > Mobile Network > Data Roaming, or
+    `nmcli connection modify mobile gsm.home-only no`); check your plan's roaming prices first.
+
+### Calls on 2G/3G: why there is no sound, and what it would take
+
+A VoLTE call's voice is IP packets: imsd receives them over the modem's data connection and
+plays them through PipeWire, so it works wherever the phone has 4G/5G and the operator offers
+VoLTE (in roaming: VoLTE roaming between the two operators). A 2G/3G (circuit-switched) call's
+voice never leaves the modem as data: the modem hands it to the audio DSP, which needs a voice
+path set up in the DSP's graph. On this chip (QCM6490, AudioReach) mainline Linux has no such
+path: the older q6voice driver (being upstreamed by postmarketOS in 2026) works only on the
+pre-AudioReach chips, and nobody has published an AudioReach voice graph. Making one means
+reverse-engineering the vendor's voice topology and the modem's voice-session messages, with
+the risk of crashing the audio DSP (which we never restart): months, not days. So the phone
+stays off 2G/3G with imsd: a call there would ring with no sound. The cost: where an operator
+has no VoLTE (or no VoLTE roaming agreement with the home operator), calls don't reach the
+phone; the notice above says so, and another operator usually fixes it. In Spain, VoLTE
+roaming partners listed in mid-2026 included Movistar (Telefónica) and Orange.
+
 ## Round 17 (2026-12-14): calls (VoLTE): sound, echo, speakerphone, a second call, a headset
 
 The automatic part first: `nix build .#checks.aarch64-linux.fp6-call-audio` (a simulated call in
 a sandbox, about 4 minutes on the phone: echo removed, no clipping, the voice's level, the
 playback gain, the call through the echo canceller, a headset taking the call and giving it
 back, earpiece to speakerphone mid-call: the devices remade, the echo re-learnt, the voice's
-level kept) and `.#checks.aarch64-linux.fp6-voice` (imsd and oFono in containers).
+level kept, a call answered while the card's devices are remade: its audio both ways) and
+`.#checks.aarch64-linux.fp6-voice` (imsd and oFono in containers: imsd restarted with
+ModemManager and by its watchdog) and `.#checks.aarch64-linux.fp6-call-wake` (the screen on for
+every incoming call, and for one on the modem's own line, with a notification).
+
+The first try (2026-12-14, 06:00): steps 1 and 2 passed (2: an echo for the first seconds, then
+gone; the volume's steps uneven, its top could be louder). The next call, answered right after,
+had no sound either way: the card's devices were being remade when imsd-media started its
+PipeWire helpers, the session manager ended them, and imsd-media never started them again
+(fixed: it does now, the sandbox's scene above). Then the network moved the phone off 4G/LTE
+mid-call (to 2G: SRVCC): the hang-up never reached it, and the next call found the phone
+unreachable for the ~70 s VoLTE took to come back (fixed: with imsd, 4G/5G only: no 2G/3G, where
+a call has no sound on this phone). Each call's sound is recorded on the phone while testing
+(`~/.cache/calls7`).
 
 Without a headset (another phone to call with; a second one for step 6):
 
-1. Call the Fairphone: the screen comes on while it rings (also when locked). Answer.
+1. Call the Fairphone: the screen comes on while it rings (asleep, locked, unlocked). Answer.
 2. At the ear, about 20 s: the volume buttons through the whole range, each press a step; 100%
    loud enough.
 3. Speakerphone: louder, the button highlighted. The Fairphone at the far end of the room, the
@@ -28,7 +104,9 @@ Without a headset (another phone to call with; a second one for step 6):
 6. A second call while in one (from a third phone): note what the screen does; the first call
    stays up.
 7. Hang up from the other phone: the Fairphone's call screen closes.
-8. Call out from the Fairphone, talk, hang up from the Fairphone.
+8. Call out from the Fairphone, talk, hang up from the Fairphone: the other phone's call ends.
+8b. Two calls back to back (call again within 5 s of hanging up, answer at once): sound both ways
+    from the first second.
 
 With a Bluetooth headset (paired from the Fairphone's Bluetooth settings):
 

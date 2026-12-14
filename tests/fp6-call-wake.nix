@@ -6,6 +6,9 @@
 # Calls app open: the wake is harmless); an outgoing call leaves a dark screen alone; GNOME Calls
 # restarted, then a call; a call on the modem's own line (it missed imsd: Calls doesn't show it):
 # the screen on and a notification with the caller; ModemManager restarted, then such a call.
+# And sos-fp6-volte-status: no notice while calls work or with no network at all; abroad with
+# VoLTE not registering, one notice (the network, "roaming") after the grace period, replaced by
+# "Calls available again" when it registers.
 # Phosh's own part (the lock screen showing the call) needs the phone: MANUAL-TESTS.md.
 #
 #   nix build .#checks.aarch64-linux.fp6-call-wake
@@ -33,7 +36,7 @@ pkgs.runCommand "fp6-call-wake" {
   dbus-daemon --config-file=${pkgs.dbus}/share/dbus-1/session.conf --address=unix:path=$XDG_RUNTIME_DIR/bus --nofork --nopidfile &
   export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus DBUS_SYSTEM_BUS_ADDRESS=unix:path=$TMPDIR/system_bus
   for i in $(seq 1 50); do [ -S $TMPDIR/system_bus ] && [ -S $XDG_RUNTIME_DIR/bus ] && break; sleep 0.1; done
-  python3 ${./fp6-call-wake/scene.py} ${pkgs.lib.getExe scripts.callWake}
+  python3 ${./fp6-call-wake/scene.py} ${pkgs.lib.getExe scripts.callWake} ${pkgs.lib.getExe scripts.volteStatus}
   # The check of the check: a watcher that never wakes the screen must fail the first scene.
   if python3 ${./fp6-call-wake/scene.py} ${pkgs.writeShellScript "no-wake" "exec sleep 600"} > none.log 2>&1; then
     cat none.log; echo "FAIL: a watcher that does nothing passed"; exit 1
