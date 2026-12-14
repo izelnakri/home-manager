@@ -82,6 +82,15 @@ compiling the kernel with 8 jobs, the day before a trip. Build it on the Pi (`--
   up by Wi-Fi. Meanwhile the sos-fp6-bt sleep hook powers Bluetooth off for a sleep with nothing
   connected (the kernel then sends the chip nothing at suspend), and `--suspend`'s bt-kept row
   checks it comes back. To prove after a reboot: a series of suspends with Bluetooth on.
+- **Battery (2026-12-15):** 10-12 %/h on battery (morning, unplugged: 99 -> 86 % in 70 min);
+  the previous boot, 11.5 h, slept 14 min in all. Idle suspend works (gsd-power: blank at 5 min,
+  suspend at 15 on battery, never on the charger), and after a wake the phone goes back to sleep
+  within 30-60 s. The only process with a wake alarm (CLOCK_BOOTTIME_ALARM timerfd) is imsd:
+  the registration refresh, needed. Next: suspend sooner after the screen blanks (Android
+  sleeps within seconds), once a text is proven to wake the phone (calls do). A text sent to
+  the phone's own number 6 s before a suspend was in Chats before it; sending at the last moment
+  from a systemd-suspend drop-in didn't run (2026-12-15, to redo). A text meanwhile waits in the
+  modem (awake, its own CPU) until the next wake: imsd's refresh at the latest.
 - **Exact wake reasons** need CONFIG_PM_SLEEP_DEBUG (`/sys/power/pm_debug_messages`,
   `pm_wakeup_irq`), missing from this kernel: for the next kernel build. Then the occasional
   1-5 s wake (`--suspend`: asleep) can be named.
