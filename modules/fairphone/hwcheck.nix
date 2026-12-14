@@ -33,7 +33,8 @@ let
       set +e +o pipefail
       [ "$(id -u)" = 0 ] || echo "(not root: some probes, the Wi-Fi scan among them, need it: sudo sos-fp6-check)" >&2
       json=""; quick=""
-      for a in "$@"; do case "$a" in --json) json=1;; --quick) quick=1;; esac; done
+      suspend=""
+      for a in "$@"; do case "$a" in --json) json=1;; --quick) quick=1;; --suspend) suspend=1;; esac; done
       started=$(date +%s)
       # The Bluetooth scan runs alongside everything else (5 s), read at its row.
       if [ -z "$quick" ]; then
@@ -56,6 +57,41 @@ let
       sysfs() { cat "$@" 2>/dev/null | head -1 || true; }
 
       [ -n "$json" ] || printf '%-14s %-10s %s\n' PART STATUS SEEN
+
+      # --suspend: calls survive a real suspend (30 s, the RTC wakes it). 2026-12-14 a sleeping
+      # phone answered "busy": ModemManager removed the modem at suspend (and aborted), and
+      # NetworkManager's disconnect of mobile data took the IMS PDN with it. Fails if any of
+      # that comes back. (Plugged in, the phone may not stay asleep long: it still suspends.)
+      if [ -n "$suspend" ]; then
+        [ "$(id -u)" = 0 ] || { echo "--suspend: run it with sudo"; exit 2; }
+        mm0=$(systemctl show ModemManager -p ActiveEnterTimestamp --value)
+        ims0=$(systemctl show imsd -p ActiveEnterTimestamp --value)
+        reg0=$(journalctl -u imsd -o cat -n 300 --no-pager 2>/dev/null | grep -E "REGISTERED|SIGTERM|engine stopped" | tail -1 | grep -c REGISTERED || true)
+        t0=$(date +%s)
+        rtcwake -m no -s 30 >/dev/null && systemctl suspend
+        for _ in $(seq 90); do journalctl -b --since "@$t0" -o cat --no-pager | grep -q "PM: suspend exit" && break; sleep 1; done
+        sleep 15 # (the watchdogs' time to act, if they would)
+        since() { journalctl -b --since "@$t0" -o cat --no-pager "$@" 2>/dev/null; }
+        slept=$(since -k | grep -c "PM: suspend exit" || true)
+        expect suspended "suspend exits since the start: $slept" '[ "$slept" -ge 1 ]'
+        mm1=$(systemctl show ModemManager -p ActiveEnterTimestamp --value)
+        aborts=$(since -u ModemManager | grep -c "Bail out" || true)
+        expect mm-kept "ModemManager $([ "$mm0" = "$mm1" ] && echo kept || echo restarted), aborts: $aborts" '[ "$mm0" = "$mm1" ] && [ "$aborts" = 0 ]'
+        gone=$(since -u ModemManager | grep -c "bearer[0-9]*\] connection #[0-9]* finished" || true)
+        # The IMS bearer: the one on imsd's interface (it has no APN of its own: profile 2).
+        # (Was: mmcli --list-bearers, not an mmcli action, and a match on "apn: ims".)
+        imsdev=$(sed -n 's/^DEV=//p' /run/imsd.env 2>/dev/null)
+        ims=$(mmcli -m any -K 2>/dev/null | awk -F': ' '/modem.generic.bearers.value/ { print $2 }' | while read -r b; do
+          k=$(mmcli -b "''${b##*/}" -K 2>/dev/null)
+          grep -q "status.interface *: $imsdev\$" <<<"$k" && grep -q "status.connected *: yes" <<<"$k" && echo up
+        done | head -1)
+        expect ims-bearer "IMS bearer ''${ims:-down}; bearers ended during the suspend: $gone (mobile data's may)" '[ "$ims" = up ]'
+        ims1=$(systemctl show imsd -p ActiveEnterTimestamp --value)
+        rere=$(since -u sos-fp6-ims-watch | grep -c "re-registering" || true)
+        expect imsd-kept "imsd $([ "$ims0" = "$ims1" ] && echo kept || echo restarted), watchdog re-registrations: $rere, registered before: $reg0" '[ "$ims0" = "$ims1" ] && [ "$rere" = 0 ] && [ "$reg0" = 1 ]'
+        [ -n "$json" ] || printf '\n%d FAIL (%d s, --suspend)\n' "$fails" "$(( $(date +%s) - started ))"
+        exit $(( fails > 0 ))
+      fi
 
       # Display: the panel's connector, and its brightness control.
       st=$(sysfs /sys/class/drm/card*-DSI-*/status)

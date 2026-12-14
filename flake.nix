@@ -194,6 +194,7 @@
       #   fp6-imei          the IMEIs from traceability into the modem: parsing and NV 550 encoding (seconds, no VM)
       #   fp6-timezone      the time zone from the network's country (Spain -> Europe/Madrid), offline: seconds
       #   fp6-modem-guard   ModemManager restarted when it loses a running modem (once per backoff): seconds
+      #   fp6-calls-survive-suspend  the config that keeps calls up in suspend (MM, NM patch, sleep hook): evaluation only
       #   fp6-carrier       the carrier profile from the firmware's own lists (the SIM's network -> its MCFG, else ROW): seconds
       #   fp6-voice         calls through imsd: imsd-ofonod on D-Bus for GNOME Calls, the bring-up, firewall (VM, real programs)
       #   fp6-data-usage    mobile data per billing cycle: the warning, the limit (data off), resume, new cycles: seconds
@@ -356,6 +357,26 @@
           bad = builtins.filter (n: !ok n) [ "fairphone-6-plus" "fairphone-6-plus-sd" ];
         in armPkgs.runCommand "fp6-boot-a" { } (if bad == [ ] then "touch $out"
           else "echo 'these would write their own image to boot_a: ${toString bad}' >&2; exit 1");
+        # Calls survive a suspend (2026-12-14: a sleeping phone answered "busy"), the parts a
+        # config change could lose: ModemManager leaves the modem alone at suspend (it removed it,
+        # and aborted), NetworkManager disconnects only its own bearer (it took the IMS PDN down
+        # with mobile data), and the sleep hook keeps the CPU cluster wakeable by the modem. The
+        # check of the check: nixpkgs' NetworkManager, unpatched, must fail the patch test. On the
+        # phone itself: `sudo sos-fp6-check --suspend` (a real 30 s suspend).
+        fp6-calls-survive-suspend = let
+          c = self.nixosConfigurations.fairphone-6-plus.config;
+          lib = armPkgs.lib;
+          has = name: nm: builtins.any (p: lib.hasSuffix name (toString p)) (nm.patches or [ ]);
+          patched = nm: has "disconnect-only-own-bearer.patch" nm && has "keep-modems-up-across-suspend.patch" nm;
+          checks = {
+            "ModemManager --test-no-suspend-resume" = lib.hasInfix "--test-no-suspend-resume" (toString c.systemd.services.ModemManager.serviceConfig.ExecStart);
+            "NetworkManager disconnects only its own bearer and keeps the modem up at suspend" = patched c.networking.networkmanager.package;
+            "the sos-fp6-call-wake sleep hook" = c.environment.etc ? "systemd/system-sleep/sos-fp6-call-wake";
+            "check of the check: nixpkgs' NetworkManager is not patched" = !(patched armPkgs.networkmanager);
+          };
+          bad = builtins.attrNames (lib.filterAttrs (_: ok: !ok) checks);
+        in armPkgs.runCommand "fp6-calls-survive-suspend" { } (if bad == [ ] then "echo ok: ${lib.escapeShellArg (toString (builtins.attrNames checks))}; touch $out"
+          else "echo 'calls would not survive a suspend; missing: ${lib.concatStringsSep "; " bad}' >&2; exit 1");
         # Monado's VITURE driver on aarch64 too (round 15: the phone and the Pi run it; it was
         # x86-only): a virtual VITURE One on USB, the mock SDK, the builder opens it.
         monado-viture = import ./pkgs/monado-viture/test.nix {

@@ -285,12 +285,35 @@ in
         '')
         (pkgs.writeShellScriptBin "qmicli" ''exec ${qmicli} "$@"'')
       ];
+      # NetworkManager disconnects only its own bearer (pkgs/networkmanager, upstreamable): it
+      # passed none to ModemManager, which then disconnects them all, so the IMS PDN (imsd's,
+      # not NetworkManager's) went down whenever mobile data did: at every suspend (callers heard
+      # "busy" from a sleeping phone, 2026-12-14), and with data switched off or at its limit.
+      # And it leaves the modem up at suspend (as it does Wake-on-LAN devices): taking it down
+      # removed the shared data link, every bearer with it (the IMS PDN too, even with the patch
+      # above: `sos-fp6-check --suspend`). The modem stays on while the phone sleeps anyway.
+      # The daemon only: what links libnm keeps nixpkgs' (nothing else rebuilt).
+      networking.networkmanager.package = pkgs.networkmanager.overrideAttrs (o: {
+        patches = (o.patches or [ ]) ++ [
+          ../../pkgs/networkmanager/disconnect-only-own-bearer.patch
+          ../../pkgs/networkmanager/keep-modems-up-across-suspend.patch
+        ];
+      });
       systemd.services.ModemManager = {
         after = [ "rmtfs.service" "sos-fp6-uim.service" "sos-fp6-imei.service" ];
         wants = [ "rmtfs.service" "sos-fp6-uim.service" "sos-fp6-imei.service" ];
         # Started at boot, not only on demand (D-Bus/udev): a deploy stopped it as a changed
         # unit and nothing started it again, so the phone had no modem until a reboot (round 13).
         wantedBy = [ "multi-user.target" ];
+        # Nothing done at suspend: ModemManager's default removes every modem when the host sleeps
+        # and re-scans after (right for a USB modem that loses power; this one stays on). So at
+        # each suspend the modem vanished, imsd (PartOf it) stopped, and callers heard "busy"
+        # (2026-12-14); 1.24.2 also aborted on the way (mm_iface_modem_count_bearers: the IPA's
+        # bearers are all multiplexed, checked against the non-multiplexed limit, 0), and the
+        # re-scan after a resume sometimes failed (sos-fp6-modem-guard). Quick mode
+        # (--test-quick-suspend-resume: the modem kept, only call/SMS signals while asleep) goes
+        # through the same count: after a ModemManager patch (ROADMAP.md).
+        serviceConfig.ExecStart = [ "" "${config.networking.modemmanager.package}/sbin/ModemManager --test-no-suspend-resume" ];
       };
       # The SIM's session. Android's radio layer opens it at boot; nothing on Linux does, so the
       # modem said "SIM missing" with a SIM in it (round 13: "GW primary session index unknown";

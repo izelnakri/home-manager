@@ -1,0 +1,38 @@
+From 40bbdd793e94c08689c0aeb87e63441f255dd9b4 Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Mon, 14 Dec 2026 17:03:11 +0300
+Subject: [PATCH] wwan/broadband: disconnect only our own bearer
+
+nm_modem_broadband's disconnect passed NULL as the bearer path to
+mm_modem_simple_disconnect(), which disconnects every bearer on the
+modem. Bearers NetworkManager doesn't own go down with its own: on a
+phone with a userspace VoLTE stack, the IMS PDN dropped whenever
+NetworkManager disconnected mobile data, including at every system
+suspend, so incoming calls couldn't reach the sleeping phone.
+
+Pass our bearer's path; keep NULL only if we have no bearer.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/devices/wwan/nm-modem-broadband.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/core/devices/wwan/nm-modem-broadband.c b/src/core/devices/wwan/nm-modem-broadband.c
+index 4bd0a45..172d4ee 100644
+--- a/src/core/devices/wwan/nm-modem-broadband.c
++++ b/src/core/devices/wwan/nm-modem-broadband.c
+@@ -1377,8 +1377,10 @@ disconnect(NMModem                   *modem,
+     }
+ 
+     _LOGD("notifying ModemManager about the modem disconnection");
++    /* Only our own bearer: other bearers on the modem (an IMS PDN brought up by a
++     * VoLTE stack, a second APN) belong to others, and NULL disconnects them all. */
+     mm_modem_simple_disconnect(self->_priv.simple_iface,
+-                               NULL, /* bearer path; if NULL given ALL get disconnected */
++                               self->_priv.bearer ? mm_bearer_get_path(self->_priv.bearer) : NULL,
+                                cancellable,
+                                simple_disconnect_ready,
+                                ctx);
+-- 
+2.56.1
+

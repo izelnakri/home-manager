@@ -73,6 +73,15 @@ compiling the kernel with 8 jobs, the day before a trip. Build it on the Pi (`--
 - **`hci_qca` use-after-free** (a patch, upstreamable): `qca_close` removes its `ibs` debugfs
   folder after `hci_unregister_dev` already removed the adapter's, so reloading `hci_uart`
   oopses (`down_write` ← `debugfs_remove`). bt-keepalive power-cycles through rfkill meanwhile.
+- **ModemManager's quick suspend** (a patch, upstreamable): `mm_iface_modem_count_bearers()`
+  checks active bearers against the non-multiplexed limit, 0 on IPA (every bearer multiplexed),
+  and aborts; every suspend went through it. Count against both limits, then use
+  `--test-quick-suspend-resume` (modem kept, terse: only call/SMS indications while asleep:
+  less power than `--test-no-suspend-resume`, today's).
+- **The SIM PIN prompt shown twice after a boot** (gnome-settings-daemon's wwan plugin): the
+  modem, busy right after a boot, took ~40 s to accept the PIN; the prompt timed out and asked
+  again ("3 tries left", its button dead once the SIM unlocked). No tries are lost; waiting 30 s
+  clears it. Fix: on a timeout, re-read the lock before asking again.
 - **`sim-pin2`** (not a kernel item): ModemManager reports it as `unlock-required` on this SIM;
   harmless (PIN2 guards fixed dialing), `sos-fp6-check` now ignores it.
 

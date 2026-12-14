@@ -53,7 +53,13 @@
   ];
 
   nix.settings = {
-    experimental-features = lib.mkDefault [ "nix-command" "flakes" ]; # (26.11: a list; repl-flake: built in since Nix 2.19, now an unknown feature)
+    # (auto-allocate-uids, cgroups: NixOS tests in systemd-nspawn containers, as on the phone:
+    # sos-printing/share/sync ask for "uid-range"; VM tests keep KVM.)
+    # Was: experimental-features = lib.mkDefault [ "nix-command" "flakes" ];
+    experimental-features = lib.mkDefault [ "nix-command" "flakes" "auto-allocate-uids" "cgroups" ]; # (26.11: a list; repl-flake: built in since Nix 2.19, now an unknown feature)
+    auto-allocate-uids = true;
+    use-cgroups = true;
+    system-features = [ "uid-range" ]; # (added to the defaults: nixos-test, benchmark, big-parallel, kvm)
     # One build at a time on all 4 cores: 4 compilers, what the memory cap below fits (GCC 16 on
     # Hyprland: 0.3-1.5 GB each). "auto" x 0 (all cores) allowed 16 and froze the Pi; 2 x 2 left
     # half the CPU idle on the big builds (Hyprland, the kernel, Sunshine) that take the time.
