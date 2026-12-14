@@ -15,6 +15,12 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
 - **Texts, end to end (one SMS, the plan's price):** `sudo sos-fp6-check --sms` texts the
   phone's own number and waits for it to come back (20:32: back in 1 s, in Chats). Run it after
   a modem, ModemManager or Chats change, not every time.
+- **After a reboot, with the SIM PIN:** type the PIN at Phosh's prompt; within a minute mobile
+  data is up without touching it (`journalctl -u sos-fp6-data-after-unlock`: "connecting" or "up"),
+  and Chats runs in the background (`systemctl --user is-active sm.puri.Chatty-daemon`).
+  `sudo sos-fp6-check`: mobile-data and sms-app pass. (2026-12-14: both failed after a reboot.)
+- **Bluetooth through sleeps:** `sudo sos-fp6-check --suspend` a few times with Bluetooth on:
+  bt-kept passes (2026-12-15: 5 of 5, no chip crash in the kernel log).
 - **A text from abroad:** send a plain one (no link: Turkish operators drop texts from abroad
   with a link since 2026-04, BTK) from a non-Turkish number. If it doesn't arrive while `--sms`
   passes, it isn't the phone: the line or the network (2026-12-14: Vodafone TR said
