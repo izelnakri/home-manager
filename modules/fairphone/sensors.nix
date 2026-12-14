@@ -123,5 +123,11 @@ in
   };
   # iio-sensor-proxy (nixpkgs builds it with ssc-support): Phosh's auto-rotate and proximity.
   hardware.sensor.iio.enable = true;
+  # Back by itself if it crashes: 2026-12-14 17:41 it segfaulted in the light sensor's open
+  # (ssc_light_set_polling -> libssc's ssc_sensor_light_open_sync: a GObject signal emitted while
+  # it waited, synchronously, for the hub) and stayed down: no rotation, no light, no proximity
+  # (the screen stayed on against the ear in a call) until a manual start, 5 h later. Upstream:
+  # ROADMAP.md. sos-fp6-check's sensors row caught it.
+  systemd.services.iio-sensor-proxy.serviceConfig = { Restart = "on-failure"; RestartSec = 2; };
   environment.systemPackages = [ pkgs.libssc ]; # ssccli: `ssccli --sensor=accelerometer`
 }

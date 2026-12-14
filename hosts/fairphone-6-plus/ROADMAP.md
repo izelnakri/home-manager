@@ -78,6 +78,11 @@ compiling the kernel with 8 jobs, the day before a trip. Build it on the Pi (`--
   crashed it for a dump (memdump timeout) and every power-on after timed out; bt-keepalive's
   rfkill cycle doesn't reset it. The patch above makes the driver reload its recovery; then
   bt-keepalive can rebind instead. `sos-fp6-check` (bluetooth) catches it.
+- **iio-sensor-proxy's SSC light sensor crashes it** (2026-12-14 17:41, once): SIGSEGV with
+  `ssc_light_set_polling` -> `ssc_sensor_light_open_sync` (libssc's synchronous wait runs a nested
+  main loop; a GObject signal arrived in it). Restarted on failure now (sensors.nix); the fix is
+  upstream's: an asynchronous open, or no signal handling while waiting. Next: reproduce with
+  `monitor-sensor --light` claims in a loop and send the trace upstream.
 - **Texts from abroad** (2026-12-14): six from a Dutch number never reached the modem (no WMS
   event), while a domestic text and one to the phone's own number arrive in 1-5 s. Not the
   phone (sos-fp6-check's sms-* rows: all pass); next: the sender's delivery reports, and
