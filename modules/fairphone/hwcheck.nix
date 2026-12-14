@@ -275,6 +275,7 @@ let
           #   sms-store    ModemManager has room: texts nobody took pile up there (full: refused)
           #   sms-app      Chats listens (it takes each text from ModemManager, saves it, notifies)
           #   sms-mode     texts come where Chats looks: imsd's SMS over IMS off (Chats can't see those)
+          #   sms-ims-lost no text the network sent over IMS was turned away
           smsip=$(journalctl -u imsd -b -o cat --no-pager 2>/dev/null | grep -oE "SMS over IP: (on|off)" | tail -1)
           if [ "$(id -u)" = 0 ]; then
             dom=$(timeout 10 qmicli -d qrtr://0 --nas-get-system-info 2>/dev/null | awk '/LTE service:/ { l=1 } l && /Domain:/ { gsub(/[ \t\x27]/, ""); sub(/Domain:/, ""); print; exit }')
@@ -288,6 +289,12 @@ let
           chats=$(pgrep -fc "/bin/\.?chatty(-wrapped)? " || true) # (Was: "chatty.*--daemon|\.chatty-wrapped": it runs as chatty --gapplication-service)
           expect sms-app "Chats $([ "$chats" -gt 0 ] && echo listening || echo "not running (texts wait unseen)")" '[ "$chats" -gt 0 ]'
           expect sms-mode "imsd ''${smsip:-?} (Chats reads ModemManager only)" '[ "$smsip" != "SMS over IP: on" ]'
+          # Texts the network sent over IMS that imsd turned away (480, while SMS over IMS is off): each
+          # one a text lost unless the network retried it over LTE. None in any boot to 2026-12-14;
+          # any at all means this network delivers over IMS, and SMS over IMS (with a way into Chats)
+          # is needed. (Counts only: imsd's lines carry the sender.)
+          refused=$(journalctl -u imsd -o cat --no-pager 2>/dev/null | grep -c "SMS_OVER_IMS is off: 480" || true)
+          expect sms-ims-lost "texts the network sent over IMS, refused: $refused (all boots)" '[ "$refused" = 0 ]'
         fi
         fi
       fi

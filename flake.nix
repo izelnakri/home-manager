@@ -194,6 +194,8 @@
       #   fp6-imei          the IMEIs from traceability into the modem: parsing and NV 550 encoding (seconds, no VM)
       #   fp6-timezone      the time zone from the network's country (Spain -> Europe/Madrid), offline: seconds
       #   fp6-modem-guard   ModemManager restarted when it loses a running modem (once per backoff): seconds
+      #   (fp6-sms-receive, not yet wired: texts from abroad, Unicode, two-part, a company sender,
+      #    through the real ModemManager, only the modem emulated on a USB gadget: free)
       #   fp6-calls-survive-suspend  the config that keeps calls up in suspend (MM, NM patch, sleep hook): evaluation only
       #   fp6-carrier       the carrier profile from the firmware's own lists (the SIM's network -> its MCFG, else ROW): seconds
       #   fp6-voice         calls through imsd: imsd-ofonod on D-Bus for GNOME Calls, the bring-up, firewall (VM, real programs)
@@ -229,6 +231,10 @@
         fp6-carrier = import ./tests/fp6-carrier.nix { inherit pkgs; };
         fp6-timezone = import ./tests/fp6-timezone.nix { inherit pkgs; };
         fp6-modem-guard = import ./tests/fp6-modem-guard.nix { inherit pkgs; };
+        # Not yet a check: on the Pi 4 its VM takes 4-8 min to boot and udev runs no rules on the
+        # gadget's ttyACM0 there (no ID_MM_CANDIDATE: ModemManager skips it). To finish on an x86
+        # host with KVM. (2026-12-14, nine runs.)
+        # fp6-sms-receive = import ./tests/fp6-sms-receive.nix { inherit pkgs; };
         fp6-voice = import ./tests/fp6-voice.nix { inherit pkgs overlay-unstable; };
         fp6-data-usage = import ./tests/fp6-data-usage.nix { inherit pkgs; };
         fp6-call-audio = import ./tests/fp6-call-audio.nix { inherit pkgs overlay-unstable; };

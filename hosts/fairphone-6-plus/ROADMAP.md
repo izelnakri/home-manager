@@ -82,7 +82,12 @@ compiling the kernel with 8 jobs, the day before a trip. Build it on the Pi (`--
   event), while a domestic text and one to the phone's own number arrive in 1-5 s. Not the
   phone (sos-fp6-check's sms-* rows: all pass); next: the sender's delivery reports, and
   Vodafone TR (international SMS on this line). SMS over IMS (imsd's SMS_OVER_IMS=1) changed
-  nothing, and puts texts where Chats doesn't look: off.
+  nothing, and puts texts where Chats doesn't look: off. imsd never refused a text the network
+  sent over IMS in any boot in the journal (sos-fp6-check: sms-ims-lost), so the network didn't
+  try that route either. A free regression test of the phone's side, tests/fp6-sms-receive.nix
+  (an emulated AT modem on a USB gadget, the real ModemManager: +31, UCS-2, two-part, company
+  and national senders, a broken PDU), is written but not wired: on the Pi 4 udev runs no rules on
+  the gadget's ttyACM0, and each try costs an 8-minute VM boot; to finish on an x86 host.
 - **ModemManager's quick suspend** (a patch, upstreamable): `mm_iface_modem_count_bearers()`
   checks active bearers against the non-multiplexed limit, 0 on IPA (every bearer multiplexed),
   and aborts; every suspend went through it. Count against both limits, then use
