@@ -18,6 +18,15 @@
   # Claude Code reachable from claude.ai/code and the Claude app at any time (home/claude-code.nix).
   sos.claudeCode.remoteControl = { enable = true; name = "izels-fp6-plus"; };
   services.gpg-agent.pinentry.package = lib.mkForce pkgs.pinentry-gnome3;
+  # The on-screen keyboard (Stevia) in terminals (Console, any app asking for a terminal): its
+  # shortcut bar gets the arrow keys, Esc and Tab, first (shell history, editors, menus), then
+  # Stevia's own defaults. Swipe the bar sideways for the rest. Elsewhere: hold the space bar and
+  # slide to move the cursor.
+  dconf.settings."mobi/phosh/osk/terminal".shortcuts = [
+    "Up" "Down" "Left" "Right" "Escape" "Tab"
+    "<ctrl>" "<alt>" "<ctrl>r" "Home" "End" "<ctrl>w" "<alt>b" "<alt>f"
+    "<ctrl>v" "<ctrl>c" "<ctrl><shift>v" "<ctrl><shift>c" "Menu"
+  ];
   home.sessionVariables = {
     BROWSER = lib.mkForce "epiphany"; # (the Pi's: brave)
     TERMINAL = lib.mkForce "kgx"; # GNOME Console (the Pi's: alacritty)
