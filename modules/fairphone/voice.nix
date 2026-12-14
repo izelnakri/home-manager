@@ -44,22 +44,7 @@ in
       # hearing the silence fallback as beeps, 2026-12-13). It drops to the user itself now
       # (../../pkgs/imsd: imsd-media-helpers-without-sudo.patch). Was:
       #   path = [ "/run/wrappers" ];
-      environment = {
-        # The microphone as it comes: imsd multiplies it by 10 (+20 dB, hard-clipped) by default,
-        # for a quiet microphone; this one, levelled by WebRTC's gain control (./audio.nix), was
-        # then clipped through every word: the calls' "horrible" microphone (2026-12-14), the same
-        # microphone recorded clean.
-        GAIN = "1.0";
-        # The far end's voice 5 dB louder: at 100% (the amplifier at 0 dB, ../../pkgs/fairphone-fp6
-        # audio.nix) the earpiece was too quiet (2026-12-14). Its peaks reached -4.3 dBFS in a
-        # call: 1.8 clips only the rarest. (Was imsd's own 1.0.)
-        PLAY_GAIN = "1.8";
-        # A call through the echo canceller (./audio.nix), by name: callaudiod makes the card's
-        # raw speaker and microphone the defaults when a call starts (it expects a modem to carry
-        # the audio), which the call's helpers would otherwise follow past it.
-        PW_PLAY_TARGET = "sos-echo-cancel-sink";
-        PW_RECORD_TARGET = "sos-echo-cancel-source";
-      };
+      environment = (import ./call-audio-settings.nix).imsdEnv;  # (why: there)
       # (EnvironmentFile=-/etc/imsd.env: none needed; the ims profile is looked up by APN, the
       # P-CSCF read from the PDN's PCO.)
     };

@@ -15,10 +15,11 @@
 #
 # The microphone, earpiece and call audio need more: the WCD9378 codec's driver (in review
 # upstream) and its device-tree nodes; ROADMAP.md #2.
-{ pkgs, ... }:
+{ lib, pkgs, ... }:
 let
   audio = pkgs.callPackage ../../pkgs/fairphone-fp6/audio.nix { };
   ucm2 = "${audio.ucm}/share/alsa/ucm2";
+  settings = import ./call-audio-settings.nix;
 in {
   hardware.firmware = [ audio.topology ];
 
@@ -29,50 +30,23 @@ in {
   systemd.user.services.pipewire.environment.ALSA_CONFIG_UCM2 = ucm2;
   systemd.user.services.wireplumber.environment.ALSA_CONFIG_UCM2 = ucm2;
 
-  # Echo cancellation, noise suppression and automatic gain (WebRTC's, in PipeWire), as the
-  # default microphone and speaker: Android does this on the ADSP (Qualcomm's Fluence), which
-  # mainline doesn't have. On speakerphone the other side doesn't hear itself back; quiet or loud
-  # talkers, near or at arm's length, come out at one level. The raw devices stay selectable.
+  # The echo canceller: ./call-audio-settings.nix (why, and its settings; tests/fp6-call-audio.nix).
   services.pipewire.extraConfig.pipewire."60-sos-echo-cancel" = {
-    "context.modules" = [{
-      name = "libpipewire-module-echo-cancel";
-      args = {
-        "library.name" = "aec/libspa-aec-webrtc";
-        "aec.args" = {
-          "webrtc.gain_control" = true;
-          "webrtc.noise_suppression" = true;
-          "webrtc.high_pass_filter" = true;
-          # (Was also "webrtc.extended_filter" = true: not an option in PipeWire 1.6's WebRTC.)
-        };
-        # Wired to the phone's own microphone and speakers by name: left to "the default", the
-        # capture side found the canceller's own source (the default now) and recorded silence
-        # (-70 dBFS while talking, "target not found"; 2026-12-13). Was: { "node.passive" = true; }.
-        # The microphone side in mono (one microphone; half the work), the speaker side stereo.
-        # By the names below, which stay the same in a call (UCM's Voice Call verb: the earpiece
-        # or the top speaker): by the profile's own names the canceller lost both devices when a
-        # call switched the profile. Was "alsa_input.platform-sound.HiFi__Mic__source" and
-        # "alsa_output.platform-sound.HiFi__Speaker__sink".
-        "capture.props" = { "node.passive" = true; "target.object" = "sos-fp6-mic"; "audio.position" = [ "MONO" ]; };
-        "playback.props" = { "node.passive" = true; "target.object" = "sos-fp6-speaker"; };
-        "source.props" = {
-          "node.name" = "sos-echo-cancel-source";
-          "node.description" = "Microphone (echo and noise cancelled)";
-          "audio.position" = [ "MONO" ];
-          "priority.session" = 2100;
-        };
-        "sink.props" = {
-          "node.name" = "sos-echo-cancel-sink";
-          "node.description" = "Speakers (echo cancelled)";
-          "priority.session" = 2100;
-        };
-      };
-    }];
+    "context.modules" = [{ name = "libpipewire-module-echo-cancel"; args = settings.echoCancel; }];
   };
 
   # One name for the card's output and one for its input, whichever profile is on (HiFi; Voice
   # Call's earpiece or speakerphone, which callaudiod switches to when a call starts and back after
   # it): a profile has one of each, so the names never meet. Their descriptions stay UCM's
   # ("Earpiece (top speaker)", ...), so the settings show which one plays.
+  # A call on a Bluetooth headset: its microphone (headset mode, HFP) when a call records from
+  # it, music mode (A2DP) back after. The headset is the default while connected (priority.session
+  # 2500/2600, ../raspberry-pi/audio.nix), above the phone's own (1009, 1728), so a call starts on
+  # it, and Phosh's sound menu moves it mid-call. Off on the Pi, where nothing like a call ever
+  # switched it on, and a chosen headset mode went back to music within seconds; a call's recorder
+  # (media.role Communication, imsd-media) is what it is made for. Was the Pi's: false.
+  services.pipewire.wireplumber.extraConfig."10-bluez"."wireplumber.settings"."bluetooth.autoswitch-to-headset-profile" = lib.mkForce true;
+
   services.pipewire.wireplumber.extraConfig."60-sos-fp6-names"."monitor.alsa.rules" = [
     { matches = [{ "node.name" = "~alsa_output.platform-sound.*"; }]; actions.update-props."node.name" = "sos-fp6-speaker"; }
     { matches = [{ "node.name" = "~alsa_input.platform-sound.*"; }]; actions.update-props."node.name" = "sos-fp6-mic"; }

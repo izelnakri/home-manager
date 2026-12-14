@@ -3,7 +3,9 @@
 # around the call:
 #  - imsd-media's self-test (RTP payload round trips, the AMR codecs loaded: their rpath);
 #  - a call's audio settings: the microphone unboosted (GAIN=1.0: imsd's own 10 clipped every
-#    word), the downlink's PLAY_GAIN, through the echo canceller's nodes by name; the screen-wake
+#    word), the downlink's PLAY_GAIN, by the default devices (no PW_*_TARGET: the echo canceller
+#    is a smart filter in front of the phone's, a headset takes a call straight; was: through the
+#    echo canceller's nodes by name); the screen-wake
 #    user service for incoming calls. (Was: the setuid sudo on imsd's PATH, for imsd-media's
 #    `sudo -u`, which it no longer uses.)
 #  - imsd-ofonod owns org.ofono on the system bus, and an ordinary user (GNOME Calls) reaches it:
@@ -22,12 +24,14 @@ let
     options.sos.fp6.enable = lib.mkOption { default = true; };
     options.sos.fp6.modem = lib.mkOption { default = true; };
     imports = [ ../modules/fairphone/voice.nix ];
-    nixpkgs.overlays = [ overlay-unstable ]; # as nixosConfigurations.fairphone-6-plus: the same imsd
-    networking.firewall.enable = true;
-    networking.nftables.enable = true;
-    networking.modemmanager.enable = true;
-    programs.dconf.enable = true;
-    users.users.alice = { isNormalUser = true; uid = 1000; };
+    config = {  # (with options beside it, the settings go under config)
+      nixpkgs.overlays = [ overlay-unstable ]; # as nixosConfigurations.fairphone-6-plus: the same imsd
+      networking.firewall.enable = true;
+      networking.nftables.enable = true;
+      networking.modemmanager.enable = true;
+      programs.dconf.enable = true;
+      users.users.alice = { isNormalUser = true; uid = 1000; };
+    };
   };
 in
 pkgs.testers.runNixOSTest {
@@ -39,7 +43,9 @@ pkgs.testers.runNixOSTest {
   nodes.modem = { ... }: { imports = [ stubs ]; sos.fp6.voice = "modem"; };
 
   testScript = ''
-    start_all()
+    # One machine at a time (was start_all()): on the phone the driver emulates (no KVM), and two
+    # boots at once outran the driver's fixed 300 s wait for the shell.
+    imsd.start()
     imsd.wait_for_unit("multi-user.target")
 
     with subtest("imsd-media: its self-test, codecs loaded"):
@@ -50,10 +56,12 @@ pkgs.testers.runNixOSTest {
     #       path = imsd.succeed("systemctl show -p Environment imsd | grep -o 'PATH=[^ ]*'").strip()[5:]
     #       imsd.succeed(f"PATH={path} sh -c 'command -v sudo' | grep -x /run/wrappers/bin/sudo")
     #       imsd.succeed(f"PATH={path} sudo -u alice true")
-    with subtest("imsd: a call's audio unboosted, through the echo canceller; the screen wakes"):
+    with subtest("imsd: a call's audio unboosted, by the default devices; the screen wakes"):
         env = imsd.succeed("systemctl show -P Environment imsd").split()
-        for want in ["GAIN=1.0", "PLAY_GAIN=1.8", "PW_PLAY_TARGET=sos-echo-cancel-sink", "PW_RECORD_TARGET=sos-echo-cancel-source"]:
+        for want in ["GAIN=1.0", "PLAY_GAIN=1.8"]:
             assert want in env, (want, env)
+        # Was: "PW_PLAY_TARGET=sos-echo-cancel-sink", "PW_RECORD_TARGET=sos-echo-cancel-source" wanted
+        assert not any(e.startswith("PW_") for e in env), env
         imsd.succeed("test -e /etc/systemd/user/sos-fp6-call-wake.service")
 
     with subtest("imsd-ofonod owns org.ofono; a user reaches it, can't own it"):
@@ -80,6 +88,8 @@ pkgs.testers.runNixOSTest {
         imsd.succeed("pkaction --action-id net.catcrafts.IMS1.Voice")
 
     with subtest("modem: none of it"):
+        imsd.shutdown()
+        modem.start()
         modem.wait_for_unit("multi-user.target")
         modem.fail("systemctl cat imsd.service")
         modem.fail("busctl status org.ofono")

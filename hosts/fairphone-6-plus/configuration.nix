@@ -181,9 +181,15 @@
       });
       # The speakerphone button in a call: PipeWire gives the Voice Call verb's earpiece and speaker
       # (one PCM, ../../pkgs/fairphone-fp6/audio.nix) a profile each, and callaudiod switched only
-      # ports, so the speaker never came on (2026-12-14). For upstream.
+      # ports, so the speaker never came on (2026-12-14). And a headset keeps the defaults: callaudiod
+      # made the card's speaker and microphone the defaults whenever they (re)appeared, which took a
+      # call off a Bluetooth headset at every profile switch; now only when no other card's device
+      # is the default. Both for upstream.
       callaudiod = prev.callaudiod.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [ ../../pkgs/fairphone-fp6/patches/callaudiod/0001-speaker-voice-profiles.patch ];
+        patches = (old.patches or [ ]) ++ [
+          ../../pkgs/fairphone-fp6/patches/callaudiod/0001-speaker-voice-profiles.patch
+          ../../pkgs/fairphone-fp6/patches/callaudiod/0002-keep-other-card-default.patch
+        ];
       });
     })
   ];
