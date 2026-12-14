@@ -64,7 +64,7 @@ in
   systemd.services.sos-fp6-quiet-wake = {
     description = "After a quiet wake (a timer): texts in, then back to sleep";
     serviceConfig.Type = "oneshot";
-    path = with pkgs; [ coreutils gnugrep gawk systemd util-linux config.networking.modemmanager.package ];
+    path = with pkgs; [ coreutils gnugrep gawk jq systemd util-linux config.networking.modemmanager.package ];
     script = ''
       log() { logger -t sos-fp6-sleep "$*"; }
       sleep 6 # (after mobile data's and Bluetooth's return, at 4 s, has seen the mark and passed)
@@ -88,13 +88,22 @@ in
       rm -f ${quiet}
       refused=""
       if [ -n "$screen" ] && [ "$screen" != 0 ] && [ "$ac" = 0 ] && [ "$playing" = 0 ]; then
-        # (Why a suspend is refused goes to the log: an inhibitor, logind busy.)
+        # Whoever blocks sleep keeps the phone awake (sos-fp6-call-guard, a download, a call).
+        # Checked here: systemctl's own check (--check-inhibitors=yes) also refused whenever
+        # anyone was logged in over SSH, and root's suspend without it passes over blockers.
         # Was: systemctl suspend --check-inhibitors=yes 2>/dev/null
-        if refused=$(systemctl suspend --check-inhibitors=yes 2>&1); then
+        blockers=$(busctl --json=short call org.freedesktop.login1 /org/freedesktop/login1 \
+            org.freedesktop.login1.Manager ListInhibitors 2>/dev/null |
+          jq -r '.data[0][] | select(.[3] == "block" and (.[0] | split(":") | index("sleep"))) | .[1]' |
+          paste -sd, -)
+        if [ -n "$blockers" ]; then
+          refused=", sleep blocked by: $blockers"
+        elif refused=$(systemctl suspend --check-inhibitors=no 2>&1); then
           log "quiet wake: back to sleep"
           exit 0
+        else
+          refused=", suspend refused: $(echo "$refused" | head -1)"
         fi
-        refused=", suspend refused: $(echo "$refused" | head -1)"
       fi
       log "quiet wake: staying awake (screen power: ''${screen:-unknown}, charger: $ac, playing: $playing$refused)"
       systemctl start --no-block sos-fp6-data-back.service sos-fp6-bt-back.service
