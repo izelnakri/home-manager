@@ -260,6 +260,22 @@ in
           RestartSec = 10;
         };
       };
+      # Calls ring a sleeping phone. In suspend (s2idle) the CPU cluster took its deepest state,
+      # where only the PDC's interrupts wake it; the modem's (IPA 654, IPCC 229) aren't routed to
+      # the PDC, so an incoming call waited for the next alarm (2026-12-14: 25 minutes of 3-minute
+      # suspends, no call woke it; packets over mobile data neither). The cluster only powers down
+      # when its CPUs take their deepest idle state, and suspend skips disabled states: so, for
+      # the suspend only, each CPU's deepest state is disabled (state2; the prime core has one deep
+      # state, and the cluster can't power down without the others). Awake, all states as before.
+      # (The kernel's own way, /dev/cpu_wakeup_latency, needs CONFIG_PM_QOS_CPU_SYSTEM_WAKEUP:
+      # kernel.config has it for the next kernel build.)
+      environment.etc."systemd/system-sleep/sos-fp6-call-wake".source = pkgs.writeShellScript "sos-fp6-call-wake-sleep" ''
+        case "$1" in pre) v=1 ;; post) v=0 ;; *) exit 0 ;; esac
+        for s in /sys/devices/system/cpu/cpu*/cpuidle/state2/disable; do
+          [ -e "$s" ] && echo $v > "$s"
+        done
+        exit 0
+      '';
       # The same from a terminal: `sudo sos-fp6-carrier --list` (every network the firmware has a
       # profile for, and the pick), `--dry`; and qmicli, the fixed one, for the modem's QMI services
       # (MANUAL-TESTS.md: VoLTE status, profiles).

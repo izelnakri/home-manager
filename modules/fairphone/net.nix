@@ -20,5 +20,6 @@
   sos.hotspot.address = "10.42.6.1/24";
   sos.hotspot.trustedExtra = [ "172.16.42.0/24" ];
   sos.bluetooth.access = { enable = true; network.address = "10.44.6.1"; };
+  sos.bluetooth.keepalive.chipRestart = "rfkill"; # (reloading hci_uart crashes this kernel)
   sos.router.ula = "fd42:5049:3406";
 }

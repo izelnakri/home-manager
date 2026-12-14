@@ -31,7 +31,10 @@ let
         connectable) [ "$2" = on ] && touch "$STATE/connectable" ;;
       esac
     ''} $out/bin/btmgmt
-    ln -s ${fake "rfkill" "true"} $out/bin/rfkill
+    ln -s ${fake "rfkill" ''
+      # Blocking powers the chip off (the Fairphone's WCN: its driver cuts its power): not hung after.
+      if [ "$1" = block ] && [ ! -e "$STATE/broken" ]; then rm -f "$STATE/hung" "$STATE/powered"; fi
+    ''} $out/bin/rfkill
     ln -s ${fake "modprobe" ''
       # Reloading the UART driver power-cycles the chip: fresh firmware, not hung, not powered.
       if [ "$1" = hci_uart ] && [ ! -e "$STATE/broken" ]; then rm -f "$STATE/hung" "$STATE/powered"; fi
@@ -75,6 +78,18 @@ pkgs.runCommand "sos-bt-keepalive-check" { } ''
   run hung broken; ROUNDS=5 ${pkgs.bash}/bin/bash ${script}
   [ "$(calls | grep -c 'modprobe -r hci_uart')" = 1 ]
   ! calls | grep -q "systemctl restart"
+
+  echo "== hung, CHIP_RESTART=rfkill (the Fairphone): a power cycle, never a driver reload"
+  run hung; CHIP_RESTART=rfkill ROUNDS=3 ${pkgs.bash}/bin/bash ${script} > $STATE/log
+  [ -e $STATE/powered ]
+  [ "$(calls | grep -c 'rfkill block bluetooth')" = 1 ]
+  ! calls | grep -q modprobe
+  grep -q "power-cycling it through rfkill" $STATE/log
+  calls | grep -q "systemctl restart bt-sco-route.service bt-access.service"
+
+  echo "== check of the check: the rfkill scene fails if the script reloads instead"
+  run hung; CHIP_RESTART=reload ROUNDS=3 ${pkgs.bash}/bin/bash ${script} > /dev/null
+  calls | grep -q modprobe  # (the assertion above would have caught it)
 
   echo "== no adapter (VM): nothing"
   run; rm $SYSFS_HCI; ROUNDS=3 ${pkgs.bash}/bin/bash ${script}

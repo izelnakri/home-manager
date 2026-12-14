@@ -48,6 +48,18 @@ voice onsets; the JBL headset never took the call; a second call got "busy"):
   is restarted (once per 5 minutes at most) and imsd started again. `checks.fp6-modem-guard`
   (seconds). Check: `journalctl -u sos-fp6-modem-guard` after a day: either nothing, or
   "restarting ModemManager" followed by "the modem is back".
+- **A call rings a sleeping phone** (`sos-fp6-call-wake`, a sleep hook): in suspend the CPU
+  cluster took its deepest state, where only the PDC's interrupts wake it, and the modem's aren't
+  routed to it: calls waited for the next alarm. During a suspend the CPUs' deepest idle state is
+  now disabled, so the cluster stays wakeable. Check: screen off, wait 2 minutes (suspended),
+  call the Fairphone: it rings within a few seconds. If not, `journalctl -b | grep -i suspend`.
+  (Costs some battery in suspend: compare `sos-fp6-check`'s battery over a night.)
+- **Bluetooth after a hang:** bt-keepalive restarts a hung chip through rfkill (reloading its
+  driver crashed this kernel on 2026-12-14 and left Bluetooth dead until a reboot).
+- **`sos-fp6-check`** has new rows: `modem-bands` (all supported bands on), `modem-modes`
+  (4G + 5G), `volte` (imsd registered), `modem-guard`, `tcp` (BBR: the next kernel), `call-wake`;
+  `mobile-speed` wants ≥ 20 Mbit/s on 5G and ≥ 5 on 4G with a fair signal. A `sim-pin2`
+  request no longer hides the network rows.
 
 Still not there (see ROADMAP.md, "Calls: next"): a second call while in one gets "busy"
 (imsd handles one call at a time; call waiting, hold and swap are the next imsd work, then

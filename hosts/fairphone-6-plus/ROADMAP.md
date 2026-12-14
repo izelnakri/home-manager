@@ -57,6 +57,25 @@ The phone becomes its own build machine: `nixos-rebuild switch --flake .#fairpho
 the phone, with ccache for its kernel (no Pi, no flashing). Items 2–5 then iterate at kernel
 rebuild + kexec speed.
 
+## The next kernel build (config only, 2026-12-14)
+
+Ready, not built: the phone reset itself (no log saved, 86 °C with its fast cores capped) while
+compiling the kernel with 8 jobs, the day before a trip. Build it on the Pi (`--max-jobs 1
+--cores 4`) or on the phone with fewer jobs, `fastboot boot` it once, then flash:
+- **BBR + fq** (`CONFIG_TCP_CONG_ADVANCED`, `CONFIG_TCP_CONG_BBR`, `CONFIG_DEFAULT_BBR`,
+  `CONFIG_NET_SCH_FQ`, `CONFIG_NET_SCH_FQ_CODEL`, `CONFIG_NET_SCH_DEFAULT` + `CONFIG_DEFAULT_FQ`):
+  the phone runs cubic + pfifo_fast; router.nix's `tcp_congestion_control = bbr` fails silently
+  on this kernel. `sos-fp6-check`'s `tcp` row says "now-works" once it's in.
+- **`CONFIG_PM_QOS_CPU_SYSTEM_WAKEUP`**: `/dev/cpu_wakeup_latency`, the kernel's own way to keep
+  the CPU cluster wakeable in suspend (a limit of 5000 µs: `cluster_sleep_0`, not
+  `cluster_sleep_1`, where only the PDC wakes it). Then the `sos-fp6-call-wake` sleep hook
+  (deepest CPU idle state disabled during suspend) can go, if the limit lets calls in as well.
+- **`hci_qca` use-after-free** (a patch, upstreamable): `qca_close` removes its `ibs` debugfs
+  folder after `hci_unregister_dev` already removed the adapter's, so reloading `hci_uart`
+  oopses (`down_write` ← `debugfs_remove`). bt-keepalive power-cycles through rfkill meanwhile.
+- **`sim-pin2`** (not a kernel item): ModemManager reports it as `unlock-required` on this SIM;
+  harmless (PIN2 guards fixed dialing), `sos-fp6-check` now ignores it.
+
 ## Calls: next (from the first manual round, 2026-12-14)
 
 - **The earpiece louder at the top, its volume steps even.** The amplifier is at its maximum

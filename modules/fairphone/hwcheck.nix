@@ -157,6 +157,9 @@ let
           result sim known "no SIM card: put one in to test the network, calls and mobile data"
         else
         lock=$(awk -F': ' '/modem.generic.unlock-required/ { print $2 }' <<<"$m" | head -1)
+        # (sim-pin2: the PIN that guards fixed dialing, asked for nothing else; the SIM works.
+        # It hid every network row, 2026-12-14. Was: … && [ "$lock" != none ]; then)
+        [ "$lock" != sim-pin2 ] || lock=none
         if [ -n "$lock" ] && [ "$lock" != "--" ] && [ "$lock" != none ]; then
           # Yours to do, not a fault: the SIM wants its PIN (Phosh asks; or mmcli -i any --pin=...).
           # (Network and data need the unlocked SIM: not checked until then.)
@@ -165,6 +168,20 @@ let
           expect network "''${reg:-?} ''${op:-} ''${tech:-} signal ''${sig:-?}%" '[ "$reg" = home ] || [ "$reg" = roaming ]'
           data=$(nmcli -t -f TYPE,STATE dev 2>/dev/null | grep -c '^gsm:connected' || true)
           expect mobile-data "gsm devices connected: $data" '[ "$data" -gt 0 ]'
+          # The modem at its best: every band it supports enabled (a carrier profile or an old
+          # setting can narrow them: abroad, a missing band is a missing network), 4G and 5G both
+          # allowed (4G preferred: 5G here rides on a 4G anchor, and VoLTE stays on 4G).
+          sb=$(grep -E '^modem.generic.supported-bands.value' <<<"$m" | awk -F': ' '{ print $2 }' | sort | paste -sd' ')
+          cb=$(grep -E '^modem.generic.current-bands.value' <<<"$m" | awk -F': ' '{ print $2 }' | sort | paste -sd' ')
+          nsb=$(wc -w <<<"$sb"); ncb=$(wc -w <<<"$cb")
+          expect modem-bands "$ncb of $nsb bands enabled" '[ "$nsb" -gt 0 ] && [ "$sb" = "$cb" ]'
+          modes=$(sed -n 's/^modem.generic.current-modes *: //p' <<<"$m" | head -1)
+          expect modem-modes "''${modes:-?}" '[[ "$modes" == *"allowed: 4g, 5g"* ]]'
+          # Calls: imsd's last word is a registration (not a stop or a failure). Only the verdict is
+          # printed: imsd's lines can carry identifiers.
+          ims=$(journalctl -u imsd -o cat -n 300 --no-pager 2>/dev/null | grep -E "REGISTERED|SIGTERM|engine stopped|register failed|Failed" | tail -1 | grep -c REGISTERED || true)
+          expect volte "imsd $(systemctl is-active imsd 2>/dev/null), $([ "$ims" = 1 ] && echo registered || echo "not registered")" '[ "$ims" = 1 ] && systemctl -q is-active imsd'
+          expect modem-guard "sos-fp6-modem-guard $(systemctl is-active sos-fp6-modem-guard 2>/dev/null)" 'systemctl -q is-active sos-fp6-modem-guard'
         fi
         fi
       fi
@@ -311,8 +328,25 @@ let
       gsm=$(nmcli -t -f DEVICE,TYPE,STATE dev 2>/dev/null | awk -F: '$2 == "gsm" && $3 == "connected" { print $1; exit }')
       if [ -z "$quick" ] && [ -n "$gsm" ]; then
         mmbit=$(speed "$(nmcli -g GENERAL.IP-IFACE dev show "$gsm" 2>/dev/null)")
-        expect mobile-speed "mobile download ''${mmbit:-0} Mbit/s" '[ "''${mmbit:-0}" -ge 1 ]'
+        # What the link should give: 5G (NR) with a fair signal ≥ 20 Mbit/s, 4G ≥ 5, else ≥ 1.
+        # (Was: '[ "''${mmbit:-0}" -ge 1 ]' whatever the network.)
+        want=1
+        if [ "''${sig:-0}" -ge 50 ]; then
+          case "$(grep -c '5gnr' <<<"$(grep '^modem.generic.access-technologies.value' <<<"''${m:-}")")" in
+            0) [[ "''${tech:-}" == lte ]] && want=5 ;;
+            *) want=20 ;;
+          esac
+        fi
+        expect mobile-speed "mobile download ''${mmbit:-0} Mbit/s (''${tech:-?}, signal ''${sig:-?}%: wants ≥ $want)" '[ "''${mmbit:-0}" -ge "$want" ]'
       fi
+      # TCP tuned for mobile links: BBR and fq, its pacing qdisc. This kernel has neither built in
+      # (ROADMAP.md: the next kernel build); says "now-works" once it does.
+      cc=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null); qd=$(sysctl -n net.core.default_qdisc 2>/dev/null)
+      known tcp "congestion $cc, qdisc $qd (BBR + fq: the next kernel)" '[ "$cc" = bbr ] && [ "$qd" = fq ]'
+      # Calls wake the phone from suspend: the sleep hook that keeps the CPU cluster wakeable by
+      # the modem (modem.nix, sos-fp6-call-wake).
+      hook=/etc/systemd/system-sleep/sos-fp6-call-wake
+      expect call-wake "$([ -x "$hook" ] && echo "suspend hook installed" || echo "no suspend hook"), $(ls /sys/devices/system/cpu/cpu*/cpuidle/state2/disable 2>/dev/null | wc -l) CPUs with a deepest state" '[ -x "$hook" ]'
       sched=$(for q in /sys/block/sd*/queue/scheduler /sys/block/mmcblk*/queue/scheduler; do [ -e "$q" ] && grep -o '\[[a-z-]*\]' "$q"; done | sort | uniq -c | xargs)
       expect io-scheduler "''${sched:-no disks}" '[ -n "$sched" ] && ! grep -qv "\[none\]" <<<"$(for q in /sys/block/sd*/queue/scheduler /sys/block/mmcblk*/queue/scheduler; do [ -e "$q" ] && grep -o "\[[a-z-]*\]" "$q"; done)"'
       zram=$(swapon --noheadings --show=NAME,SIZE 2>/dev/null | awk '/zram/ { print $1 " " $2 }' | head -1)

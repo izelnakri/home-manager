@@ -3,12 +3,23 @@
 # (the BCM4345 hung: "hci0: hardware error 0x00", "HCI Reset failed: -110") -> restart the chip
 # by reloading its UART driver (fresh firmware), at most once per $RELOAD_EVERY s, then re-apply
 # the headset-mic routing and restart the pairing service. No adapter at all (VMs): idle.
+# CHIP_RESTART=rfkill (the Fairphone): power-cycle the chip through rfkill instead (block, wait,
+# unblock: its driver powers it off and loads its firmware again). Reloading hci_uart there
+# crashed the kernel (hci_qca's qca_close removes a debugfs folder already freed with the
+# adapter, 2026-12-14) and left Bluetooth dead until a reboot.
 # Tools come from $PATH; tests/sos-bt-keepalive.nix runs this against fakes.
 set -u
 interval=${INTERVAL:-20}
 reload_every=${RELOAD_EVERY:-120}
 rounds=${ROUNDS:-0} # 0 = forever (tests: a few)
 last_reload=-100000
+chip_restart=${CHIP_RESTART:-reload}
+restart_chip() {
+  case $chip_restart in
+    rfkill) rfkill block bluetooth; sleep 3; rfkill unblock bluetooth ;;
+    *) modprobe -r hci_uart && sleep 2 && modprobe hci_uart ;;
+  esac
+}
 powered() { bluetoothctl show 2>/dev/null | grep -q "Powered: yes"; }
 n=0
 while true; do
@@ -20,9 +31,11 @@ while true; do
     if powered; then
       echo "Bluetooth on"
     elif [ $((SECONDS - last_reload)) -ge "$reload_every" ]; then
-      echo "power on failed (controller hung): restarting the chip (reloading hci_uart)"
+      if [ "$chip_restart" = rfkill ]; then how="power-cycling it through rfkill"; else how="reloading hci_uart"; fi
+      echo "power on failed (controller hung): restarting the chip ($how)"
       last_reload=$SECONDS
-      modprobe -r hci_uart && sleep 2 && modprobe hci_uart
+      # Was: modprobe -r hci_uart && sleep 2 && modprobe hci_uart
+      restart_chip
       for _ in $(seq 15); do sleep 1; [ -e "${SYSFS_HCI:-/sys/class/bluetooth/hci0}" ] && break; done
       sleep 3
       bluetoothctl power on >/dev/null 2>&1
