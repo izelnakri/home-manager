@@ -357,6 +357,9 @@ let
           chats=$(pgrep -fc "/bin/\.?chatty(-wrapped)? " || true) # (Was: "chatty.*--daemon|\.chatty-wrapped": it runs as chatty --gapplication-service)
           expect sms-app "Chats $([ "$chats" -gt 0 ] && echo listening || echo "not running (texts wait unseen)")" '[ "$chats" -gt 0 ]'
           expect sms-mode "imsd ''${smsip:-?} (Chats reads ModemManager only)" '[ "$smsip" != "SMS over IP: on" ]'
+          guard=$(systemd-inhibit --list --no-legend 2>/dev/null | grep -c sos-fp6-call-guard || true)
+          volte=$(timeout 5 busctl --system --json=short call net.catcrafts.IMS1 /net/catcrafts/IMS1 net.catcrafts.IMS1 GetStatus 2>/dev/null | grep -c '"registered":{"type":"b","data":true}' || true)
+          expect call-guard "VoLTE registered: $volte, awake for calls without it: $guard ($(systemctl is-active sos-fp6-call-guard))" '[ "$(systemctl is-active sos-fp6-call-guard)" = active ] && { [ "$volte" = 1 ] || [ "$guard" -ge 1 ]; }'
           # Texts the network sent over IMS that imsd turned away (480, while SMS over IMS is off): each
           # one a text lost unless the network retried it over LTE. None in any boot to 2026-12-14;
           # any at all means this network delivers over IMS, and SMS over IMS (with a way into Chats)

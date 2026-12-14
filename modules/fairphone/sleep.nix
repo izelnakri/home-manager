@@ -106,6 +106,44 @@ in
     serviceConfig = { Type = "oneshot"; ExecStart = "${pkgs.coreutils}/bin/true"; };
   };
 
+  # Calls without VoLTE (2026-12-15): a VoLTE call comes over IMS on the data path (IPA: a wake
+  # interrupt), but a call over 2G/3G or LTE's fallback (roaming without VoLTE, imsd down) is
+  # announced by the modem's QMI voice service over glink, which doesn't wake the phone. While
+  # imsd isn't registered and the modem is on a network, for over 90 s (re-registrations and
+  # handovers drop it briefly), the phone stays awake (screen off: a sleep inhibitor), so such a
+  # call rings. Until the kernel wakes on the voice and text services (ROADMAP).
+  systemd.services.sos-fp6-call-guard = {
+    description = "Awake while calls can't wake the phone (no VoLTE registration)";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "ModemManager.service" ];
+    path = with pkgs; [ coreutils gnugrep gawk systemd util-linux config.networking.modemmanager.package ];
+    serviceConfig = { Restart = "always"; RestartSec = 10; };
+    script = ''
+      log() { logger -t sos-fp6-call-guard "$*"; }
+      hold=""; since=""
+      while true; do
+        volte=$(timeout 5 busctl --system --json=short call net.catcrafts.IMS1 /net/catcrafts/IMS1 net.catcrafts.IMS1 GetStatus 2>/dev/null | grep -c '"registered":{"type":"b","data":true}' || true)
+        st=$(timeout 5 mmcli -m any -K 2>/dev/null | awk -F': ' '/^modem.generic.state  / { print $2; exit }')
+        case "$st" in registered|connected|connecting|disconnecting|searching) net=1 ;; *) net=0 ;; esac
+        if [ "$volte" = 0 ] && [ "$net" = 1 ]; then
+          since=''${since:-$(date +%s)}
+          if [ -z "$hold" ] && [ $(( $(date +%s) - since )) -ge 90 ]; then
+            systemd-inhibit --what=sleep --who=sos-fp6-call-guard --why="No VoLTE: a call would come over the modem's control channel, which doesn't wake the phone" --mode=block sleep infinity &
+            hold=$!
+            log "no VoLTE registration for 90 s (modem: $st): staying awake so calls ring"
+          fi
+        else
+          since=""
+          if [ -n "$hold" ]; then
+            kill "$hold" 2>/dev/null; wait "$hold" 2>/dev/null; hold=""
+            log "VoLTE registered again (or no network): sleep allowed"
+          fi
+        fi
+        sleep 30
+      done
+    '';
+  };
+
   systemd.user.services."org.gnome.SettingsDaemon.Power" = {
     serviceConfig.ExecStart = [ "" "${gsdQuiet}/libexec/gsd-power" ];
     environment.GSD_POWER_QUIET_RESUME_FILE = quiet;
