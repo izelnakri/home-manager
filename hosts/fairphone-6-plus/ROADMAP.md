@@ -89,7 +89,12 @@ compiling the kernel with 8 jobs, the day before a trip. Build it on the Pi (`--
   Vodafone TR (international SMS on this line). SMS over IMS (imsd's SMS_OVER_IMS=1) changed
   nothing, and puts texts where Chats doesn't look: off. imsd never refused a text the network
   sent over IMS in any boot in the journal (sos-fp6-check: sms-ims-lost), so the network didn't
-  try that route either. A free regression test of the phone's side, tests/fp6-sms-receive.nix
+  try that route either. Evening: the sender's phone reports each "delivered", and the same
+  Dutch number reaches another Turkish line. Eight texts, none reached this phone by any
+  route: none over LTE, none over IMS even with SMS over IMS advertised (30 min), none stored on
+  the modem or the SIM (ModemManager restarted to read the storage again). So Vodafone TR accepts
+  them (the delivered report is its acknowledgement) and doesn't deliver them to this line: a
+  question for Vodafone (a block on texts from abroad, a forward), not the phone. A free regression test of the phone's side, tests/fp6-sms-receive.nix
   (an emulated AT modem on a USB gadget, the real ModemManager: +31, UCS-2, two-part, company
   and national senders, a broken PDU), is written but not wired: on the Pi 4 udev runs no rules on
   the gadget's ttyACM0, and each try costs an 8-minute VM boot; to finish on an x86 host.
