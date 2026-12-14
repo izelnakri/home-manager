@@ -146,6 +146,11 @@ in
     '';
   };
 
+  # Phosh signals WakeUpScreen at every resume, and gsd-power keeps the panel on for 15 s on it
+  # (traced 2026-12-15: dbus-monitor, gsd debug): on a quiet resume, Phosh doesn't
+  # (pkgs/fairphone-fp6/patches/phosh/0002-quiet-resume.patch, hosts/fairphone-6-plus).
+  systemd.user.services."mobi.phosh.Shell".environment.PHOSH_QUIET_RESUME_FILE = "/run/sos-fp6-quiet-wake";
+
   systemd.user.services."org.gnome.SettingsDaemon.Power" = {
     serviceConfig.ExecStart = [ "" "${gsdQuiet}/libexec/gsd-power" ];
     environment.GSD_POWER_QUIET_RESUME_FILE = quiet;

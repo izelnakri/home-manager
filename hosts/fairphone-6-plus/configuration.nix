@@ -227,7 +227,12 @@
       # (gtk_widget_grab_focus ← phosh_overview_refresh ← on_drag_state_changed; 2026-12-11 and
       # -13, the whole session with it). Not fixed upstream as of 0.54.0; for upstream.
       phosh = prev.phosh.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [ ../../pkgs/fairphone-fp6/patches/phosh/0001-overview-dangling-activity.patch ];
+        # And a timer's wake leaves the screen off (0002; modules/fairphone/sleep.nix, quiet wakes).
+        # Was: patches = (old.patches or [ ]) ++ [ ../../pkgs/fairphone-fp6/patches/phosh/0001-overview-dangling-activity.patch ];
+        patches = (old.patches or [ ]) ++ [
+          ../../pkgs/fairphone-fp6/patches/phosh/0001-overview-dangling-activity.patch
+          ../../pkgs/fairphone-fp6/patches/phosh/0002-quiet-resume.patch
+        ];
       });
       # The speakerphone button in a call: PipeWire gives the Voice Call verb's earpiece and speaker
       # (one PCM, ../../pkgs/fairphone-fp6/audio.nix) a profile each, and callaudiod switched only
