@@ -7,6 +7,34 @@ the phone on its USB cable:
 make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-check)
 ```
 
+## Round 17 (2026-12-14): calls (VoLTE): sound, echo, speakerphone, a second call, a headset
+
+The automatic part first: `nix build .#checks.aarch64-linux.fp6-call-audio` (a simulated call in
+a sandbox, about 4 minutes on the phone: echo removed, no clipping, the voice's level, the
+playback gain, the call through the echo canceller, a headset taking the call and giving it
+back) and `.#checks.aarch64-linux.fp6-voice` (imsd and oFono in VMs).
+
+Without a headset (another phone to call with; a second one for step 6):
+
+1. Call the Fairphone: the screen comes on while it rings (also when locked). Answer.
+2. At the ear, about 20 s: the volume buttons through the whole range, each press a step; 100%
+   loud enough.
+3. Speakerphone: louder, the button highlighted. The Fairphone at the far end of the room, the
+   other phone at your ear (not on speaker), talk softly: no repeat of your voice ~0.5 s later.
+4. Speaker off again: back at the earpiece's level.
+5. Mute: the other phone hears nothing; unmute.
+6. A second call while in one (from a third phone): note what the screen does; the first call
+   stays up.
+7. Hang up from the other phone: the Fairphone's call screen closes.
+8. Call out from the Fairphone, talk, hang up from the Fairphone.
+
+With a Bluetooth headset (paired from the Fairphone's Bluetooth settings):
+
+9. The headset on and connected: a call starts in it, your voice through its microphone.
+10. Mid-call, the top panel's sound menu (the arrow by the volume slider): the phone's speakers,
+    the call moves to the phone; the headset again, back to it.
+11. The headset off mid-call: the call goes on, on the phone.
+
 ## Round 15 (2026-12-12): the unlock phase's networks, a dock (DisplayLink), XR
 
 0. **First: restart the phone once** (evdi, the dock's driver, is new: kernel modules come from
