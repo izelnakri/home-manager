@@ -7,6 +7,22 @@ the phone on its USB cable:
 make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-check)
 ```
 
+## Round 19 (2026-12-14 evening): texts, mobile data around sleep, Claude Code on the phone
+
+- **Texts, free:** `sudo sos-fp6-check` has five sms-* rows that send nothing: the network
+  carries SMS (LTE CS+PS), the modem stores and announces every class, ModemManager has room,
+  Chats listens, imsd's SMS over IMS is off (Chats reads ModemManager only). All pass.
+- **Texts, end to end (one SMS, the plan's price):** `sudo sos-fp6-check --sms` texts the
+  phone's own number and waits for it to come back (20:32: back in 1 s, in Chats). Run it after
+  a modem, ModemManager or Chats change, not every time.
+- **A text from abroad:** send one from a non-Turkish number. If it doesn't arrive while
+  `--sms` passes, it's the network's (ROADMAP: texts from abroad); the sender's delivery report
+  says more.
+- **Claude Code on the phone:** once, in a terminal: `claude`, then `/login`. From then
+  `claude-remote-control` (a user service) keeps the phone in claude.ai/code and the Claude app
+  as "izels-fp6-plus": start a session there and it runs on the phone, in
+  ~/.config/home-manager. `systemctl --user status claude-remote-control` says "Connected".
+
 ## Round 18 (for 2026-12-15, before the flight): calls again, a Bluetooth headset, roaming
 
 What changed since round 17 (round 17's results: the earpiece good; the speakerphone rough at

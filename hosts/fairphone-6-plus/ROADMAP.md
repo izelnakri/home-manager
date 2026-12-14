@@ -73,6 +73,16 @@ compiling the kernel with 8 jobs, the day before a trip. Build it on the Pi (`--
 - **`hci_qca` use-after-free** (a patch, upstreamable): `qca_close` removes its `ibs` debugfs
   folder after `hci_unregister_dev` already removed the adapter's, so reloading `hci_uart`
   oopses (`down_write` ← `debugfs_remove`). bt-keepalive power-cycles through rfkill meanwhile.
+  **Bluetooth dead until a reboot after a suspend** (2026-12-14 19:54, seen once): the chip,
+  busy paging the Pi, missed the kernel's suspend commands (0x0c01, 0x0c1a: -110); hci_qca
+  crashed it for a dump (memdump timeout) and every power-on after timed out; bt-keepalive's
+  rfkill cycle doesn't reset it. The patch above makes the driver reload its recovery; then
+  bt-keepalive can rebind instead. `sos-fp6-check` (bluetooth) catches it.
+- **Texts from abroad** (2026-12-14): six from a Dutch number never reached the modem (no WMS
+  event), while a domestic text and one to the phone's own number arrive in 1-5 s. Not the
+  phone (sos-fp6-check's sms-* rows: all pass); next: the sender's delivery reports, and
+  Vodafone TR (international SMS on this line). SMS over IMS (imsd's SMS_OVER_IMS=1) changed
+  nothing, and puts texts where Chats doesn't look: off.
 - **ModemManager's quick suspend** (a patch, upstreamable): `mm_iface_modem_count_bearers()`
   checks active bearers against the non-multiplexed limit, 0 on IPA (every bearer multiplexed),
   and aborts; every suspend went through it. Count against both limits, then use

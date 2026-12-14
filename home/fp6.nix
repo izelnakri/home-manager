@@ -15,6 +15,8 @@
   # pass/gpg's passphrase: a dialog on the touch screen (Phosh), the terminal over SSH (it falls
   # back by itself). Keys and ~/.password-store copied from the Pi (round 15). Was the Pi's:
   # pinentry.package = pkgs.pinentry-curses;
+  # Claude Code reachable from claude.ai/code and the Claude app at any time (home/claude-code.nix).
+  sos.claudeCode.remoteControl = { enable = true; name = "izels-fp6-plus"; };
   services.gpg-agent.pinentry.package = lib.mkForce pkgs.pinentry-gnome3;
   home.sessionVariables = {
     BROWSER = lib.mkForce "epiphany"; # (the Pi's: brave)

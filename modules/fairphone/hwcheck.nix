@@ -5,6 +5,8 @@
 #                            measures (camera frames, storage and network speed, a Bluetooth scan)
 #   sos-fp6-check --quick    presence and settings only, no measurements: ~5 s (the fast loop)
 #   sos-fp6-check --json     the same, as JSON lines (for a log or a diff between upgrades)
+#   sudo sos-fp6-check --suspend   calls and mobile data survive a real 30 s suspend
+#   sudo sos-fp6-check --sms       a text to the phone's own number comes back (costs one SMS)
 #
 # What's missing and how each gets built: hosts/fairphone-6-plus/ROADMAP.md.
 #   make fp6-hwtest          from the Pi, over the USB cable (Makefile)
@@ -18,6 +20,7 @@ let
   tools = with pkgs; [
     coreutils gnugrep gawk findutils util-linux iproute2 iw bluez libinput mesa-demos
     alsa-utils libcamera usbutils procps systemd networkmanager modemmanager kmod jq
+    libqmi # qmicli: the modem's SMS routes and LTE domain
     iio-sensor-proxy # monitor-sensor: the compass heading
     vulkan-tools curl
   ];
@@ -33,8 +36,8 @@ let
       set +e +o pipefail
       [ "$(id -u)" = 0 ] || echo "(not root: some probes, the Wi-Fi scan among them, need it: sudo sos-fp6-check)" >&2
       json=""; quick=""
-      suspend=""
-      for a in "$@"; do case "$a" in --json) json=1;; --quick) quick=1;; --suspend) suspend=1;; esac; done
+      suspend=""; sms=""
+      for a in "$@"; do case "$a" in --json) json=1;; --quick) quick=1;; --suspend) suspend=1;; --sms) sms=1;; esac; done
       started=$(date +%s)
       # The Bluetooth scan runs alongside everything else (5 s), read at its row.
       if [ -z "$quick" ]; then
@@ -57,6 +60,32 @@ let
       sysfs() { cat "$@" 2>/dev/null | head -1 || true; }
 
       [ -n "$json" ] || printf '%-14s %-10s %s\n' PART STATUS SEEN
+
+      # --sms: a text to the phone's own number comes back (one SMS; the phone's plan pays). 2026-12-14
+      # texts from a Dutch number never arrived: this tells the phone (modem, ModemManager, the
+      # Added signal Chats reads) apart from the network. ModemManager's own Added signal for the
+      # text it creates is the check of the check: the monitor works. No message text is printed.
+      if [ -n "$sms" ]; then
+        [ "$(id -u)" = 0 ] || { echo "--sms: run it with sudo"; exit 2; }
+        own=$(mmcli -m any -K 2>/dev/null | sed -n 's/^modem.generic.own-numbers.value\[1\] *: *//p')
+        [ -n "$own" ] || own=$(journalctl -u imsd -b -o cat --no-pager 2>/dev/null | grep -oE 'tel:\+[0-9]{10,}' | tail -1 | sed 's/^tel://')
+        expect own-number "own number known: $([ -n "$own" ] && echo yes || echo no)" '[ -n "$own" ]'
+        mon=$(mktemp)
+        timeout 130 busctl --system monitor --match "type='signal',interface='org.freedesktop.ModemManager1.Modem.Messaging',member='Added'" > "$mon" 2>/dev/null & monpid=$!
+        sleep 2
+        t0=$(date +%s)
+        sp=$(mmcli -m any --messaging-create-sms="number='$own',text='sos-fp6-check sms loop'" 2>/dev/null | grep -oE '/org/freedesktop/ModemManager1/SMS/[0-9]+' | head -1) # (the full path: mmcli segfaulted deleting by "/SMS/N")
+        sent=$(timeout 100 mmcli -s "''${sp##*/}" --send 2>&1 | grep -c "successfully sent" || true)
+        expect sms-sent "sent to the own number through the modem: $([ "$sent" = 1 ] && echo yes || echo no)" '[ "$sent" = 1 ]'
+        for _ in $(seq 120); do grep -q "BOOLEAN true" "$mon" && break; sleep 1; done
+        back=$(grep -c "BOOLEAN true" "$mon" || true); seen=$(grep -c "BOOLEAN false" "$mon" || true)
+        expect sms-monitor "ModemManager's Added signal seen for the created text: $seen" '[ "$seen" -ge 1 ]'
+        expect sms-received "received back: $back after $(( $(date +%s) - t0 )) s (Chats saves and deletes it)" '[ "$back" -ge 1 ]'
+        kill "$monpid" 2>/dev/null; rm -f "$mon"
+        [ -z "$sp" ] || mmcli -m any --messaging-delete-sms="$sp" >/dev/null 2>&1 || true # the sent copy
+        [ -n "$json" ] || printf '\n%d FAIL (%d s, --sms)\n' "$fails" "$(( $(date +%s) - started ))"
+        exit $(( fails > 0 ))
+      fi
 
       # --suspend: calls survive a real suspend (30 s, the RTC wakes it). 2026-12-14 a sleeping
       # phone answered "busy": ModemManager removed the modem at suspend (and aborted), and
@@ -237,6 +266,28 @@ let
           ims=$(journalctl -u imsd -o cat -n 300 --no-pager 2>/dev/null | grep -E "REGISTERED|SIGTERM|engine stopped|register failed|Failed" | tail -1 | grep -c REGISTERED || true)
           expect volte "imsd $(systemctl is-active imsd 2>/dev/null), $([ "$ims" = 1 ] && echo registered || echo "not registered")" '[ "$ims" = 1 ] && systemctl -q is-active imsd'
           expect modem-guard "sos-fp6-modem-guard $(systemctl is-active sos-fp6-modem-guard 2>/dev/null)" 'systemctl -q is-active sos-fp6-modem-guard'
+          # Texts, free (no SMS sent; --sms sends one): every link of the path a text takes that the
+          # phone owns. 2026-12-14: texts from abroad never arrived; these rows say whether the
+          # phone could have taken one (then it's the network's: the sender's report says).
+          #   sms-network  the LTE registration carries SMS: CS+PS (SMS over SGs), or imsd takes
+          #                them over IMS
+          #   sms-routes   the modem stores and announces every class of text (none discarded)
+          #   sms-store    ModemManager has room: texts nobody took pile up there (full: refused)
+          #   sms-app      Chats listens (it takes each text from ModemManager, saves it, notifies)
+          #   sms-mode     texts come where Chats looks: imsd's SMS over IMS off (Chats can't see those)
+          smsip=$(journalctl -u imsd -b -o cat --no-pager 2>/dev/null | grep -oE "SMS over IP: (on|off)" | tail -1)
+          if [ "$(id -u)" = 0 ]; then
+            dom=$(timeout 10 qmicli -d qrtr://0 --nas-get-system-info 2>/dev/null | awk '/LTE service:/ { l=1 } l && /Domain:/ { gsub(/[ \t\x27]/, ""); sub(/Domain:/, ""); print; exit }')
+            expect sms-network "LTE domain ''${dom:-?}, imsd ''${smsip:-?}" '[[ "$dom" == *cs* ]] || [ "$smsip" = "SMS over IP: on" ]'
+            routes=$(timeout 10 qmicli -d qrtr://0 --wms-get-routes 2>/dev/null)
+            nr=$(grep -c "Receipt Action" <<<"$routes" || true); ok=$(grep -c "Receipt Action: store-and-notify" <<<"$routes" || true)
+            expect sms-routes "$ok of $nr routes store and notify" '[ "$nr" -gt 0 ] && [ "$ok" = "$nr" ]'
+          fi
+          nsms=$(mmcli -m any --messaging-list-sms 2>/dev/null | grep -c "/SMS/" || true)
+          expect sms-store "$nsms texts waiting in ModemManager" '[ "$nsms" -lt 20 ]'
+          chats=$(pgrep -fc "/bin/\.?chatty(-wrapped)? " || true) # (Was: "chatty.*--daemon|\.chatty-wrapped": it runs as chatty --gapplication-service)
+          expect sms-app "Chats $([ "$chats" -gt 0 ] && echo listening || echo "not running (texts wait unseen)")" '[ "$chats" -gt 0 ]'
+          expect sms-mode "imsd ''${smsip:-?} (Chats reads ModemManager only)" '[ "$smsip" != "SMS over IP: on" ]'
         fi
         fi
       fi
