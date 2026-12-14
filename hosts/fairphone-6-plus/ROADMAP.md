@@ -77,7 +77,16 @@ compiling the kernel with 8 jobs, the day before a trip. Build it on the Pi (`--
   busy paging the Pi, missed the kernel's suspend commands (0x0c01, 0x0c1a: -110); hci_qca
   crashed it for a dump (memdump timeout) and every power-on after timed out; bt-keepalive's
   rfkill cycle doesn't reset it. The patch above makes the driver reload its recovery; then
-  bt-keepalive can rebind instead. `sos-fp6-check` (bluetooth) catches it.
+  bt-keepalive can rebind instead. `sos-fp6-check` (bluetooth) catches it. Why rfkill can't
+  revive it: the chip's power comes through the PMU it shares with Wi-Fi (pwrseq-qcom_wcn), held
+  up by Wi-Fi. Meanwhile the sos-fp6-bt sleep hook powers Bluetooth off for a sleep with nothing
+  connected (the kernel then sends the chip nothing at suspend), and `--suspend`'s bt-kept row
+  checks it comes back. To prove after a reboot: a series of suspends with Bluetooth on.
+- **Exact wake reasons** need CONFIG_PM_SLEEP_DEBUG (`/sys/power/pm_debug_messages`,
+  `pm_wakeup_irq`), missing from this kernel: for the next kernel build. Then the occasional
+  1-5 s wake (`--suspend`: asleep) can be named.
+- **bt-keepalive polls with `bluetoothctl show` every 20 s** (an Adv Monitor client each time):
+  a D-Bus property read (org.bluez.Adapter1.Powered) is enough; with its test's fakes.
 - **iio-sensor-proxy's SSC light sensor crashes it** (2026-12-14 17:41, once): SIGSEGV with
   `ssc_light_set_polling` -> `ssc_sensor_light_open_sync` (libssc's synchronous wait runs a nested
   main loop; a GObject signal arrived in it). Restarted on failure now (sensors.nix); the fix is

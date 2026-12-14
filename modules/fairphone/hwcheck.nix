@@ -96,6 +96,7 @@ let
         mm0=$(systemctl show ModemManager -p ActiveEnterTimestamp --value)
         ims0=$(systemctl show imsd -p ActiveEnterTimestamp --value)
         reg0=$(journalctl -u imsd -o cat -n 300 --no-pager 2>/dev/null | grep -E "REGISTERED|SIGTERM|engine stopped" | tail -1 | grep -c REGISTERED || true)
+        bt0=$(bluetoothctl show 2>/dev/null | grep -c "Powered: yes" || true)
         t0=$(date +%s)
         rtcwake -m no -s 30 >/dev/null && systemctl suspend
         for _ in $(seq 90); do journalctl -b --since "@$t0" -o cat --no-pager | grep -q "PM: suspend exit" && break; sleep 1; done
@@ -110,6 +111,11 @@ let
         e1=$(since -k -o short-unix | grep -m1 "PM: suspend exit" | cut -d. -f1)
         dur=$(( ''${e1:-0} - ''${e0:-0} ))
         expect asleep "asleep for $dur s of the alarm's 30" '[ "$dur" -ge 25 ]'
+        # Bluetooth through the sleep: on before, on after (2026-12-14: one suspend crashed the chip
+        # for good; the sos-fp6-bt sleep hook now powers it off for a sleep with nothing connected).
+        for _ in $(seq 15); do bluetoothctl show 2>/dev/null | grep -q "Powered: yes" && break; sleep 1; done
+        bt1=$(bluetoothctl show 2>/dev/null | grep -c "Powered: yes" || true)
+        expect bt-kept "Bluetooth on before: $bt0, after: $bt1" '[ "$bt0" = 0 ] || [ "$bt1" = 1 ]'
         # Mobile data back: a connected bearer besides the IMS one, by ModemManager (NetworkManager
         # said "connected" with no bearer: 2026-12-14, data down after every sleep). Was:
         # data=$(nmcli -t -f TYPE,STATE device 2>/dev/null | grep -c "^gsm:connected$" || true)

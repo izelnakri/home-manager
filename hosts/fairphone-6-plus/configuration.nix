@@ -56,6 +56,31 @@
   # Chromium-based apps (Brave, from home/pi4.nix; Electron ones) native on Wayland: sharp at the
   # phone's scale, real touch. The Pi sets it in hyprland.lua; Phosh had nothing, so XWayland.
   environment.sessionVariables.NIXOS_OZONE_WL = "1";
+  # Bluetooth off for a sleep with nothing connected, on again at the wake. 2026-12-14 19:54 the
+  # chip (WCN6755) missed the kernel's suspend commands (0x0c01, 0x0c1a: -110), hci_qca crashed it
+  # for a dump, and it never answered again: its power comes through the PMU it shares with Wi-Fi
+  # (pwrseq-qcom_wcn), so rfkill can't power-cycle it: only a reboot brings it back. Off, the kernel sends it
+  # nothing at suspend, and it draws nothing. Connected (a headset), it stays on: a call keeps the
+  # phone awake anyway (imsd's inhibitor). (bt-keepalive is frozen for the sleep: no race.)
+  environment.etc."systemd/system-sleep/sos-fp6-bt".source = pkgs.writeShellScript "sos-fp6-bt-sleep" ''
+    export PATH=${lib.makeBinPath (with pkgs; [ coreutils gnugrep util-linux bluez ])}
+    mark=/run/sos-fp6-bt-off
+    case "$1" in
+      pre)
+        rm -f $mark
+        timeout 5 bluetoothctl show 2>/dev/null | grep -q "Powered: yes" || exit 0
+        [ -z "$(timeout 5 bluetoothctl devices Connected 2>/dev/null)" ] || { logger -t sos-fp6-sleep "Bluetooth kept on for the sleep (a device connected)"; exit 0; }
+        timeout 5 bluetoothctl power off >/dev/null 2>&1 && touch $mark && logger -t sos-fp6-sleep "Bluetooth off for the sleep (nothing connected)"
+        ;;
+      post)
+        [ -e $mark ] || exit 0
+        rm -f $mark
+        timeout 10 bluetoothctl power on >/dev/null 2>&1
+        logger -t sos-fp6-sleep "Bluetooth on after the sleep: $(timeout 5 bluetoothctl show 2>/dev/null | grep -o "Powered: [a-z]*")"
+        ;;
+    esac
+    exit 0
+  '';
 
   sos.fp6.enable = true;
   # The Pi's (imports above), on here too:
