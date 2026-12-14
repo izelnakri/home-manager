@@ -39,8 +39,13 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
       # What the Pi's prompt says too: the battery and time, where else the password can be typed
       # (the cable; Wi-Fi with its network's name and the address there), and whether it's online.
       # (Was: one line, the cable's command.)
-      bat=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null || true)
-      chg=$(cat /sys/class/power_supply/battery/status 2>/dev/null || true)
+      # (The Fairphone's battery is qcom-battmgr-bat, once the ADSP is up. Was: .../battery/, a
+      # name it doesn't have: the battery never showed.)
+      # bat=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null || true)
+      # chg=$(cat /sys/class/power_supply/battery/status 2>/dev/null || true)
+      psy=""; for p in /sys/class/power_supply/*bat*; do [ -e "$p" ] && { psy=$p; break; }; done
+      bat=$(cat "$psy/capacity" 2>/dev/null || true)
+      chg=$(cat "$psy/status" 2>/dev/null || true)
       notes=("$(date '+%a %d %b %H:%M')''${bat:+ · battery $bat%}''${chg:+ ($chg)}")
       # By name first: it works everywhere (Tailscale, its hotspot and Bluetooth answer it, the Pi
       # maps it over the cable); the addresses below, should a name not resolve (round 15).

@@ -6,6 +6,10 @@
 #   nix build .#checks.x86_64-linux.sos-printing -L      (part of make pi4-test-fast)
 { pkgs }:
 pkgs.testers.runNixOSTest {
+  # VMs, not systemd-nspawn containers (tried 2026-12-14, on the phone: discovery passed in 1 s):
+  # in a container the store is owned by a mapped user, and CUPS refuses its own helpers there
+  # ("insecure permissions": the D-Bus notifier, retried in a tight loop; filters and backends get
+  # the same check), so nothing prints. KVM on the Pi.
   imports = [ ./lib/test-defaults.nix ]; # (no documentation in the test VMs: faster, same checks)
   name = "sos-printing";
 
