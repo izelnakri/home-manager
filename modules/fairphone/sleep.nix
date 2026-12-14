@@ -116,7 +116,7 @@ in
     description = "Awake while calls can't wake the phone (no VoLTE registration)";
     wantedBy = [ "multi-user.target" ];
     after = [ "ModemManager.service" ];
-    path = with pkgs; [ coreutils gnugrep gawk systemd util-linux config.networking.modemmanager.package ];
+    path = with pkgs; [ coreutils gnugrep gawk procps systemd util-linux config.networking.modemmanager.package ];
     serviceConfig = { Restart = "always"; RestartSec = 10; };
     script = ''
       log() { logger -t sos-fp6-call-guard "$*"; }
@@ -135,7 +135,9 @@ in
         else
           since=""
           if [ -n "$hold" ]; then
-            kill "$hold" 2>/dev/null; wait "$hold" 2>/dev/null; hold=""
+            # (Its child first: systemd-inhibit then ends by itself, nothing left behind. The script
+            # runs under set -e: wait's status for an ended process must not end it.)
+            pkill -P "$hold" 2>/dev/null || true; wait "$hold" 2>/dev/null || true; hold=""
             log "VoLTE registered again (or no network): sleep allowed"
           fi
         fi
