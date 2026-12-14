@@ -121,11 +121,12 @@ in
   };
 
   # Calls without VoLTE (2026-12-15): a VoLTE call comes over IMS on the data path (IPA: a wake
-  # interrupt), but a call over 2G/3G or LTE's fallback (roaming without VoLTE, imsd down) is
-  # announced by the modem's QMI voice service over glink, which doesn't wake the phone. While
-  # imsd isn't registered and the modem is on a network, for over 90 s (re-registrations and
-  # handovers drop it briefly), the phone stays awake (screen off: a sleep inhibitor), so such a
-  # call rings. Until the kernel wakes on the voice and text services (ROADMAP).
+  # interrupt), but a call over 2G/3G (the modem's own voice: SOS_VOICE=modem, or 2G/3G allowed)
+  # is announced by the modem's QMI voice service over glink, which doesn't wake the phone. While
+  # imsd isn't registered, the modem is on a network and allows 2G/3G, for over 90 s
+  # (re-registrations and handovers drop it briefly), the phone stays awake (screen off: a sleep
+  # inhibitor), so such a call rings. With imsd (4G/5G only, the default) it never holds: no call
+  # comes without VoLTE. Until the kernel wakes on the voice and text services (ROADMAP).
   systemd.services.sos-fp6-call-guard = {
     description = "Awake while calls can't wake the phone (no VoLTE registration)";
     wantedBy = [ "multi-user.target" ];
@@ -137,9 +138,16 @@ in
       hold=""; since=""
       while true; do
         volte=$(timeout 5 busctl --system --json=short call net.catcrafts.IMS1 /net/catcrafts/IMS1 net.catcrafts.IMS1 GetStatus 2>/dev/null | grep -c '"registered":{"type":"b","data":true}' || true)
-        st=$(timeout 5 mmcli -m any -K 2>/dev/null | awk -F': ' '/^modem.generic.state  / { print $2; exit }')
+        m=$(timeout 5 mmcli -m any -K 2>/dev/null || true)
+        st=$(awk -F': ' '/^modem.generic.state  / { print $2; exit }' <<<"$m")
         case "$st" in registered|connected|connecting|disconnecting|searching) net=1 ;; *) net=0 ;; esac
-        if [ "$volte" = 0 ] && [ "$net" = 1 ]; then
+        # Only where a call can come without VoLTE: 2G/3G allowed (fp6-carrier.py: with imsd the
+        # modem is 4G/5G only, as a 2G/3G call has no sound on this phone; then without VoLTE no
+        # call reaches the phone at all, and staying awake would only drain the battery: abroad
+        # without VoLTE roaming, for the whole trip).
+        cs=$(grep -E '^modem.generic.current-modes' <<<"$m" | head -1 | grep -cE 'allowed:.*[23]g' || true)
+        # Was: if [ "$volte" = 0 ] && [ "$net" = 1 ]; then
+        if [ "$volte" = 0 ] && [ "$net" = 1 ] && [ "$cs" = 1 ]; then
           since=''${since:-$(date +%s)}
           if [ -z "$hold" ] && [ $(( $(date +%s) - since )) -ge 90 ]; then
             systemd-inhibit --what=sleep --who=sos-fp6-call-guard --why="No VoLTE: a call would come over the modem's control channel, which doesn't wake the phone" --mode=block sleep infinity &
@@ -152,7 +160,7 @@ in
             # (Its child first: systemd-inhibit then ends by itself, nothing left behind. The script
             # runs under set -e: wait's status for an ended process must not end it.)
             pkill -P "$hold" 2>/dev/null || true; wait "$hold" 2>/dev/null || true; hold=""
-            log "VoLTE registered again (or no network): sleep allowed"
+            log "VoLTE registered again (or no network, or 4G/5G only): sleep allowed"
           fi
         fi
         sleep 30
