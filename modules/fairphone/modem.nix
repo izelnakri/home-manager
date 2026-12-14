@@ -70,6 +70,45 @@ in
       # Also from a terminal: `mmcli -m any --messaging-list-sms`.
       environment.systemPackages = [ pkgs.chatty pkgs.fractal pkgs.mobile-broadband-provider-info ];
       nixpkgs.config.permittedInsecurePackages = [ "olm-3.2.16" ];
+      # Chats in the background from the session's start (2026-12-14: after a reboot it wasn't,
+      # until opened by hand: texts came with no notification). Its unit says
+      # WantedBy=gnome-session.target, but NixOS ignores a packaged unit's [Install]: this says it.
+      systemd.packages = [ pkgs.chatty ];
+      systemd.user.services."sm.puri.Chatty-daemon".wantedBy = [ "gnome-session.target" ];
+
+      # Mobile data after a boot with a SIM PIN (2026-12-14): NetworkManager asked for the PIN
+      # before anyone was there (the session starts after the disk), took the cancel as final and
+      # left mobile data off for the boot, after the PIN was typed at Phosh's prompt. This waits
+      # for the SIM to be unlocked, then connects once, if mobile data is meant to be on (the
+      # connection autoconnects, WWAN on) and isn't up.
+      systemd.services.sos-fp6-data-after-unlock = {
+        description = "Mobile data once the SIM is unlocked";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "ModemManager.service" "NetworkManager.service" ];
+        serviceConfig.Type = "simple";
+        path = with pkgs; [ coreutils gnugrep gawk util-linux config.networking.networkmanager.package config.networking.modemmanager.package ];
+        script = ''
+          while true; do
+            m=$(timeout 10 mmcli -m any -K 2>/dev/null)
+            lock=$(echo "$m" | awk -F': ' '/modem.generic.unlock-required/ { print $2; exit }')
+            state=$(echo "$m" | awk -F': ' '/modem.generic.state  / { print $2; exit }')
+            case "$lock" in none|sim-pin2|--) case "$state" in registered|connected|connecting) break ;; esac ;; esac
+            sleep 10
+          done
+          for try in $(seq 6); do
+            [ "$(nmcli -t radio wwan)" = enabled ] || { echo "mobile data off (WWAN off): leaving it"; exit 0; }
+            dev=$(nmcli -t -f DEVICE,TYPE,STATE device | awk -F: '$2 == "gsm" { print $1 ":" $3; exit }')
+            [ -n "$dev" ] || { sleep 10; continue; }
+            [ "''${dev#*:}" = connected ] && { echo "mobile data up (try $try)"; exit 0; }
+            con=$(nmcli -t -f NAME,TYPE,AUTOCONNECT connection | awk -F: '$2 == "gsm" && $3 == "yes" { print $1; exit }')
+            [ -n "$con" ] || { echo "no mobile data connection set to autoconnect: leaving it"; exit 0; }
+            echo "SIM unlocked, mobile data down: connecting ($con, try $try)"
+            nmcli --wait 30 connection up "$con" ifname "''${dev%%:*}" >/dev/null 2>&1
+            sleep 5
+          done
+          echo "mobile data still down after the SIM unlock"
+        '';
+      };
 
       # Mobile data, any SIM, anywhere: the APN (and user/password) from the mobile broadband
       # provider database by the SIM's operator (NetworkManager's gsm.auto-config), so a Vodafone
