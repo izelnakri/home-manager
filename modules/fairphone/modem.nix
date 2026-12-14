@@ -246,6 +246,20 @@ in
           RestartSec = 30;
         };
       };
+      # ModemManager keeps the modem: restarted when it lists none while the modem runs (after a
+      # resume, 2026-12-14: callers heard "busy" for 10 minutes). fp6-modem-guard.sh.
+      systemd.services.sos-fp6-modem-guard = {
+        description = "Restart ModemManager when it loses a running modem";
+        after = [ "ModemManager.service" ];
+        wantedBy = [ "multi-user.target" ];
+        path = [ config.networking.modemmanager.package config.systemd.package pkgs.gnugrep pkgs.coreutils ];
+        serviceConfig = {
+          Type = "exec";
+          ExecStart = "${pkgs.bash}/bin/bash ${./fp6-modem-guard.sh}";
+          Restart = "always";
+          RestartSec = 10;
+        };
+      };
       # The same from a terminal: `sudo sos-fp6-carrier --list` (every network the firmware has a
       # profile for, and the pick), `--dry`; and qmicli, the fixed one, for the modem's QMI services
       # (MANUAL-TESTS.md: VoLTE status, profiles).

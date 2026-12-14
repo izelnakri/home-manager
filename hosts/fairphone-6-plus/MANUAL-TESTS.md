@@ -42,6 +42,12 @@ voice onsets; the JBL headset never took the call; a second call got "busy"):
 - **Reachable again 4 s after imsd restarts** (was 64 s: its old connection's TIME_WAIT refused
   the resume; the watchdog restarts it when the network changes). Check: `sudo systemctl restart
   imsd`, then `journalctl -u imsd -n 5`: "REGISTERED" within ~5 s, no "connect failed".
+- **The modem never stays lost** (`sos-fp6-modem-guard`): after suspend cycles on 2026-12-14
+  ModemManager lost the running modem (a failed re-probe after a resume) and callers heard
+  "busy" for 10 minutes. Now, after 1 minute without a modem while the modem runs, ModemManager
+  is restarted (once per 5 minutes at most) and imsd started again. `checks.fp6-modem-guard`
+  (seconds). Check: `journalctl -u sos-fp6-modem-guard` after a day: either nothing, or
+  "restarting ModemManager" followed by "the modem is back".
 
 Still not there (see ROADMAP.md, "Calls: next"): a second call while in one gets "busy"
 (imsd handles one call at a time; call waiting, hold and swap are the next imsd work, then
