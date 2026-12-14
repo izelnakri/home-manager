@@ -74,6 +74,16 @@ let
         since() { journalctl -b --since "@$t0" -o cat --no-pager "$@" 2>/dev/null; }
         slept=$(since -k | grep -c "PM: suspend exit" || true)
         expect suspended "suspend exits since the start: $slept" '[ "$slept" -ge 1 ]'
+        # It stays asleep until the alarm: only calls, SMS and timers may wake it. (2026-12-14:
+        # with mobile data up through the suspend, its traffic woke the phone within 1-6 s, every
+        # time: awake all day on battery. The sleep hook now pauses mobile data, keeps the IMS PDN.)
+        e0=$(since -k -o short-unix | grep -m1 "PM: suspend entry" | cut -d. -f1)
+        e1=$(since -k -o short-unix | grep -m1 "PM: suspend exit" | cut -d. -f1)
+        dur=$(( ''${e1:-0} - ''${e0:-0} ))
+        expect asleep "asleep for $dur s of the alarm's 30" '[ "$dur" -ge 25 ]'
+        data=$(nmcli -t -f TYPE,STATE device 2>/dev/null | grep -c "^gsm:connected$" || true)
+        paused=$(since -t sos-fp6-sleep | grep -c "mobile data paused" || true)
+        expect data-back "mobile data $([ "$data" -ge 1 ] && echo connected || echo "not connected") after the resume (paused for the sleep: $paused)" '[ "$data" -ge 1 ] || [ "$paused" = 0 ]'
         mm1=$(systemctl show ModemManager -p ActiveEnterTimestamp --value)
         aborts=$(since -u ModemManager | grep -c "Bail out" || true)
         expect mm-kept "ModemManager $([ "$mm0" = "$mm1" ] && echo kept || echo restarted), aborts: $aborts" '[ "$mm0" = "$mm1" ] && [ "$aborts" = 0 ]'

@@ -56,6 +56,12 @@ voice onsets; the JBL headset never took the call; a second call got "busy"):
   mobile data disconnected every bearer, the IMS one too (patched: only its own; this also kept
   calls up when data is switched off or hits its limit). Check: `sudo sos-fp6-check --suspend`
   (30 s, all pass), and `checks.fp6-calls-survive-suspend` for the config.
+- **The phone stays asleep** (`asleep` in `sos-fp6-check --suspend`): with mobile data up through
+  a suspend, its traffic woke the phone within 1-6 s every time (the same IPA interrupt calls
+  use: bisected by turning each device's wake off). The sleep hook now pauses mobile data for the
+  sleep and keeps the IMS connection; `journalctl -t sos-fp6-sleep` shows "paused" / "back".
+  Unplugged, screen off, a few minutes: `journalctl -k | grep "PM: suspend"` should show long
+  sleeps; a call still rings it.
 - **A call rings a sleeping phone** (`sos-fp6-call-wake`, a sleep hook): in suspend the CPU
   cluster took its deepest state, where only the PDC's interrupts wake it, and the modem's aren't
   routed to it: calls waited for the next alarm. During a suspend the CPUs' deepest idle state is

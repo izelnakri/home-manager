@@ -269,11 +269,49 @@ in
       # state, and the cluster can't power down without the others). Awake, all states as before.
       # (The kernel's own way, /dev/cpu_wakeup_latency, needs CONFIG_PM_QOS_CPU_SYSTEM_WAKEUP:
       # kernel.config has it for the next kernel build.)
+      # And mobile data pauses for the sleep (the IMS PDN stays: calls, SMS): with it up, its
+      # traffic (replies to what moved off Wi-Fi as it went down, a server's keepalive) woke the
+      # phone within 1-6 s, every suspend, on the same IPA interrupt calls use: awake all day on
+      # battery (`sos-fp6-check --suspend`: asleep). NetworkManager disconnects only its own bearer
+      # (the patch above); the resume reconnects it. Mobile data off by hand stays off.
       environment.etc."systemd/system-sleep/sos-fp6-call-wake".source = pkgs.writeShellScript "sos-fp6-call-wake-sleep" ''
+        # (NetworkManager is asleep by the time sleep hooks run and refuses device commands, so
+        # the bearer goes through ModemManager: every connected one but imsd's. At the resume
+        # NetworkManager finds its bearer down and reconnects; the post step nudges it. Was:
+        # `nmcli device disconnect` here, refused, and only output to stdout, which is dropped.)
+        # (systemd-sleep runs hooks with no PATH: rm, timeout weren't found.)
+        export PATH=${lib.makeBinPath (with pkgs; [ coreutils gnugrep gnused gawk util-linux systemd ])}
+        log() { logger -t sos-fp6-sleep "$*"; }
+        nmcli=${config.networking.networkmanager.package}/bin/nmcli
+        mmcli=${config.networking.modemmanager.package}/bin/mmcli
+        mark=/run/sos-fp6-data-paused
         case "$1" in pre) v=1 ;; post) v=0 ;; *) exit 0 ;; esac
         for s in /sys/devices/system/cpu/cpu*/cpuidle/state2/disable; do
           [ -e "$s" ] && echo $v > "$s"
         done
+        if [ "$v" = 1 ]; then
+          imsdev=$(${pkgs.gnused}/bin/sed -n 's/^DEV=//p' /run/imsd.env 2>/dev/null)
+          rm -f $mark
+          for b in $(timeout 5 $mmcli -m any -K 2>/dev/null | ${pkgs.gawk}/bin/awk -F': ' '/modem.generic.bearers.value/ { print $2 }'); do
+            k=$(timeout 5 $mmcli -b "''${b##*/}" -K 2>/dev/null)
+            echo "$k" | ${pkgs.gnugrep}/bin/grep -q "status.connected *: yes" || continue
+            dev=$(echo "$k" | ${pkgs.gnused}/bin/sed -n 's/^bearer.status.interface *: //p')
+            [ -n "$imsdev" ] && [ "$dev" = "$imsdev" ] && continue
+            if timeout 10 $mmcli -b "''${b##*/}" --disconnect >/dev/null 2>&1; then
+              echo "''${b##*/}" >> $mark; log "mobile data paused for the sleep (bearer ''${b##*/}, $dev; IMS kept: ''${imsdev:-none})"
+            fi
+          done
+        elif [ -s $mark ]; then
+          rm -f $mark
+          # NetworkManager wakes after this hook: reconnect a few seconds later, if it hasn't.
+          ${pkgs.systemd}/bin/systemd-run --no-block --collect --on-active=6 --unit=sos-fp6-data-back ${pkgs.writeShellScript "sos-fp6-data-back" ''
+            nmcli=${config.networking.networkmanager.package}/bin/nmcli
+            $nmcli -t -f TYPE,STATE device | ${pkgs.gnugrep}/bin/grep -q '^gsm:connected$' && exit 0
+            dev=$($nmcli -t -f DEVICE,TYPE device | ${pkgs.gawk}/bin/awk -F: '$2 == "gsm" { print $1; exit }')
+            [ -n "$dev" ] && $nmcli --wait 20 device connect "$dev"
+          ''} >/dev/null 2>&1
+          log "mobile data back after the sleep"
+        fi
         exit 0
       '';
       # The same from a terminal: `sudo sos-fp6-carrier --list` (every network the firmware has a
