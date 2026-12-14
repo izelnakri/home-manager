@@ -34,6 +34,7 @@
     ../../modules/raspberry-pi/passwords.nix # sos.password: the Pi's one password (login, sudo, lock screen)
     ../../modules/raspberry-pi/tailscale-join.nix # Tailscale, as izels-fp6-plus
     ../../modules/fairphone/sessions.nix # Phosh or Hyprland (sos-session)
+    ../../modules/fairphone/sleep.nix # quiet wakes (screen off), texts while asleep, wake reasons
     ../../modules/fairphone/dock.nix # DisplayLink (sandboxed), the Pi's Hyprland on a dock, awake while docked
     ../../modules/fairphone/xr.nix # VITURE glasses (head tracking) and Stardust XR through Monado, as on the Pi
     ../../modules/fairphone/modem.nix # mobile data, SMS, calls (rmtfs read-only, ModemManager)
@@ -67,15 +68,15 @@
     mark=/run/sos-fp6-bt-off
     case "$1" in
       pre)
-        # (Off with a mark: off from the sleep before, a texts check went back to sleep. It stays.)
+        # (Off with a mark: off from the sleep before, a quiet wake went back to sleep. It stays.)
         timeout 5 bluetoothctl show 2>/dev/null | grep -q "Powered: yes" || exit 0
         rm -f $mark
         [ -z "$(timeout 5 bluetoothctl devices Connected 2>/dev/null)" ] || { logger -t sos-fp6-sleep "Bluetooth kept on for the sleep (a device connected)"; exit 0; }
         timeout 5 bluetoothctl power off >/dev/null 2>&1 && touch $mark && logger -t sos-fp6-sleep "Bluetooth off for the sleep (nothing connected)"
         ;;
       post)
-        # On a few seconds after the wake (sos-fp6-bt-back), unless it's a texts check
-        # (sos-fp6-sms-poll, modules/fairphone/modem.nix).
+        # On a few seconds after the wake (sos-fp6-bt-back), unless it's a quiet wake
+        # (a timer: modules/fairphone/sleep.nix).
         [ -e $mark ] || exit 0
         systemd-run --no-block --collect --on-active=4 systemctl start --no-block sos-fp6-bt-back.service >/dev/null 2>&1
         ;;
@@ -87,7 +88,7 @@
     serviceConfig.Type = "oneshot";
     path = with pkgs; [ coreutils gnugrep util-linux bluez ];
     script = ''
-      [ -e /run/sos-fp6-poll-wake ] && { echo "a texts check: Bluetooth stays off"; exit 0; }
+      [ -e /run/sos-fp6-quiet-wake ] && { echo "a quiet wake: Bluetooth stays off"; exit 0; }
       [ -e /run/sos-fp6-bt-off ] || exit 0
       rm -f /run/sos-fp6-bt-off
       timeout 10 bluetoothctl power on >/dev/null 2>&1

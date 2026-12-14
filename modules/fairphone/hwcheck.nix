@@ -106,9 +106,9 @@ let
           org.gnome.Mutter.DisplayConfig /org/gnome/Mutter/DisplayConfig org.gnome.Mutter.DisplayConfig PowerSaveMode "$@"; }
         dropin=/run/systemd/system/systemd-suspend.service.d/sos-fp6-check-sms.conf
         # shellcheck disable=SC2329 # (run by the trap)
-        cleanup() { rm -f /run/sos-fp6-sms-poll.as-on-battery "$dropin"; systemctl daemon-reload; screen set-property i 0 2>/dev/null || true; }
+        cleanup() { rm -f /run/sos-fp6-quiet-wake.as-on-battery "$dropin"; systemctl daemon-reload; screen set-property i 0 2>/dev/null || true; }
         trap cleanup EXIT
-        touch /run/sos-fp6-sms-poll.as-on-battery
+        touch /run/sos-fp6-quiet-wake.as-on-battery
         sleep4() { # screen off, then a 4-min sleep; back when the alarm has woken it
           screen set-property i 3 2>/dev/null || true; sleep 2
           t0=$(date +%s); rtcwake -m no -s 240 >/dev/null; systemctl suspend
@@ -117,8 +117,8 @@ let
         }
         # 1. no text
         sleep4
-        ok=$(journalctl --since "@$t0" -o cat --no-pager | grep -c "texts checked: back to sleep" || true)
-        kept=$(journalctl --since "@$t0" -o cat --no-pager | grep -c "a texts check: mobile data stays paused" || true)
+        ok=$(journalctl --since "@$t0" -o cat --no-pager | grep -c "quiet wake: back to sleep" || true)
+        kept=$(journalctl --since "@$t0" -o cat --no-pager | grep -c "a quiet wake: mobile data stays paused" || true)
         wakes=$(journalctl -k --since "@$t0" -o cat --no-pager | grep -c "PM: suspend exit" || true)
         expect sms-poll-sleep "texts checks back to sleep: $ok (mobile data left paused: $kept), wakes: $wakes" '[ "$ok" -ge 1 ] && [ "$kept" -ge 1 ]'
         for _ in $(seq 30); do nmcli -t -f TYPE,STATE device | grep -q "^gsm:connected" && bluetoothctl show 2>/dev/null | grep -q "Powered: yes" && break; sleep 1; done
@@ -157,6 +157,7 @@ let
         # (The texts check's 3-min wake off while this measures: on again below.)
         poll_was=$(systemctl is-active sos-fp6-sms-poll.timer 2>/dev/null || true)
         systemctl stop sos-fp6-sms-poll.timer 2>/dev/null || true
+        touch /run/sos-fp6-quiet-wake.off # (its alarm's wake is a timer's: not put back to sleep)
         rtcwake -m no -s 30 >/dev/null && systemctl suspend
         for _ in $(seq 90); do journalctl -b --since "@$t0" -o cat --no-pager | grep -q "PM: suspend exit" && break; sleep 1; done
         sleep 15 # (the watchdogs' time to act, if they would)
@@ -170,6 +171,7 @@ let
         e1=$(since -k -o short-unix | grep -m1 "PM: suspend exit" | cut -d. -f1)
         dur=$(( ''${e1:-0} - ''${e0:-0} ))
         expect asleep "asleep for $dur s of the alarm's 30" '[ "$dur" -ge 25 ]'
+        rm -f /run/sos-fp6-quiet-wake.off
         [ "$poll_was" != active ] || systemctl start sos-fp6-sms-poll.timer
         # Bluetooth through the sleep: on before, on after (2026-12-14: one suspend crashed the chip
         # for good; the sos-fp6-bt sleep hook now powers it off for a sleep with nothing connected).

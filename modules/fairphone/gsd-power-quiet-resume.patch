@@ -1,0 +1,20 @@
+--- a/plugins/power/gsd-power-manager.c
++++ b/plugins/power/gsd-power-manager.c
+@@ -2950,8 +2950,15 @@
+ static void
+ handle_resume_actions (GsdPowerManager *manager)
+ {
+-        /* ensure we turn the panel back on after resume */
+-        enable_monitors (manager);
++        const gchar *quiet = g_getenv ("GSD_POWER_QUIET_RESUME_FILE");
++
++        /* ensure we turn the panel back on after resume, unless the system marked this
++         * wake as one the user didn't make (a timer: the panel stays as it was; the
++         * shell wakes it for what needs the user, a call or a notification) */
++        if (quiet == NULL || !g_file_test (quiet, G_FILE_TEST_EXISTS))
++                enable_monitors (manager);
++        else
++                g_debug ("quiet resume (%s): panel left as it was", quiet);
+ 
+         /* set up the delay again */
+         inhibit_suspend (manager);

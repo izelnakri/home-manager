@@ -22,6 +22,12 @@
   # shortcut bar gets the arrow keys, Esc and Tab, first (shell history, editors, menus), then
   # Stevia's own defaults. Swipe the bar sideways for the rest. Elsewhere: hold the space bar and
   # slide to move the cursor.
+  # The screen lights for a new text and an incoming call, as on any phone (Phosh's default: only
+  # critical notifications). A timer's wake leaves it off (modules/fairphone/sleep.nix).
+  dconf.settings."mobi/phosh/shell" = {
+    wakeup-screen-triggers = [ "urgency" "category" ];
+    wakeup-screen-categories = [ "im.received" "call.incoming" "call.unanswered" ];
+  };
   dconf.settings."mobi/phosh/osk/terminal".shortcuts = [
     "Up" "Down" "Left" "Right" "Escape" "Tab"
     "<ctrl>" "<alt>" "<ctrl>r" "Home" "End" "<ctrl>w" "<alt>b" "<alt>f"
