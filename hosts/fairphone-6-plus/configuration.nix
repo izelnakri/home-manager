@@ -53,6 +53,9 @@
   ];
   sos.xremap.onlyWithKeyboard = true; # (else Phosh's on-screen keyboard never shows: see xremap.nix)
   programs.nix-ld.enable = true; # as on the Pi: Claude Code's binary (home/claude-code.nix) and other plain Linux programs
+  # Chromium-based apps (Brave, from home/pi4.nix; Electron ones) native on Wayland: sharp at the
+  # phone's scale, real touch. The Pi sets it in hyprland.lua; Phosh had nothing, so XWayland.
+  environment.sessionVariables.NIXOS_OZONE_WL = "1";
 
   sos.fp6.enable = true;
   # The Pi's (imports above), on here too:
