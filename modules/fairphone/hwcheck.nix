@@ -98,6 +98,9 @@ let
         reg0=$(journalctl -u imsd -o cat -n 300 --no-pager 2>/dev/null | grep -E "REGISTERED|SIGTERM|engine stopped" | tail -1 | grep -c REGISTERED || true)
         bt0=$(bluetoothctl show 2>/dev/null | grep -c "Powered: yes" || true)
         t0=$(date +%s)
+        # (The texts check's 3-min wake off while this measures: on again below.)
+        poll_was=$(systemctl is-active sos-fp6-sms-poll.timer 2>/dev/null || true)
+        systemctl stop sos-fp6-sms-poll.timer 2>/dev/null || true
         rtcwake -m no -s 30 >/dev/null && systemctl suspend
         for _ in $(seq 90); do journalctl -b --since "@$t0" -o cat --no-pager | grep -q "PM: suspend exit" && break; sleep 1; done
         sleep 15 # (the watchdogs' time to act, if they would)
@@ -111,6 +114,7 @@ let
         e1=$(since -k -o short-unix | grep -m1 "PM: suspend exit" | cut -d. -f1)
         dur=$(( ''${e1:-0} - ''${e0:-0} ))
         expect asleep "asleep for $dur s of the alarm's 30" '[ "$dur" -ge 25 ]'
+        [ "$poll_was" != active ] || systemctl start sos-fp6-sms-poll.timer
         # Bluetooth through the sleep: on before, on after (2026-12-14: one suspend crashed the chip
         # for good; the sos-fp6-bt sleep hook now powers it off for a sleep with nothing connected).
         for _ in $(seq 15); do bluetoothctl show 2>/dev/null | grep -q "Powered: yes" && break; sleep 1; done

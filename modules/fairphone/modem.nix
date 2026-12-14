@@ -328,7 +328,8 @@ in
           [ -e "$s" ] && echo $v > "$s"
         done
         if [ "$v" = 1 ]; then
-          rm -f $mark
+          # (Not connected with a mark: still paused from the sleep before, a texts check went back
+          # to sleep without bringing data back. The mark stays.)
           dev=$($nmcli -t -f DEVICE,TYPE,STATE device 2>/dev/null | awk -F: '$2 == "gsm" && $3 == "connected" { print $1; exit }')
           if [ -n "$dev" ] && timeout 15 $nmcli device disconnect "$dev" >/dev/null 2>&1; then
             echo "$dev" > $mark
@@ -350,10 +351,23 @@ in
             log "mobile data paused for the sleep ($dev; the IMS PDN stays)"
           fi
         elif [ -s $mark ]; then
-          dev=$(cat $mark); rm -f $mark
-          # NetworkManager wakes after this hook: reconnect a few seconds later, until
-          # ModemManager has a data bearer up again (its word, not NetworkManager's).
-          systemd-run --no-block --collect --on-active=3 --unit=sos-fp6-data-back ${pkgs.writeShellScript "sos-fp6-data-back" ''
+          # Data back a few seconds after the wake (sos-fp6-data-back), unless the wake is a texts
+          # check (sos-fp6-sms-poll: it says so before then, and decides).
+          systemd-run --no-block --collect --on-active=4 systemctl start --no-block sos-fp6-data-back.service >/dev/null 2>&1
+          log "mobile data back after the sleep, unless it's a texts check ($(cat $mark))"
+        fi
+        exit 0
+      '';
+      # Mobile data back after a sleep (the sleep hook above starts it, 4 s after the wake), until
+      # ModemManager has a data bearer up again (its word, not NetworkManager's). Not after a wake
+      # that's a texts check going back to sleep (sos-fp6-sms-poll): data stays paused.
+      systemd.services.sos-fp6-data-back = {
+        description = "Mobile data back after a sleep";
+        serviceConfig.Type = "oneshot";
+        script = ''
+          [ -e /run/sos-fp6-poll-wake ] && { echo "a texts check: mobile data stays paused"; exit 0; }
+          [ -s /run/sos-fp6-data-paused ] || exit 0
+          set -- "$(cat /run/sos-fp6-data-paused)"; rm -f /run/sos-fp6-data-paused
             export PATH=${lib.makeBinPath (with pkgs; [ coreutils gnugrep gnused gawk util-linux ])}
             nmcli=${config.networking.networkmanager.package}/bin/nmcli
             mmcli=${config.networking.modemmanager.package}/bin/mmcli
@@ -373,11 +387,55 @@ in
               sleep 5
             done
             data_up && logger -t sos-fp6-sleep "mobile data up" || logger -t sos-fp6-sleep "mobile data still down after the resume"
-          ''} "$dev" >/dev/null 2>&1
-          log "mobile data back after the sleep ($dev)"
-        fi
-        exit 0
-      '';
+                  '';
+      };
+
+      # Texts while asleep (2026-12-15): a text doesn't wake the phone (calls do: IPA reports a wake;
+      # the modem's QMI indications come over glink, which doesn't), so it waited in the modem until
+      # the next wake: imsd's keepalive, every 30 min. Every 3 min the phone wakes, ModemManager
+      # takes what the modem kept, Chats stores and notifies; then, screen still off and on battery,
+      # straight back to sleep (in ~5 s, not gsd-power's 30-60 s), mobile data and Bluetooth left
+      # paused. Anything else (screen on, a call: its inhibitor refuses the sleep, the charger):
+      # everything back. ~20 wakes of ~5 s an hour. Until the kernel wakes on texts (ROADMAP).
+      systemd.timers.sos-fp6-sms-poll = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = { OnCalendar = "*:0/3"; WakeSystem = true; AccuracySec = "1s"; };
+      };
+      systemd.services.sos-fp6-sms-poll = {
+        description = "Texts check while asleep";
+        serviceConfig.Type = "oneshot";
+        path = with pkgs; [ coreutils gnugrep gawk systemd util-linux config.networking.modemmanager.package ];
+        script = ''
+          poll=/run/sos-fp6-poll-wake
+          touch $poll # (first: the wake's data/Bluetooth return looks for it at 4 s)
+          # Only right after a wake: the timer also fires while the phone is awake.
+          if ! journalctl -k --since -10s -o cat --no-pager 2>/dev/null | grep -q "PM: suspend exit"; then rm -f $poll; exit 0; fi
+          sleep 6 # (after the wake's data/Bluetooth return at 4 s has seen the mark and passed)
+          # What the modem kept: ModemManager reads each, Chats stores it and deletes it there.
+          for _ in $(seq 20); do
+            timeout 5 mmcli -m any --messaging-list-sms 2>/dev/null | grep -q "(received)" || break
+            sleep 1
+          done
+          sess=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$4 == "seat0" { print $2 " " $3; exit }')
+          screen=""
+          if [ -n "$sess" ]; then
+            uid=''${sess%% *}; user=''${sess#* }
+            screen=$(runuser -u "$user" -- env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus \
+              busctl --user get-property org.gnome.Mutter.DisplayConfig /org/gnome/Mutter/DisplayConfig \
+              org.gnome.Mutter.DisplayConfig PowerSaveMode 2>/dev/null | awk '{ print $2 }')
+          fi
+          ac=$(cat /sys/class/power_supply/*/online 2>/dev/null | grep -c '^1' || true)
+          rm -f $poll
+          if [ -n "$screen" ] && [ "$screen" != 0 ] && [ "$ac" = 0 ] &&
+             systemctl suspend --check-inhibitors=yes 2>/dev/null; then
+            logger -t sos-fp6-sleep "texts checked: back to sleep"
+            exit 0
+          fi
+          logger -t sos-fp6-sleep "texts checked: staying awake (screen power: ''${screen:-unknown}, charger: $ac)"
+          systemctl start --no-block sos-fp6-data-back.service sos-fp6-bt-back.service
+        '';
+      };
+
       # The same from a terminal: `sudo sos-fp6-carrier --list` (every network the firmware has a
       # profile for, and the pick), `--dry`; and qmicli, the fixed one, for the modem's QMI services
       # (MANUAL-TESTS.md: VoLTE status, profiles).

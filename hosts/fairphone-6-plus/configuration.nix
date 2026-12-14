@@ -67,20 +67,33 @@
     mark=/run/sos-fp6-bt-off
     case "$1" in
       pre)
-        rm -f $mark
+        # (Off with a mark: off from the sleep before, a texts check went back to sleep. It stays.)
         timeout 5 bluetoothctl show 2>/dev/null | grep -q "Powered: yes" || exit 0
+        rm -f $mark
         [ -z "$(timeout 5 bluetoothctl devices Connected 2>/dev/null)" ] || { logger -t sos-fp6-sleep "Bluetooth kept on for the sleep (a device connected)"; exit 0; }
         timeout 5 bluetoothctl power off >/dev/null 2>&1 && touch $mark && logger -t sos-fp6-sleep "Bluetooth off for the sleep (nothing connected)"
         ;;
       post)
+        # On a few seconds after the wake (sos-fp6-bt-back), unless it's a texts check
+        # (sos-fp6-sms-poll, modules/fairphone/modem.nix).
         [ -e $mark ] || exit 0
-        rm -f $mark
-        timeout 10 bluetoothctl power on >/dev/null 2>&1
-        logger -t sos-fp6-sleep "Bluetooth on after the sleep: $(timeout 5 bluetoothctl show 2>/dev/null | grep -o "Powered: [a-z]*")"
+        systemd-run --no-block --collect --on-active=4 systemctl start --no-block sos-fp6-bt-back.service >/dev/null 2>&1
         ;;
     esac
     exit 0
   '';
+  systemd.services.sos-fp6-bt-back = {
+    description = "Bluetooth back after a sleep";
+    serviceConfig.Type = "oneshot";
+    path = with pkgs; [ coreutils gnugrep util-linux bluez ];
+    script = ''
+      [ -e /run/sos-fp6-poll-wake ] && { echo "a texts check: Bluetooth stays off"; exit 0; }
+      [ -e /run/sos-fp6-bt-off ] || exit 0
+      rm -f /run/sos-fp6-bt-off
+      timeout 10 bluetoothctl power on >/dev/null 2>&1
+      logger -t sos-fp6-sleep "Bluetooth on after the sleep: $(timeout 5 bluetoothctl show 2>/dev/null | grep -o "Powered: [a-z]*")"
+    '';
+  };
 
   sos.fp6.enable = true;
   # The Pi's (imports above), on here too:
