@@ -1,5 +1,5 @@
-# sos.fp6.voice = "imsd" (modules/fairphone/voice.nix) in a VM, with the real programs: imsd,
-# imsd-ofonod, imsd-media, ims-pdn-up.sh, ModemManager. No modem in a VM, so it checks everything
+# sos.fp6.voice = "imsd" (modules/fairphone/voice.nix) in a container, with the real programs: imsd,
+# imsd-ofonod, imsd-media, ims-pdn-up.sh, ModemManager. No modem in it, so it checks everything
 # around the call:
 #  - imsd-media's self-test (RTP payload round trips, the AMR codecs loaded: their rpath);
 #  - a call's audio settings: the microphone unboosted (GAIN=1.0: imsd's own 10 clipped every
@@ -11,12 +11,19 @@
 #  - imsd-ofonod owns org.ofono on the system bus, and an ordinary user (GNOME Calls) reaches it:
 #    oFono's Manager.GetModems answers; an ordinary user can't take the name;
 #  - imsd's bring-up (ims-pdn-up.sh, store paths substituted) runs and finds no modem;
+#  - imsd registered again when what it registered over changes: restarted with ModemManager, and
+#    by its watchdog on a failed re-registration or a mobile interface's address going away (not
+#    within 30 s of its own start: no loop);
 #  - the firewall: the IMS protected ports and ESP accepted from qmapmux* only;
 #  - GNOME Calls' default: autoload-plugins ['ofono']; polkit's net.catcrafts.IMS1.Voice action;
 #  - "modem" (the revert) leaves all of it out.
 # Registration and calls with audio need the phone and an operator: MANUAL-TESTS.md.
 #
-#   make pi4-test T=fp6-voice     (no KVM on the phone: there the driver emulates, slower)
+# In systemd-nspawn containers (was VMs): nothing here needs a kernel of its own, and the phone
+# has no KVM (its emulated VMs missed the driver's 300 s boot limit). Containers start in seconds,
+# on the phone at its own speed (it needs "uid-range": hosts/fairphone-6-plus/configuration.nix).
+#
+#   nix build .#checks.aarch64-linux.fp6-voice     (the phone or the Pi)
 { pkgs, overlay-unstable }:
 let
   stubs = { lib, ... }: {
@@ -39,13 +46,12 @@ pkgs.testers.runNixOSTest {
   name = "fp6-voice";
   node.pkgsReadOnly = false;
 
-  nodes.imsd = { ... }: { imports = [ stubs ]; sos.fp6.voice = "imsd"; };
-  nodes.modem = { ... }: { imports = [ stubs ]; sos.fp6.voice = "modem"; };
+  containers.imsd = { ... }: { imports = [ stubs ]; sos.fp6.voice = "imsd"; };
+  containers.modem = { ... }: { imports = [ stubs ]; sos.fp6.voice = "modem"; };
+  # Was: nodes.imsd, nodes.modem (VMs).
 
   testScript = ''
-    # One machine at a time (was start_all()): on the phone the driver emulates (no KVM), and two
-    # boots at once outran the driver's fixed 300 s wait for the shell.
-    imsd.start()
+    start_all()  # (was one VM at a time: emulated on the phone, two boots outran the driver)
     imsd.wait_for_unit("multi-user.target")
 
     with subtest("imsd-media: its self-test, codecs loaded"):
@@ -75,6 +81,50 @@ pkgs.testers.runNixOSTest {
         imsd.wait_until_succeeds("journalctl -u imsd -b | grep -q 'no modem after 120 s'", timeout=400)
         imsd.succeed("systemctl show -P ExecStartPre imsd | grep -q /nix/store/.*/libexec/ims-pdn-up.sh")
 
+    # imsd registered again when what it registered over changes (voice-scripts.nix): it went
+    # stale after ModemManager restarted, and calls rang only on the modem's own line (2026-12-14).
+    started = lambda: imsd.succeed("systemctl show -P ActiveEnterTimestampMonotonic imsd").strip()
+    def restarted_after(before, what, timeout=40):
+        imsd.wait_until_succeeds(f"[ $(systemctl show -P ActiveEnterTimestampMonotonic imsd) != {before} ]", timeout=timeout)
+        imsd.log(f"imsd restarted: {what}")
+    def settled():  # the watchdog leaves imsd alone within 30 s of its start
+        imsd.wait_until_succeeds("[ $(( $(date +%s) - $(systemctl show -P ActiveEnterTimestamp --timestamp=unix imsd | tr -d @) )) -ge 31 ]", timeout=60)
+
+    # imsd's unit with a stand-in process from here (no modem: its bring-up fails and retries, the
+    # unit never active): what's checked is what restarts the unit, as on the phone.
+    imsd.succeed(
+        "mkdir -p /run/systemd/system/imsd.service.d && printf '%s\\n' '[Service]' 'ExecStartPre=' 'ExecStart=' "
+        "'ExecStart=/run/current-system/sw/bin/sleep infinity' 'Type=simple' 'Restart=no' > /run/systemd/system/imsd.service.d/test.conf",
+        "systemctl daemon-reload", "systemctl restart imsd")
+    imsd.wait_for_unit("imsd.service")
+
+    with subtest("imsd restarts with ModemManager"):
+        assert "ModemManager.service" in imsd.succeed("systemctl show -P PartOf imsd"), "imsd not PartOf ModemManager"
+        t = started()
+        imsd.succeed("systemctl restart ModemManager || true")
+        restarted_after(t, "ModemManager restarted")
+
+    with subtest("the watchdog: imsd's failed re-registration restarts it"):
+        imsd.wait_for_unit("sos-fp6-ims-watch.service")
+        settled()
+        t = started()
+        imsd.succeed("logger -t imsd 'imsd: keepalive re-REGISTER failed: (test)'")
+        restarted_after(t, "its registration failed")
+
+    with subtest("the watchdog: no restart loop (within 30 s of a start, events wait)"):
+        t = started()
+        imsd.succeed("logger -t imsd 'imsd: keepalive re-REGISTER failed: (test, too soon)'")
+        imsd.sleep(10)
+        assert started() == t, "imsd restarted again within 30 s of its start"
+
+    with subtest("the watchdog: an address gone from a mobile interface restarts imsd"):
+        imsd.succeed("ip link add qmapmux7 type dummy && ip link set qmapmux7 up && ip addr add 10.99.0.1/32 dev qmapmux7")
+        settled()
+        t = started()
+        imsd.succeed("ip addr del 10.99.0.1/32 dev qmapmux7")
+        restarted_after(t, "the PDN's address went away")
+        imsd.succeed("ip link del qmapmux7")
+
     with subtest("firewall: IMS ports and ESP, qmapmux* only"):
         rules = imsd.succeed("nft list ruleset")
         assert 'iifname "qmapmux*" meta l4proto esp accept' in rules, rules
@@ -88,8 +138,6 @@ pkgs.testers.runNixOSTest {
         imsd.succeed("pkaction --action-id net.catcrafts.IMS1.Voice")
 
     with subtest("modem: none of it"):
-        imsd.shutdown()
-        modem.start()
         modem.wait_for_unit("multi-user.target")
         modem.fail("systemctl cat imsd.service")
         modem.fail("busctl status org.ofono")

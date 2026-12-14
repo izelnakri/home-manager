@@ -124,8 +124,16 @@
   systemd.services.tzupdate.serviceConfig.ExecCondition = "${pkgs.bash}/bin/sh -c '${pkgs.iproute2}/bin/ip route show default | ${pkgs.gnugrep}/bin/grep -q .'";
   i18n.defaultLocale = "en_US.UTF-8";
 
-  nix.settings.experimental-features = [ "nix-command" "flakes" ];
+  nix.settings.experimental-features = [ "nix-command" "flakes" "auto-allocate-uids" "cgroups" ];
   nix.settings.trusted-users = [ "root" "@wheel" ];
+  # NixOS tests in systemd-nspawn containers, at the phone's own speed: it has no KVM (Qualcomm's
+  # hypervisor keeps EL2), and its VMs, emulated, miss the test driver's 300 s boot limit. A
+  # container test asks for "uid-range" (pid 0 inside the build's sandbox): builds get their own
+  # UID ranges and cgroups. Tests that need their own kernel (modules, emulated USB, boot) stay
+  # VMs, for the Pi (KVM). Was: nixpkgs' default features.
+  nix.settings.auto-allocate-uids = true;
+  nix.settings.use-cgroups = true;
+  nix.settings.system-features = [ "nixos-test" "benchmark" "big-parallel" "uid-range" ];
 
   users.mutableUsers = false;
   users.users.izelnakri = {

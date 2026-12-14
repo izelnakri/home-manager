@@ -11,6 +11,11 @@
     "library.name" = "aec/libspa-aec-webrtc";
     "aec.args" = {
       "webrtc.gain_control" = true;
+      # The level control that follows the talker (WebRTC's AGC2, adaptive): from the ear to the
+      # table (speakerphone) the voice came out 13.7 dB quieter with the gain control alone (AGC1:
+      # slow, +9 dB at most; fp6-call-audio's earpiece-to-speakerphone scene, 2026-12-14). Our
+      # PipeWire patch (../../pkgs/fairphone-fp6/pipewire.nix).
+      "webrtc.agc2_adaptive" = true;
       "webrtc.noise_suppression" = true;
       "webrtc.high_pass_filter" = true;
       # (Was also "webrtc.extended_filter" = true: not an option in PipeWire 1.6's WebRTC.)
@@ -49,6 +54,11 @@
       "filter.smart.target" = { "node.name" = "sos-fp6-speaker"; };
     };
   };
+
+  # Speakerphone's microphone gain over the earpiece's, in dB (a multiple of 1.5: the analog
+  # stage's step; ../../pkgs/fairphone-fp6/audio.nix puts it in UCM's Voice Call verb). The phone on
+  # the table is ~12 dB quieter than at the ear; this and the level control (AGC2) make it up.
+  speakerphoneMicBoostDb = 6;
 
   # imsd's environment for a call's audio (imsd passes it on to imsd-media).
   imsdEnv = {

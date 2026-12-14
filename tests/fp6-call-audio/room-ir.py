@@ -4,14 +4,15 @@
 # with a 20 ms time constant, at the coupling given. Also the near end's voice as a stereo file,
 # left channel only (the room's other input is the speaker).
 #
-#   room-ir.py <ir.wav> <coupling-dB> <near.s16> <near-stereo.s16>
+#   room-ir.py <ir.wav> <coupling-dB> <near.s16> <near-stereo.s16> [delay-ms seed]
 import sys, wave
 import numpy as np
 
 ir_path, coupling_db, near_path, near2_path = sys.argv[1], float(sys.argv[2]), sys.argv[3], sys.argv[4]
+delay_ms, seed = (float(sys.argv[5]), int(sys.argv[6])) if len(sys.argv) > 6 else (50.0, 1)
 fs = 48000
-rng = np.random.default_rng(1)
-d = int(0.05 * fs)
+rng = np.random.default_rng(seed)
+d = int(delay_ms / 1000 * fs)
 h = np.zeros(d + int(0.08 * fs))
 h[d] = 1.0
 n = len(h) - d - 1

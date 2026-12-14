@@ -2,13 +2,17 @@
 # on one timeline (seconds):
 #   far:  2-8 alone (the echo, the canceller learning it) | 14-20 with the near end | 20-25 alone
 #   near:                     8-14 alone                  | 14-20 with the far end
+# and for the earpiece-to-speakerphone scene (nearsw.s16): the near end again at 25.5-30, alone,
+# 10 dB quieter (the phone on the table now, not at the ear), plus speakerphone's microphone
+# boost (UCM's, in dB: the analog stage is outside the simulated graph).
 #
-#   speech.py <dir with near1.wav near2.wav far1.wav far2.wav far3.wav> <out-dir> <seconds>
+#   speech.py <dir with near1.wav near2.wav far1.wav far2.wav far3.wav> <out-dir> <seconds> [boost-dB]
 import sys, wave
 import numpy as np
 from scipy.signal import resample_poly
 
 src, out, secs = sys.argv[1], sys.argv[2], float(sys.argv[3])
+boost = float(sys.argv[4]) if len(sys.argv) > 4 else 0.0
 fs = 16000
 
 def load(name, rms_db):
@@ -30,5 +34,8 @@ place(near, load('near1', -30), 8, 14)
 place(near, load('near2', -30), 14, 20)
 place(far, load('far2', -20), 14, 20)
 place(far, load('far3', -20), 20, 25)
-for name, t in (('near', near), ('far', far)):
+nearsw, nearsw0 = near.copy(), near.copy()
+place(nearsw, load('near1', -40 + boost), 25.5, 30)
+place(nearsw0, load('near1', -40), 25.5, 30)        # without the boost: the test's check of itself
+for name, t in (('near', near), ('far', far), ('nearsw', nearsw), ('nearsw0', nearsw0)):
     (np.clip(t, -1, 32767 / 32768) * 32768).astype('<i2').tofile(f'{out}/{name}.s16')

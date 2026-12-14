@@ -12,7 +12,8 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
 The automatic part first: `nix build .#checks.aarch64-linux.fp6-call-audio` (a simulated call in
 a sandbox, about 4 minutes on the phone: echo removed, no clipping, the voice's level, the
 playback gain, the call through the echo canceller, a headset taking the call and giving it
-back) and `.#checks.aarch64-linux.fp6-voice` (imsd and oFono in VMs).
+back, earpiece to speakerphone mid-call: the devices remade, the echo re-learnt, the voice's
+level kept) and `.#checks.aarch64-linux.fp6-voice` (imsd and oFono in containers).
 
 Without a headset (another phone to call with; a second one for step 6):
 
@@ -21,6 +22,7 @@ Without a headset (another phone to call with; a second one for step 6):
    loud enough.
 3. Speakerphone: louder, the button highlighted. The Fairphone at the far end of the room, the
    other phone at your ear (not on speaker), talk softly: no repeat of your voice ~0.5 s later.
+   Ask the other side: your voice as loud on speakerphone as at the ear (after a second or two)?
 4. Speaker off again: back at the earpiece's level.
 5. Mute: the other phone hears nothing; unmute.
 6. A second call while in one (from a third phone): note what the screen does; the first call

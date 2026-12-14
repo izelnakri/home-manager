@@ -196,6 +196,7 @@
       #   fp6-voice         calls through imsd: imsd-ofonod on D-Bus for GNOME Calls, the bring-up, firewall (VM, real programs)
       #   fp6-data-usage    mobile data per billing cycle: the warning, the limit (data off), resume, new cycles: seconds
       #   fp6-call-audio    a call's audio measured: clipping, echo, double talk, gain (real PipeWire, WebRTC, imsd-media, AMR-WB): ~2 min
+      #   fp6-call-wake     the screen on for every incoming call (Calls', the modem's own line + a notification): seconds
       #   fp6-firmware      the Fairphone 6+ firmware is where its kernel asks for it (device tree, GPU driver): seconds
       #   pi4-host          the real host config (what `nixos-rebuild switch --flake .#izels-pi4`
       #                     deploys) in a VM, only the Pi platform swapped: run it before switching
@@ -226,6 +227,7 @@
         fp6-voice = import ./tests/fp6-voice.nix { inherit pkgs overlay-unstable; };
         fp6-data-usage = import ./tests/fp6-data-usage.nix { inherit pkgs; };
         fp6-call-audio = import ./tests/fp6-call-audio.nix { inherit pkgs overlay-unstable; };
+        fp6-call-wake = import ./tests/fp6-call-wake.nix { inherit pkgs; };
         sos-menu = import ./tests/sos-menu.nix { inherit pkgs; };
         sos-keypad = import ./tests/sos-keypad.nix { inherit pkgs; };
         pi4-host = import ./tests/pi4-host.nix { inherit pkgs inputs pi4Modules pi4FullModule overlay-unstable; };

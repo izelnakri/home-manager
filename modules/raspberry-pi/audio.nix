@@ -69,16 +69,9 @@ in
     alsa.enable = true;
     pulse.enable = true; # PulseAudio clients (pactl, most apps)
     wireplumber.enable = true;
-    # Lean build: drop network/X11/FireWire/Vulkan extras a headless-ish Pi never uses (each one
-    # pulls more cross-built dependencies). Bluetooth audio support stays on.
-    package = pkgs.pipewire.override {
-      vulkanSupport = false;
-      zeroconfSupport = false;
-      raopSupport = false;
-      rocSupport = false;
-      x11Support = false;
-      ffadoSupport = false;
-    };
+    # Lean build (../../pkgs/pipewire-lean.nix: no network/X11/FireWire/Vulkan extras). A default:
+    # the Fairphone's builds on it (its echo canceller's patch).
+    package = lib.mkDefault (pkgs.callPackage ../../pkgs/pipewire-lean.nix { });
     wireplumber.extraConfig."10-bluez" = {
       "monitor.bluez.properties" = {
         "bluez5.enable-sbc-xq" = true; # better A2DP quality on SBC-only links

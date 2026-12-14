@@ -13,6 +13,7 @@
 #
 # The amplifiers' own settings file (aw88261_acf.bin) comes with the firmware (./firmware.nix).
 { stdenvNoCC, fetchgit, m4, alsa-utils, alsa-ucm-conf }:
+let settings = import ../../modules/fairphone/call-audio-settings.nix; in
 {
   topology = stdenvNoCC.mkDerivation {
     pname = "fp6-audioreach-topology";
@@ -79,6 +80,18 @@
         sed -i "s/name='ADC1 Volume' 12/name='ADC1 Volume' 16/; s/name='TX_DEC0 Volume' 84/name='TX_DEC0 Volume' 89/" "$h"
         grep -q "ADC1 Volume' 16" "$h" && grep -q "TX_DEC0 Volume' 89" "$h"
       done
+      # Speakerphone's microphone 6 dB up, in the analog stage (ADC1 16 -> 20, 1.5 dB a step: the
+      # noise floor doesn't rise with it as with digital gain): the phone on the table is ~12 dB
+      # quieter than at the ear (above); the level control (AGC2, call-audio-settings.nix) makes up
+      # the rest without lifting the room's noise past its limit (fp6-call-audio's earpiece-to-
+      # speakerphone scene: alone it got back to -6 dB). In the Voice Call verb the gain is the
+      # earpiece's or the speaker's, not the microphone's: PipeWire enables a profile's devices in
+      # no set order, and the microphone's own setting would win half the time.
+      v=$out/share/alsa/ucm2/Qualcomm/milos/Fairphone-Gen6/VoiceCall.conf
+      sed -i '/^SectionDevice."Mic"/,$ { /ADC1 Volume/d }' "$v"
+      sed -i "s/^\(\t*\)cset \"name='Amplifier L Profile Set' receiver\"/&\n\1cset \"name='ADC1 Volume' 16\"/" "$v"
+      sed -i "s/^\(\t*\)cset \"name='Amplifier L Profile Set' voice\"/&\n\1cset \"name='ADC1 Volume' ${toString (16 + settings.speakerphoneMicBoostDb * 2 / 3)}\"/" "$v"
+      [ "$(grep -c "ADC1 Volume" "$v")" = 2 ] && grep -q "ADC1 Volume' ${toString (16 + settings.speakerphoneMicBoostDb * 2 / 3)}" "$v"
       # The speakers at the amplifiers' full level, 360 (0 dB; the control attenuates, 0.25 dB a
       # step): at the profile's 352 (-2 dB) 100% wasn't loud enough (2026-12-14). The volume is
       # PipeWire's (software) either way.

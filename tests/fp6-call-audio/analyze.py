@@ -53,6 +53,10 @@ far_only, near_only, both = far_on & ~grow(near_on), near_on & ~grow(far_on), ne
 # per frame, in dB, the median: a few loud frames don't decide
 ddb = lambda a, b, m: float(np.median(10 * np.log10(a[m] + 1e-12) - 10 * np.log10(b[m] + 1e-12))) if m.any() else float('nan')
 gain_near = ddb(Pu, Pn, near_only)
+tf = np.arange(k) * fr / fs
+def wratio(t0, t1):
+    m = (tf >= t0) & (tf < t1)
+    return float(10 * np.log10(Pu[m].sum() + 1e-12) - 10 * np.log10(Pn[m].sum() + 1e-12))
 r = {
     'frames': {'far_only': int(far_only.sum()), 'near_only': int(near_only.sum()), 'double_talk': int(both.sum())},
     # the microphone's samples at full scale, of all the call sent
@@ -64,7 +68,11 @@ r = {
     'canceller_echo_removed_db': ddb(Pm, Pa, far_only),
     'echo_removed_db': ddb(Pm, Pu, far_only),
     # the near end's voice while the far end talks, against while it talks alone (0 = kept whole)
-    'double_talk_kept_db': ddb(Pu, Pn, both) - gain_near,
+    # By the energy of whole windows, 14-20 s (both talk) against 8-14 s (the near end alone), the
+    # call's voice over the near end's own: a frame or two of misalignment doesn't move it. (Was
+    # the median of 20 ms frames, ddb(Pu, Pn, both) - gain_near: speech is so bursty that it swung
+    # by 15 dB from run to run, -38 to +13 in the headset scene; 2026-12-14.)
+    'double_talk_kept_db': wratio(14.3, 19.7) - wratio(8.3, 13.7),
     # the speaker against the far end's own voice (the codec keeps its level): the playback gain
     'downlink_gain_db': db(frames(spk)) - db(frames(far)),
     'downlink_gain_expected_db': float(20 * np.log10(play_gain)),

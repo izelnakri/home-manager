@@ -45,6 +45,9 @@ in {
   # it, and Phosh's sound menu moves it mid-call. Off on the Pi, where nothing like a call ever
   # switched it on, and a chosen headset mode went back to music within seconds; a call's recorder
   # (media.role Communication, imsd-media) is what it is made for. Was the Pi's: false.
+  # The daemon with WebRTC's adaptive level control in the echo canceller (call-audio-settings.nix).
+  services.pipewire.package = pkgs.callPackage ../../pkgs/fairphone-fp6/pipewire.nix { };
+
   services.pipewire.wireplumber.extraConfig."10-bluez"."wireplumber.settings"."bluetooth.autoswitch-to-headset-profile" = lib.mkForce true;
 
   services.pipewire.wireplumber.extraConfig."60-sos-fp6-names"."monitor.alsa.rules" = [

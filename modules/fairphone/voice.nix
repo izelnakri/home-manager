@@ -19,6 +19,7 @@
 let
   cfg = config.sos.fp6;
   imsd = pkgs.callPackage ../../pkgs/imsd/imsd.nix { };
+  scripts = import ./voice-scripts.nix { inherit pkgs; };
 in
 {
   options.sos.fp6.voice = lib.mkOption {
@@ -38,7 +39,11 @@ in
     systemd.packages = [ imsd ];              # imsd.service, imsd-ofonod.service: upstream's units
     systemd.services.imsd = {
       wantedBy = [ "multi-user.target" ];
-      after = [ "sos-fp6-carrier.service" ];
+      after = [ "sos-fp6-carrier.service" "ModemManager.service" ];
+      # Restarted with ModemManager (a fresh PDN and registration): after ModemManager restarted
+      # (a system switch, 2026-12-14) the modem registered anew, imsd's registration went stale on
+      # the network, and two calls rang only on the modem's own line. Was: after the carrier only.
+      partOf = [ "ModemManager.service" ];
       # imsd-media ran a call's pw-record/pw-play as the seat's user with `sudo -u`: NixOS's sudo is
       # the setuid wrapper, off a service's PATH (the first calls: no audio either way, the far end
       # hearing the silence fallback as beeps, 2026-12-13). It drops to the user itself now
@@ -49,28 +54,27 @@ in
       # P-CSCF read from the PDN's PCO.)
     };
     systemd.services.imsd-ofonod.wantedBy = [ "multi-user.target" ];
+    # imsd registered again when what it registered over changes (why: ./voice-scripts.nix).
+    systemd.services.sos-fp6-ims-watch = {
+      description = "Register imsd again when the modem's network or the IMS PDN changes";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "imsd.service" ];
+      serviceConfig.ExecStart = lib.getExe scripts.imsWatch;
+      serviceConfig.Restart = "always";
+      serviceConfig.RestartSec = 2;
+    };
 
-    # The screen on when a call comes in: Phosh 0.54 rang (Calls' feedback) on a black screen until
-    # a button was pressed (2026-12-14; Calls exported the call, Phosh didn't wake for it). Calls
-    # announces each call on its object manager; an inbound one turns the display on through the
-    # compositor's DisplayConfig (Phosh's own; the lock screen then shows the call).
+    # The screen on for an incoming call: Calls' (imsd's), and one over the modem's own line, with
+    # a notification (why: ./voice-scripts.nix). Was the first alone, inline: gdbus monitor on
+    # org.gnome.Calls, InterfacesAdded with 'Inbound': <true> -> PowerSaveMode 0.
     systemd.user.services.sos-fp6-call-wake = {
       description = "Turn the screen on for an incoming call";
       wantedBy = [ "graphical-session.target" ];
       partOf = [ "graphical-session.target" ];
       after = [ "graphical-session.target" ];
-      path = [ pkgs.glib pkgs.systemd pkgs.gnugrep ];
-      script = ''
-        gdbus monitor --session --dest org.gnome.Calls --object-path /org/gnome/Calls |
-          grep --line-buffered -E "InterfacesAdded.*org.gnome.Calls.Call.*'Inbound': <true>" |
-          while read -r _; do
-            echo "incoming call: screen on"
-            busctl --user set-property org.gnome.Mutter.DisplayConfig /org/gnome/Mutter/DisplayConfig \
-              org.gnome.Mutter.DisplayConfig PowerSaveMode i 0 || true
-          done
-      '';
+      serviceConfig.ExecStart = lib.getExe scripts.callWake;
       serviceConfig.Restart = "always";
-      serviceConfig.RestartSec = 5;
+      serviceConfig.RestartSec = 2;
     };
 
     # GNOME Calls through imsd-ofonod only: with "mm" too, the modem's audio-less voice would be a
