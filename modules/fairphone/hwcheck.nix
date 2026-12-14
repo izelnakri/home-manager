@@ -102,9 +102,10 @@ let
         expect sms-poll-timer "texts check: $(systemctl is-active sos-fp6-sms-poll.timer), wakes the phone: $(systemctl show -p WakeSystem --value sos-fp6-sms-poll.timer)" '[ "$(systemctl is-active sos-fp6-sms-poll.timer)" = active ]'
         sess=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$4 == "seat0" { print $2 " " $3; exit }')
         uid=''${sess%% *}; user=''${sess#* }
-        screen() { v=$1; shift; runuser -u "$user" -- env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus busctl --user "$v" \
+        screen() { v=$1; shift; runuser -u "$user" -- env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/"$uid"/bus busctl --user "$v" \
           org.gnome.Mutter.DisplayConfig /org/gnome/Mutter/DisplayConfig org.gnome.Mutter.DisplayConfig PowerSaveMode "$@"; }
         dropin=/run/systemd/system/systemd-suspend.service.d/sos-fp6-check-sms.conf
+        # shellcheck disable=SC2329 # (run by the trap)
         cleanup() { rm -f /run/sos-fp6-sms-poll.as-on-battery "$dropin"; systemctl daemon-reload; screen set-property i 0 2>/dev/null || true; }
         trap cleanup EXIT
         touch /run/sos-fp6-sms-poll.as-on-battery
