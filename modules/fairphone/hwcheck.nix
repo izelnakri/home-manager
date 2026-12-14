@@ -81,9 +81,18 @@ let
         e1=$(since -k -o short-unix | grep -m1 "PM: suspend exit" | cut -d. -f1)
         dur=$(( ''${e1:-0} - ''${e0:-0} ))
         expect asleep "asleep for $dur s of the alarm's 30" '[ "$dur" -ge 25 ]'
-        data=$(nmcli -t -f TYPE,STATE device 2>/dev/null | grep -c "^gsm:connected$" || true)
+        # Mobile data back: a connected bearer besides the IMS one, by ModemManager (NetworkManager
+        # said "connected" with no bearer: 2026-12-14, data down after every sleep). Was:
+        # data=$(nmcli -t -f TYPE,STATE device 2>/dev/null | grep -c "^gsm:connected$" || true)
+        imsdev=$(sed -n 's/^DEV=//p' /run/imsd.env 2>/dev/null)
+        data_up() { mmcli -m any -K 2>/dev/null | awk -F': ' '/modem.generic.bearers.value/ { print $2 }' | while read -r b; do
+          k=$(mmcli -b "''${b##*/}" -K 2>/dev/null)
+          grep -q "status.connected *: yes" <<<"$k" && ! grep -q "status.interface *: $imsdev\$" <<<"$k" && echo up
+        done | grep -c up || true; }
+        for _ in $(seq 30); do [ "$(data_up)" -ge 1 ] && break; sleep 1; done
+        data=$(data_up)
         paused=$(since -t sos-fp6-sleep | grep -c "mobile data paused" || true)
-        expect data-back "mobile data $([ "$data" -ge 1 ] && echo connected || echo "not connected") after the resume (paused for the sleep: $paused)" '[ "$data" -ge 1 ] || [ "$paused" = 0 ]'
+        expect data-back "mobile data bearers up: $data after the resume (paused for the sleep: $paused)" '[ "$data" -ge 1 ] || [ "$paused" = 0 ]'
         mm1=$(systemctl show ModemManager -p ActiveEnterTimestamp --value)
         aborts=$(since -u ModemManager | grep -c "Bail out" || true)
         expect mm-kept "ModemManager $([ "$mm0" = "$mm1" ] && echo kept || echo restarted), aborts: $aborts" '[ "$mm0" = "$mm1" ] && [ "$aborts" = 0 ]'

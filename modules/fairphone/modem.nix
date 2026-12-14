@@ -275,10 +275,9 @@ in
       # battery (`sos-fp6-check --suspend`: asleep). NetworkManager disconnects only its own bearer
       # (the patch above); the resume reconnects it. Mobile data off by hand stays off.
       environment.etc."systemd/system-sleep/sos-fp6-call-wake".source = pkgs.writeShellScript "sos-fp6-call-wake-sleep" ''
-        # (NetworkManager is asleep by the time sleep hooks run and refuses device commands, so
-        # the bearer goes through ModemManager: every connected one but imsd's. At the resume
-        # NetworkManager finds its bearer down and reconnects; the post step nudges it. Was:
-        # `nmcli device disconnect` here, refused, and only output to stdout, which is dropped.)
+        # (Through NetworkManager, which accepts it while asleep: it keeps track. The first try
+        # failed only for want of a PATH. Was, for a day: the bearer disconnected behind its back
+        # through ModemManager, which left NetworkManager "connected" with no bearer, then stuck.)
         # (systemd-sleep runs hooks with no PATH: rm, timeout weren't found.)
         export PATH=${lib.makeBinPath (with pkgs; [ coreutils gnugrep gnused gawk util-linux systemd ])}
         log() { logger -t sos-fp6-sleep "$*"; }
@@ -290,27 +289,53 @@ in
           [ -e "$s" ] && echo $v > "$s"
         done
         if [ "$v" = 1 ]; then
-          imsdev=$(${pkgs.gnused}/bin/sed -n 's/^DEV=//p' /run/imsd.env 2>/dev/null)
           rm -f $mark
-          for b in $(timeout 5 $mmcli -m any -K 2>/dev/null | ${pkgs.gawk}/bin/awk -F': ' '/modem.generic.bearers.value/ { print $2 }'); do
-            k=$(timeout 5 $mmcli -b "''${b##*/}" -K 2>/dev/null)
-            echo "$k" | ${pkgs.gnugrep}/bin/grep -q "status.connected *: yes" || continue
-            dev=$(echo "$k" | ${pkgs.gnused}/bin/sed -n 's/^bearer.status.interface *: //p')
-            [ -n "$imsdev" ] && [ "$dev" = "$imsdev" ] && continue
-            if timeout 10 $mmcli -b "''${b##*/}" --disconnect >/dev/null 2>&1; then
-              echo "''${b##*/}" >> $mark; log "mobile data paused for the sleep (bearer ''${b##*/}, $dev; IMS kept: ''${imsdev:-none})"
-            fi
-          done
+          dev=$($nmcli -t -f DEVICE,TYPE,STATE device 2>/dev/null | awk -F: '$2 == "gsm" && $3 == "connected" { print $1; exit }')
+          if [ -n "$dev" ] && timeout 15 $nmcli device disconnect "$dev" >/dev/null 2>&1; then
+            echo "$dev" > $mark
+            # Until ModemManager has the bearer down: nmcli returns first, and the modem's answer
+            # arriving in the suspend woke the phone (1-5 s asleep). Then a moment for the last
+            # packets. (At most 10 s.)
+            imsdev=$(sed -n 's/^DEV=//p' /run/imsd.env 2>/dev/null)
+            for _ in $(seq 20); do
+              up=0
+              for b in $(timeout 5 $mmcli -m any -K 2>/dev/null | awk -F': ' '/modem.generic.bearers.value/ { print $2 }'); do
+                k=$(timeout 5 $mmcli -b "''${b##*/}" -K 2>/dev/null)
+                echo "$k" | grep -q "status.connected *: yes" || continue
+                [ "$(echo "$k" | sed -n 's/^bearer.status.interface *: //p')" = "$imsdev" ] || up=1
+              done
+              [ "$up" = 0 ] && break
+              sleep 0.5
+            done
+            sleep 1
+            log "mobile data paused for the sleep ($dev; the IMS PDN stays)"
+          fi
         elif [ -s $mark ]; then
-          rm -f $mark
-          # NetworkManager wakes after this hook: reconnect a few seconds later, if it hasn't.
-          ${pkgs.systemd}/bin/systemd-run --no-block --collect --on-active=6 --unit=sos-fp6-data-back ${pkgs.writeShellScript "sos-fp6-data-back" ''
+          dev=$(cat $mark); rm -f $mark
+          # NetworkManager wakes after this hook: reconnect a few seconds later, until
+          # ModemManager has a data bearer up again (its word, not NetworkManager's).
+          systemd-run --no-block --collect --on-active=3 --unit=sos-fp6-data-back ${pkgs.writeShellScript "sos-fp6-data-back" ''
+            export PATH=${lib.makeBinPath (with pkgs; [ coreutils gnugrep gnused gawk util-linux ])}
             nmcli=${config.networking.networkmanager.package}/bin/nmcli
-            $nmcli -t -f TYPE,STATE device | ${pkgs.gnugrep}/bin/grep -q '^gsm:connected$' && exit 0
-            dev=$($nmcli -t -f DEVICE,TYPE device | ${pkgs.gawk}/bin/awk -F: '$2 == "gsm" { print $1; exit }')
-            [ -n "$dev" ] && $nmcli --wait 20 device connect "$dev"
-          ''} >/dev/null 2>&1
-          log "mobile data back after the sleep"
+            mmcli=${config.networking.modemmanager.package}/bin/mmcli
+            imsdev=$(sed -n 's/^DEV=//p' /run/imsd.env 2>/dev/null)
+            data_up() { # a connected bearer other than imsd's
+              for b in $(timeout 5 $mmcli -m any -K 2>/dev/null | awk -F': ' '/modem.generic.bearers.value/ { print $2 }'); do
+                k=$(timeout 5 $mmcli -b "''${b##*/}" -K 2>/dev/null)
+                echo "$k" | grep -q "status.connected *: yes" || continue
+                [ "$(echo "$k" | sed -n 's/^bearer.status.interface *: //p')" = "$imsdev" ] || return 0
+              done
+              return 1
+            }
+            for try in $(seq 6); do
+              data_up && { logger -t sos-fp6-sleep "mobile data up (try $try)"; exit 0; }
+              # (A disconnect by hand blocks autoconnect: connect it again, once it's awake.)
+              $nmcli --wait 20 device connect "$1" >/dev/null 2>&1
+              sleep 5
+            done
+            data_up && logger -t sos-fp6-sleep "mobile data up" || logger -t sos-fp6-sleep "mobile data still down after the resume"
+          ''} "$dev" >/dev/null 2>&1
+          log "mobile data back after the sleep ($dev)"
         fi
         exit 0
       '';
@@ -335,6 +360,10 @@ in
         patches = (o.patches or [ ]) ++ [
           ../../pkgs/networkmanager/disconnect-only-own-bearer.patch
           ../../pkgs/networkmanager/keep-modems-up-across-suspend.patch
+          # (With the IMS PDN up the modem is "connected", never "registered" again, and the
+          # APN lookup waited for "registered": mobile data stuck in "prepare" after it was
+          # switched off and on, or paused for a sleep. 2026-12-14.)
+          ../../pkgs/networkmanager/apn-lookup-when-connected.patch
         ];
       });
       systemd.services.ModemManager = {

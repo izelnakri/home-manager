@@ -62,6 +62,10 @@ voice onsets; the JBL headset never took the call; a second call got "busy"):
   sleep and keeps the IMS connection; `journalctl -t sos-fp6-sleep` shows "paused" / "back".
   Unplugged, screen off, a few minutes: `journalctl -k | grep "PM: suspend"` should show long
   sleeps; a call still rings it.
+- **Mobile data off and on keeps calls** (NetworkManager patches): Settings > Mobile Network,
+  data off: `ip -br link | grep qmapmux` keeps only the IMS interface, `journalctl -u imsd` shows
+  no new SIGTERM; data on: it reconnects within seconds (before: it stayed in "prepare", or took
+  the IMS PDN with it). The cellular switch itself turns the radio off: calls too, as expected.
 - **A call rings a sleeping phone** (`sos-fp6-call-wake`, a sleep hook): in suspend the CPU
   cluster took its deepest state, where only the PDC's interrupts wake it, and the modem's aren't
   routed to it: calls waited for the next alarm. During a suspend the CPUs' deepest idle state is

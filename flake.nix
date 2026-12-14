@@ -367,7 +367,7 @@
           c = self.nixosConfigurations.fairphone-6-plus.config;
           lib = armPkgs.lib;
           has = name: nm: builtins.any (p: lib.hasSuffix name (toString p)) (nm.patches or [ ]);
-          patched = nm: has "disconnect-only-own-bearer.patch" nm && has "keep-modems-up-across-suspend.patch" nm;
+          patched = nm: has "disconnect-only-own-bearer.patch" nm && has "keep-modems-up-across-suspend.patch" nm && has "apn-lookup-when-connected.patch" nm;
           checks = {
             "ModemManager --test-no-suspend-resume" = lib.hasInfix "--test-no-suspend-resume" (toString c.systemd.services.ModemManager.serviceConfig.ExecStart);
             "NetworkManager disconnects only its own bearer and keeps the modem up at suspend" = patched c.networking.networkmanager.package;
