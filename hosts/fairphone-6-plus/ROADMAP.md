@@ -95,9 +95,12 @@ compiling the kernel with 8 jobs, the day before a trip. Build it on the Pi (`--
   interrupt is `IRQF_NO_SUSPEND` with no wakeup (drivers/rpmsg/qcom_glink_smem.c). A text sent
   0.3 s before a suspend stayed in the modem until the alarm (85 of 90 s). Waking on every glink
   interrupt is out: 270 in 526 s, mostly asleep (~30/min). Design: in net/qrtr, when a packet
-  arrives from a port the in-kernel name service (net/qrtr/ns.c) knows as a chosen service
-  (module parameter, default WMS 0x05 and voice 0x09), `pm_wakeup_ws_event()` on a qrtr wakeup
-  source (and enable_irq_wake on the glink-smem interrupt, so s2idle is left). Bridges until
+  arrives from a port the remote announced (NEW_SERVER) for a chosen service (qrtr.wake_services=,
+  default WMS 0x05 and voice 0x09), a hard `pm_wakeup_ws_event()` on a "qrtr" wakeup source.
+  Written: pkgs/fairphone-fp6/patches/wake (applies to v7.3.7-milos), behind
+  `sos.fp6.kernelWakeOnTexts` (off: the kernel is unchanged until it's built and tested; the
+  glink handler runs in hard IRQ context during s2idle, as the 270 counted show, so the event
+  is raised where the message lands). Then send it to netdev / linux-arm-msm (UPSTREAM.md). Bridges until
   then: sos-fp6-sms-poll (a 3-min wake: a text waits <= 3 min; measured 140-166 s) and
   sos-fp6-call-guard (no VoLTE registration for 90 s: the phone stays awake, so a fallback call
   rings; tested by stopping imsd). Tests for the kernel: `--sms-sleep` with the 3-min timer off

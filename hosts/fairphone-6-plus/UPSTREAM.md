@@ -72,3 +72,20 @@ open the pull request from it (`tea pr create --repo Catcrafts/Crafter.Build --h
   it into the modem", then "activating it"); tests/fp6-carrier.nix for the choice.
 - Crafter.Build patch: the Nix build of crafter-build itself (offline, LLVM 23), and imsd's nine
   test suites through it (`pkgs/imsd/imsd.nix`, checkPhase).
+
+## Linux net/qrtr: wake for texts and calls (written 2026-12-15, not yet built)
+
+pkgs/fairphone-fp6/patches/wake/0001-net-qrtr-wake-the-system-for-data-from-chosen-services.patch.
+QMI over glink-smem doesn't wake a suspended Qualcomm phone: a text or a circuit-switched call
+waits in the modem. The patch reports a wakeup for QRTR data from chosen services' ports
+(qrtr.wake_services=, default WMS and voice). Before sending (netdev, linux-arm-msm; Cc the QRTR
+maintainers): build it (sos.fp6.kernelWakeOnTexts = true), test with `sos-fp6-check --sms-sleep`
+and the 3-min timer stopped, measure wakes per hour asleep, and check the remote's servers come
+back after a modem restart (BYE / NEW_SERVER).
+
+## gnome-settings-daemon: no panel at a resume the system marks quiet
+
+modules/fairphone/gsd-power-quiet-resume.patch: gsd-power turns the panel on at every resume
+(handle_resume_actions → enable_monitors), so a phone woken by a timer lights its screen for 15 s.
+Ours skips that when a file named by GSD_POWER_QUIET_RESUME_FILE exists. For upstream, a cleaner
+shape: logind/systemd could expose the wake reason (or a "quiet" flag) and gsd honour it.

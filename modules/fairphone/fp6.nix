@@ -8,6 +8,7 @@
 #   /boot/fp6/boot.img       written at every rebuild (with the one before it, previous.img)
 #   sos.fp6.flashOnRebuild   also write it to the running slot's boot partition (off by default)
 #   sos.fp6.kernelCcache     compile the kernel through the builder's ccache (hosts/izels-pi4)
+#   sos.fp6.kernelWakeOnTexts texts and non-VoLTE calls wake the phone (kernel patch; off for now)
 #
 # Never, anywhere: switching the A/B slot (qbootctl on this phone bricks it: postmarketOS's wiki;
 # only Fairphone's repair centre can recover it), or writing any partition but the running slot's
@@ -17,7 +18,7 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.sos.fp6;
-  kernel = import ../../pkgs/fairphone-fp6/kernel.nix { inherit (pkgs) linuxManualConfig fetchFromGitHub llvmPackages buildPackages writeShellScript ccache; useCcache = cfg.kernelCcache; extraConfig = cfg.kernelExtraConfig; };
+  kernel = import ../../pkgs/fairphone-fp6/kernel.nix { inherit (pkgs) linuxManualConfig fetchFromGitHub llvmPackages buildPackages writeShellScript ccache; useCcache = cfg.kernelCcache; extraConfig = cfg.kernelExtraConfig; wakeOnTexts = cfg.kernelWakeOnTexts; };
   firmware = pkgs.callPackage ../../pkgs/fairphone-fp6/firmware.nix { };
   inherit (import ../../pkgs/fairphone-fp6/tools.nix { inherit pkgs; flash = cfg.flashOnRebuild; }) sos-fp6-bootimg sos-fp6-install sos-fp6-mark-good dtb;
 in
@@ -52,6 +53,18 @@ in
       description = ''
         Kernel config lines added to the phone's (tests/fp6-host.nix: QEMU's virtio devices, so
         the phone's own kernel, source and config, boots in a NixOS test VM). Empty on the phone.
+      '';
+    };
+    kernelWakeOnTexts = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Texts, and calls outside IMS (2G/3G, LTE without VoLTE), wake the phone: the kernel reports
+        a wakeup for QRTR data from QMI's WMS and voice services (pkgs/fairphone-fp6/patches/wake;
+        kernel parameter qrtr.wake_services=, default 5,9). Off until built and tested (a kernel
+        build: not on the phone); then sos-fp6-sms-poll and sos-fp6-call-guard can go. Tests:
+        `sos-fp6-check --sms-sleep` with the 3-min timer stopped receives within seconds; journal
+        "woke by: ... qrtr"; wakes per hour asleep stay near imsd's 2 plus the texts.
       '';
     };
     kernelCcache = lib.mkOption {
