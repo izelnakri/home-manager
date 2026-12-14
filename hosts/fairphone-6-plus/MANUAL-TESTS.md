@@ -34,6 +34,11 @@ voice onsets; the JBL headset never took the call; a second call got "busy"):
   another network (Settings > Mobile Network > Network).
 - **Roaming:** the IMS connection (calls and SMS) is asked for with roaming allowed (checked on
   the modem), independent of the data-roaming switch.
+- **The clock follows the country** (`sos-fp6-timezone`): the time zone from the mobile
+  network's country code, offline (with data roaming off, GNOME's automatic time zone can't
+  locate the phone): Spain -> Europe/Madrid (the Canaries kept if set there), back home ->
+  Europe/Istanbul. Countries with many zones (the US, Russia...) are left to Settings, Date &
+  Time; the journal says so. `checks.fp6-timezone` (seconds).
 - **Reachable again 4 s after imsd restarts** (was 64 s: its old connection's TIME_WAIT refused
   the resume; the watchdog restarts it when the network changes). Check: `sudo systemctl restart
   imsd`, then `journalctl -u imsd -n 5`: "REGISTERED" within ~5 s, no "connect failed".
@@ -51,7 +56,9 @@ Steps (round 17's steps 1-8b, then):
 13. **Speakerphone at loud speech:** ask the other side to speak loudly and close to their
     phone: no crackle at their voice's onsets, at any volume step.
 14. **In Madrid:** after landing, the phone on: within a few minutes the top bar shows the
-    Spanish network with the roaming mark. Call the Fairphone from another phone: it rings.
+    Spanish network with the roaming mark, and the clock shows Madrid's time, 2 hours behind
+    Istanbul's in December (`journalctl -u sos-fp6-timezone`: "time zone Europe/Madrid: the
+    network is in ES"). Call the Fairphone from another phone: it rings.
     If "Calls unavailable" appears and stays: Settings > Mobile Network > Network: choose
     another operator (Movistar, Orange, Vodafone, Digi), wait 2-3 minutes. SMS works either way.
     Mobile data abroad: off by default (Settings > Mobile Network > Data Roaming, or

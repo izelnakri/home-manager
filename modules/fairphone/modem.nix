@@ -227,6 +227,25 @@ in
           ExecStart = "${pkgs.python3Minimal}/bin/python3 -I ${./fp6-carrier.py}";
         };
       };
+      # The time zone from the network the phone is on (fp6-timezone.py): its country's main zone,
+      # offline (abroad with data roaming off, GNOME's automatic time zone has no way to locate the
+      # phone). time.timeZone is null on this host: the zone is the system's, set at runtime.
+      systemd.services.sos-fp6-timezone = {
+        description = "The time zone from the mobile network's country";
+        after = [ "ModemManager.service" ];
+        wantedBy = [ "multi-user.target" ];
+        path = [ config.networking.modemmanager.package config.systemd.package ];
+        environment = {
+          MBPI = "${pkgs.mobile-broadband-provider-info}/share/mobile-broadband-provider-info/serviceproviders.xml";
+          ZONETAB = "${pkgs.tzdata}/share/zoneinfo/zone.tab";
+        };
+        serviceConfig = {
+          Type = "exec";
+          ExecStart = "${pkgs.python3Minimal}/bin/python3 -I ${./fp6-timezone.py}";
+          Restart = "always";
+          RestartSec = 30;
+        };
+      };
       # The same from a terminal: `sudo sos-fp6-carrier --list` (every network the firmware has a
       # profile for, and the pick), `--dry`; and qmicli, the fixed one, for the modem's QMI services
       # (MANUAL-TESTS.md: VoLTE status, profiles).

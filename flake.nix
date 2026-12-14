@@ -192,6 +192,7 @@
       #   sos-keypad        the touch password keypad alone in a terminal: keys, taps, layers, bounce, show (seconds)
       #   fp6-boot          the Fairphone 6's boot image and its flash guard, on stand-ins (no phone, no VM)
       #   fp6-imei          the IMEIs from traceability into the modem: parsing and NV 550 encoding (seconds, no VM)
+      #   fp6-timezone      the time zone from the network's country (Spain -> Europe/Madrid), offline: seconds
       #   fp6-carrier       the carrier profile from the firmware's own lists (the SIM's network -> its MCFG, else ROW): seconds
       #   fp6-voice         calls through imsd: imsd-ofonod on D-Bus for GNOME Calls, the bring-up, firewall (VM, real programs)
       #   fp6-data-usage    mobile data per billing cycle: the warning, the limit (data off), resume, new cycles: seconds
@@ -224,6 +225,7 @@
         fp6-boot = import ./tests/fp6-boot.nix { inherit pkgs; };
         fp6-imei = import ./tests/fp6-imei.nix { inherit pkgs; };
         fp6-carrier = import ./tests/fp6-carrier.nix { inherit pkgs; };
+        fp6-timezone = import ./tests/fp6-timezone.nix { inherit pkgs; };
         fp6-voice = import ./tests/fp6-voice.nix { inherit pkgs overlay-unstable; };
         fp6-data-usage = import ./tests/fp6-data-usage.nix { inherit pkgs; };
         fp6-call-audio = import ./tests/fp6-call-audio.nix { inherit pkgs overlay-unstable; };
