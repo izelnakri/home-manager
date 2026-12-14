@@ -102,8 +102,16 @@ compiling the kernel with 8 jobs, the day before a trip. Build it on the Pi (`--
   glink handler runs in hard IRQ context during s2idle, as the 270 counted show, so the event
   is raised where the message lands). Then send it to netdev / linux-arm-msm (UPSTREAM.md). Bridges until
   then: sos-fp6-sms-poll (a 3-min wake: a text waits <= 3 min; measured 140-166 s) and
-  sos-fp6-call-guard (no VoLTE registration for 90 s: the phone stays awake, so a fallback call
-  rings; tested by stopping imsd). Tests for the kernel: `--sms-sleep` with the 3-min timer off
+  sos-fp6-call-guard (no VoLTE registration for 90 s with 2G/3G allowed: the phone stays awake,
+  so a 2G/3G call rings; with imsd the modem is 4G/5G only and it never holds: tested both ways).
+- **Calls on every network the modem and antennas support** (the long-term goal): 4G/5G with
+  VoLTE work, at home and roaming where the operators have VoLTE roaming. 2G/3G calls need a
+  voice path in the audio DSP (AudioReach), which mainline lacks (MANUAL-TESTS, "Calls on
+  2G/3G"); until then the modem stays 4G/5G with imsd. VoWiFi (calls over Wi-Fi: IMS over an
+  ePDG IPsec tunnel) would cover places without VoLTE roaming and is the nearer win: imsd
+  already speaks IMS, the tunnel is strongSwan with the SIM's EAP-AKA. Tests for each: a call
+  per network type (sos-fp6-check rows by RAT), the sleeping phone ringing, minutes per %
+  battery on a call. Tests for the kernel: `--sms-sleep` with the 3-min timer off
   must receive within ~10 s; a call with imsd stopped and the guard off must ring a sleeping
   phone; wakes per hour asleep (the hook's log) must stay near imsd's 2 + the texts received.
 - **Exact wake reasons** need CONFIG_PM_SLEEP_DEBUG (`/sys/power/pm_debug_messages`,

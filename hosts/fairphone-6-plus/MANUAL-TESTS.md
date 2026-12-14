@@ -19,10 +19,12 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
   phone sleeps twice): a texts-check wake goes back to sleep with the screen off and mobile data
   paused; a text sent as the phone falls asleep is in Chats within 3 min. `journalctl -t
   sos-fp6-sleep` shows every wake's sources ("woke by: ...") and "quiet wake: back to sleep".
-- **Calls without VoLTE:** `sudo sos-fp6-check` row call-guard: VoLTE registered, or the phone
-  held awake. With a second phone: `sudo systemctl stop imsd`, wait 2 min (the guard logs
-  "staying awake"), lock the phone, call it: it must ring (2G/3G/LTE fallback). `sudo systemctl
-  start imsd` after; the guard logs "sleep allowed".
+- **Calls without VoLTE:** `sudo sos-fp6-check` row call-guard passes: VoLTE registered, or the
+  modem 4G/5G only (the default with imsd: then no call comes without VoLTE, and the phone isn't
+  held awake for nothing; the "Calls unavailable" notice says so), or the phone held awake.
+  Tested 2026-12-15: imsd stopped on 4G/5G only, 130 s: no hold. Where 2G/3G is allowed
+  (SOS_VOICE=modem): stop imsd, wait 2 min (`journalctl -t sos-fp6-call-guard`: "staying
+  awake"), lock, call from another phone: it rings (with no sound: MANUAL-TESTS round 17's note).
 - **The screen stays dark at a timer's wake, lights for a text or a call:** lock the phone on
   battery, wait for the 3-min mark: no light; a text from another phone lights it (Phosh
   wakeup-screen-categories).
