@@ -86,12 +86,17 @@ in
       [ ! -e /run/sos-fp6-quiet-wake.as-on-battery ] || ac=0 # (sos-fp6-check --sms-sleep, on the charger)
       playing=$(cat /proc/asound/card*/pcm*p/sub*/status 2>/dev/null | grep -c "state: RUNNING" || true)
       rm -f ${quiet}
-      if [ -n "$screen" ] && [ "$screen" != 0 ] && [ "$ac" = 0 ] && [ "$playing" = 0 ] &&
-         systemctl suspend --check-inhibitors=yes 2>/dev/null; then
-        log "quiet wake: back to sleep"
-        exit 0
+      refused=""
+      if [ -n "$screen" ] && [ "$screen" != 0 ] && [ "$ac" = 0 ] && [ "$playing" = 0 ]; then
+        # (Why a suspend is refused goes to the log: an inhibitor, logind busy.)
+        # Was: systemctl suspend --check-inhibitors=yes 2>/dev/null
+        if refused=$(systemctl suspend --check-inhibitors=yes 2>&1); then
+          log "quiet wake: back to sleep"
+          exit 0
+        fi
+        refused=", suspend refused: $(echo "$refused" | head -1)"
       fi
-      log "quiet wake: staying awake (screen power: ''${screen:-unknown}, charger: $ac, playing: $playing)"
+      log "quiet wake: staying awake (screen power: ''${screen:-unknown}, charger: $ac, playing: $playing$refused)"
       systemctl start --no-block sos-fp6-data-back.service sos-fp6-bt-back.service
     '';
   };
