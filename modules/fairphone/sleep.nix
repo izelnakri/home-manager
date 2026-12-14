@@ -36,12 +36,15 @@ in
       post)
         fired=$(counts | awk -F'\t' 'NR == FNR { c[$1] = $2; next } ($1 in c) && $2 > c[$1] { print $1 }' /run/sos-fp6-wake.counts - | sort -u | paste -sd, -)
         # A timer's wake: the RTC fired, and nothing but timer machinery with it. The power key
-        # (pon@1300:pwrkey), a call (3f40000.ipa), USB, a nameless source: a wake for the user.
+        # (pon@1300:pwrkey), a call (3f40000.ipa), a charger (qcom-battmgr-usb/wls), a nameless
+        # source: a wake for the user.
         timer=0; other=0
         while IFS= read -r n; do
           case "$n" in
             *rtc*) timer=1 ;;
-            alarmtimer*|"[timerfd]"|eventpoll) ;;
+            # (timer machinery; and what any resume counts: the microSD the root is on, the
+            # battery's status. 2026-12-15: rtc, eventpoll, mmc0, [timerfd], qcom-battmgr-bat)
+            alarmtimer*|"[timerfd]"|eventpoll|mmc[0-9]*|qcom-battmgr-bat) ;;
             *) other=1 ;;
           esac
         done < <(echo "$fired" | tr ',' '\n' | grep -v '^$')

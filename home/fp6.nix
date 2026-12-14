@@ -17,6 +17,18 @@
   # pinentry.package = pkgs.pinentry-curses;
   # Claude Code reachable from claude.ai/code and the Claude app at any time (home/claude-code.nix).
   sos.claudeCode.remoteControl = { enable = true; name = "izels-fp6-plus"; };
+  # Device identities (IMEI, ICCID, IMSI) kept out of anything shown or sent on: Claude Code here
+  # pipes modem and imsd output through these (the Pi's session did it in its ssh wrapper).
+  #   some-command | sos-mask       sos-masked some-command args...   (exit code kept)
+  home.packages = [
+    (pkgs.writeShellScriptBin "sos-mask" ''
+      exec ${pkgs.gnused}/bin/sed -u -E 's/(urn:gsma:imei:)[0-9A-Fa-f-]+/\1<imei>/g; s/(^|[^0-9])[0-9]{8}-[0-9]{6}-[0-9]{1,2}([^0-9]|$)/\1<imei>\2/g; s/(^|[^0-9A-Za-z])[0-9]{14,20}([^0-9A-Za-z]|$)/\1<id>\2/g; s/((imei|imeisv|equipment id|esn|meid|iccid|imsi)[^0-9]{0,6})[0-9A-Fa-f]{8,}/\1<id>/Ig'
+    '')
+    (pkgs.writeShellScriptBin "sos-masked" ''
+      set -o pipefail
+      { "$@" 2>&1 1>&3 3>&- | sos-mask >&2; } 3>&1 1>&2 | sos-mask
+    '')
+  ];
   services.gpg-agent.pinentry.package = lib.mkForce pkgs.pinentry-gnome3;
   # The on-screen keyboard (Stevia) in terminals (Console, any app asking for a terminal): its
   # shortcut bar gets the arrow keys, Esc and Tab, first (shell history, editors, menus), then
