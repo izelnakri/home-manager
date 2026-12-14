@@ -82,15 +82,27 @@ compiling the kernel with 8 jobs, the day before a trip. Build it on the Pi (`--
   up by Wi-Fi. Meanwhile the sos-fp6-bt sleep hook powers Bluetooth off for a sleep with nothing
   connected (the kernel then sends the chip nothing at suspend), and `--suspend`'s bt-kept row
   checks it comes back. To prove after a reboot: a series of suspends with Bluetooth on.
-- **Battery (2026-12-15):** 10-12 %/h on battery (morning, unplugged: 99 -> 86 % in 70 min);
-  the previous boot, 11.5 h, slept 14 min in all. Idle suspend works (gsd-power: blank at 5 min,
-  suspend at 15 on battery, never on the charger), and after a wake the phone goes back to sleep
-  within 30-60 s. The only process with a wake alarm (CLOCK_BOOTTIME_ALARM timerfd) is imsd:
-  the registration refresh, needed. Next: suspend sooner after the screen blanks (Android
-  sleeps within seconds), once a text is proven to wake the phone (calls do). A text sent to
-  the phone's own number 6 s before a suspend was in Chats before it; sending at the last moment
-  from a systemd-suspend drop-in didn't run (2026-12-15, to redo). A text meanwhile waits in the
-  modem (awake, its own CPU) until the next wake: imsd's refresh at the latest.
+- **Battery and wakes (2026-12-15, modules/fairphone/sleep.nix):** 10-12 %/h on battery; the
+  previous boot slept 14 min of 11.5 h. Found: gnome-settings-daemon turned the panel on at every
+  resume (screen on 0.06 s after the wake, off 15 s later; not with gsd-power paused), so each wake
+  (imsd's keepalive every 30 min) lit the screen. Done: a sleep hook names the wakeup sources of
+  every wake ("woke by: ..." in the journal); a timer's wake (RTC + timer machinery) is quiet: the
+  patched gsd-power leaves the panel off, sos-fp6-quiet-wake takes the texts in and puts the
+  phone back to sleep. To measure next: %/h on battery overnight (upower history) with it.
+- **Calls and texts on every network wake the phone (kernel, the long-term fix).** Now: a VoLTE
+  call wakes it (IPA: `device_init_wakeup` + `dev_pm_set_wake_irq`); a text, or a call over
+  2G/3G/LTE fallback (roaming without VoLTE, imsd down), doesn't: QMI over glink, whose
+  interrupt is `IRQF_NO_SUSPEND` with no wakeup (drivers/rpmsg/qcom_glink_smem.c). A text sent
+  0.3 s before a suspend stayed in the modem until the alarm (85 of 90 s). Waking on every glink
+  interrupt is out: 270 in 526 s, mostly asleep (~30/min). Design: in net/qrtr, when a packet
+  arrives from a port the in-kernel name service (net/qrtr/ns.c) knows as a chosen service
+  (module parameter, default WMS 0x05 and voice 0x09), `pm_wakeup_ws_event()` on a qrtr wakeup
+  source (and enable_irq_wake on the glink-smem interrupt, so s2idle is left). Bridges until
+  then: sos-fp6-sms-poll (a 3-min wake: a text waits <= 3 min; measured 140-166 s) and
+  sos-fp6-call-guard (no VoLTE registration for 90 s: the phone stays awake, so a fallback call
+  rings; tested by stopping imsd). Tests for the kernel: `--sms-sleep` with the 3-min timer off
+  must receive within ~10 s; a call with imsd stopped and the guard off must ring a sleeping
+  phone; wakes per hour asleep (the hook's log) must stay near imsd's 2 + the texts received.
 - **Exact wake reasons** need CONFIG_PM_SLEEP_DEBUG (`/sys/power/pm_debug_messages`,
   `pm_wakeup_irq`), missing from this kernel: for the next kernel build. Then the occasional
   1-5 s wake (`--suspend`: asleep) can be named.
