@@ -15,9 +15,10 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
 - **Texts, end to end (one SMS, the plan's price):** `sudo sos-fp6-check --sms` texts the
   phone's own number and waits for it to come back (20:32: back in 1 s, in Chats). Run it after
   a modem, ModemManager or Chats change, not every time.
-- **A text from abroad:** send one from a non-Turkish number. If it doesn't arrive while
-  `--sms` passes, it's the network's (ROADMAP: texts from abroad); the sender's delivery report
-  says more.
+- **A text from abroad:** send a plain one (no link: Turkish operators drop texts from abroad
+  with a link since 2026-04, BTK) from a non-Turkish number. If it doesn't arrive while `--sms`
+  passes, it isn't the phone: the line or the network (2026-12-14: Vodafone TR said
+  "delivered" to the sender for nine texts from a Dutch number, none came; ROADMAP).
 - **Claude Code on the phone:** once, in a terminal: `claude`, then `/login`. From then
   `claude-remote-control` (a user service) keeps the phone in claude.ai/code and the Claude app
   as "izels-fp6-plus": start a session there and it runs on the phone, in
