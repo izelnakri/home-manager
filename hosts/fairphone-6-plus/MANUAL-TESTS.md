@@ -34,6 +34,9 @@ voice onsets; the JBL headset never took the call; a second call got "busy"):
   another network (Settings > Mobile Network > Network).
 - **Roaming:** the IMS connection (calls and SMS) is asked for with roaming allowed (checked on
   the modem), independent of the data-roaming switch.
+- **Reachable again 4 s after imsd restarts** (was 64 s: its old connection's TIME_WAIT refused
+  the resume; the watchdog restarts it when the network changes). Check: `sudo systemctl restart
+  imsd`, then `journalctl -u imsd -n 5`: "REGISTERED" within ~5 s, no "connect failed".
 
 Still not there (see ROADMAP.md, "Calls: next"): a second call while in one gets "busy"
 (imsd handles one call at a time; call waiting, hold and swap are the next imsd work, then

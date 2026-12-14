@@ -34,8 +34,10 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   # again when they exit mid-call (the card's devices remade at a call's start: a call answered
   # then had no audio, 2026-12-14). PLAY_GAIN through a peak limiter (was a hard clip: speakerphone
   # crackled on loud syllables). The ims bearer with roaming allowed (calls abroad, data roaming off).
+  # No TIME_WAIT on the SIP flow at exit (every restart was 64 s unreachable: EADDRNOTAVAIL).
   patches = [ ./imsd-ipv4-ims-pdn.patch ./imsd-media-helpers-without-sudo.patch ./imsd-media-pipewire-targets.patch
-              ./imsd-media-restart-pw-helpers.patch ./imsd-media-play-limiter.patch ./ims-pdn-up-allow-roaming.patch ];
+              ./imsd-media-restart-pw-helpers.patch ./imsd-media-play-limiter.patch ./ims-pdn-up-allow-roaming.patch
+              ./imsd-no-time-wait-at-exit.patch ];
 
   nativeBuildInputs = [ crafter-build pkg-config makeWrapper patchelf ];
   buildInputs = [ glib ];

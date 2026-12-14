@@ -75,9 +75,10 @@ rebuild + kexec speed.
   same after switching to the speakerphone: `checks.fp6-call-audio` measures 6.5-46 dB of echo
   removed in the first 2 s after the switch, run to run, once -3.6 (40-48 dB after that); the
   scene reports it without checking it: the check comes back with the fix.
-- **VoLTE back faster after a drop** (70 s, 2026-12-14): ims-pdn-up asks for IPv6 first and the
-  carrier always refuses it (cause 33), then throttles the retries: remember the refusal per
-  operator and ask for IPv4 first.
+- ~~**VoLTE back faster after a drop**~~ (done 2026-12-14): the 70 s weren't the IPv6 request
+  (the modem gets the IPv4 PDN in 0.3 s): imsd's restart resumed from the same port into its own
+  TIME_WAIT (EADDRNOTAVAIL, 6 retries 10 s apart). Fixed in imsd (`imsd-no-time-wait-at-exit.patch`):
+  a restart is reachable again in 4 s (was 64 s, measured on the phone before and after).
 - **Call waiting, hold, swap; then conference calls** (round 17: a second call got "busy").
   imsd's engine holds one `CallMachine` (`std::optional call_`) and answers any INVITE during a
   call with 486; oFono's HoldAndAnswer/SwapCalls/CreateMultiparty are stubs. The plan: a map of
