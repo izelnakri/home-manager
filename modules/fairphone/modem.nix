@@ -425,6 +425,8 @@ in
               org.gnome.Mutter.DisplayConfig PowerSaveMode 2>/dev/null | awk '{ print $2 }')
           fi
           ac=$(cat /sys/class/power_supply/*/online 2>/dev/null | grep -c '^1' || true)
+          # (Tests on the charger: sos-fp6-check --sms-sleep creates this for its run.)
+          [ ! -e /run/sos-fp6-sms-poll.as-on-battery ] || ac=0
           rm -f $poll
           if [ -n "$screen" ] && [ "$screen" != 0 ] && [ "$ac" = 0 ] &&
              systemctl suspend --check-inhibitors=yes 2>/dev/null; then

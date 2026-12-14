@@ -7,6 +7,7 @@
 #   sos-fp6-check --json     the same, as JSON lines (for a log or a diff between upgrades)
 #   sudo sos-fp6-check --suspend   calls and mobile data survive a real 30 s suspend
 #   sudo sos-fp6-check --sms       a text to the phone's own number comes back (costs one SMS)
+#   sudo sos-fp6-check --sms-sleep a text reaches the phone asleep, texts checks sleep again (one SMS, ~9 min)
 #
 # What's missing and how each gets built: hosts/fairphone-6-plus/ROADMAP.md.
 #   make fp6-hwtest          from the Pi, over the USB cable (Makefile)
@@ -37,7 +38,7 @@ let
       [ "$(id -u)" = 0 ] || echo "(not root: some probes, the Wi-Fi scan among them, need it: sudo sos-fp6-check)" >&2
       json=""; quick=""
       suspend=""; sms=""
-      for a in "$@"; do case "$a" in --json) json=1;; --quick) quick=1;; --suspend) suspend=1;; --sms) sms=1;; esac; done
+      for a in "$@"; do case "$a" in --json) json=1;; --quick) quick=1;; --suspend) suspend=1;; --sms) sms=1;; --sms-sleep) smssleep=1;; esac; done
       started=$(date +%s)
       # The Bluetooth scan runs alongside everything else (5 s), read at its row.
       if [ -z "$quick" ]; then
@@ -84,6 +85,60 @@ let
         kill "$monpid" 2>/dev/null; rm -f "$mon"
         [ -z "$sp" ] || mmcli -m any --messaging-delete-sms="$sp" >/dev/null 2>&1 || true # the sent copy
         [ -n "$json" ] || printf '\n%d FAIL (%d s, --sms)\n' "$fails" "$(( $(date +%s) - started ))"
+        exit $(( fails > 0 ))
+      fi
+
+      # --sms-sleep: a text reaches a sleeping phone, through the texts check (sos-fp6-sms-poll, every
+      # 3 min: a text doesn't wake the phone by itself, 2026-12-15). Two sleeps of 4 min, the screen
+      # off first through Phosh (as its idle timer does), the charger counted as battery for the
+      # run: 1. no text: a texts-check wake goes back to sleep, mobile data and Bluetooth left
+      # paused; the alarm's wake brings them back. 2. a text to the own number, sent as the
+      # suspend starts (from a runtime drop-in of systemd-suspend): in hand before the alarm. One SMS.
+      if [ -n "$smssleep" ]; then
+        [ "$(id -u)" = 0 ] || { echo "--sms-sleep: run it with sudo"; exit 2; }
+        own=$(mmcli -m any -K 2>/dev/null | sed -n 's/^modem.generic.own-numbers.value\[1\] *: *//p')
+        [ -n "$own" ] || own=$(journalctl -u imsd -b -o cat --no-pager 2>/dev/null | grep -oE 'tel:\+[0-9]{10,}' | tail -1 | sed 's/^tel://')
+        expect own-number "own number known: $([ -n "$own" ] && echo yes || echo no)" '[ -n "$own" ]'
+        expect sms-poll-timer "texts check: $(systemctl is-active sos-fp6-sms-poll.timer), wakes the phone: $(systemctl show -p WakeSystem --value sos-fp6-sms-poll.timer)" '[ "$(systemctl is-active sos-fp6-sms-poll.timer)" = active ]'
+        sess=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$4 == "seat0" { print $2 " " $3; exit }')
+        uid=''${sess%% *}; user=''${sess#* }
+        screen() { v=$1; shift; runuser -u "$user" -- env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus busctl --user "$v" \
+          org.gnome.Mutter.DisplayConfig /org/gnome/Mutter/DisplayConfig org.gnome.Mutter.DisplayConfig PowerSaveMode "$@"; }
+        dropin=/run/systemd/system/systemd-suspend.service.d/sos-fp6-check-sms.conf
+        cleanup() { rm -f /run/sos-fp6-sms-poll.as-on-battery "$dropin"; systemctl daemon-reload; screen set-property i 0 2>/dev/null || true; }
+        trap cleanup EXIT
+        touch /run/sos-fp6-sms-poll.as-on-battery
+        sleep4() { # screen off, then a 4-min sleep; back when the alarm has woken it
+          screen set-property i 3 2>/dev/null || true; sleep 2
+          t0=$(date +%s); rtcwake -m no -s 240 >/dev/null; systemctl suspend
+          while [ $(( $(date +%s) - t0 )) -lt 250 ]; do sleep 2; done
+          sleep 8
+        }
+        # 1. no text
+        sleep4
+        ok=$(journalctl --since "@$t0" -o cat --no-pager | grep -c "texts checked: back to sleep" || true)
+        kept=$(journalctl --since "@$t0" -o cat --no-pager | grep -c "a texts check: mobile data stays paused" || true)
+        wakes=$(journalctl -k --since "@$t0" -o cat --no-pager | grep -c "PM: suspend exit" || true)
+        expect sms-poll-sleep "texts checks back to sleep: $ok (mobile data left paused: $kept), wakes: $wakes" '[ "$ok" -ge 1 ] && [ "$kept" -ge 1 ]'
+        for _ in $(seq 30); do nmcli -t -f TYPE,STATE device | grep -q "^gsm:connected" && bluetoothctl show 2>/dev/null | grep -q "Powered: yes" && break; sleep 1; done
+        d=$(nmcli -t -f TYPE,STATE device | grep -c "^gsm:connected" || true); b=$(bluetoothctl show 2>/dev/null | grep -c "Powered: yes" || true)
+        expect sms-poll-back "after the alarm's wake: mobile data $d, Bluetooth $b" '[ "$d" = 1 ] && [ "$b" = 1 ]'
+        # 2. a text, sent as the suspend starts
+        mon=$(mktemp); log=/run/sos-fp6-check-sms-sent
+        timeout 300 busctl --system monitor --match "type='signal',interface='org.freedesktop.ModemManager1.Modem.Messaging',member='Added'" > "$mon" 2>/dev/null & monpid=$!
+        sp=$(mmcli -m any --messaging-create-sms="number='$own',text='sos-fp6-check sms while asleep'" 2>/dev/null | grep -oE '/org/freedesktop/ModemManager1/SMS/[0-9]+' | head -1)
+        mkdir -p "''${dropin%/*}"; rm -f $log
+        printf '[Service]\nExecStartPre=-/run/current-system/sw/bin/sh -c "/run/current-system/sw/bin/mmcli -s %s --send > %s 2>&1; /run/current-system/sw/bin/rm -f %s"\n' "$sp" $log "$dropin" > "$dropin"
+        systemctl daemon-reload; sleep 1
+        t0=$(( $(date +%s) + 2 )); sleep4 & s4=$! # (its own t0 is the subshell's)
+        while kill -0 $s4 2>/dev/null; do grep -q "BOOLEAN true" "$mon" && { got=$(date +%s); break; }; sleep 1; done
+        wait $s4
+        sent=$(grep -c "successfully sent" $log 2>/dev/null || true)
+        expect sms-sent "sent as the suspend started: $([ "$sent" = 1 ] && echo yes || echo no)" '[ "$sent" = 1 ]'
+        expect sms-asleep "received while asleep, by a texts check: $([ -n "''${got:-}" ] && echo "after $(( got - t0 )) s (alarm at 240)" || echo no)" '[ -n "''${got:-}" ] && [ $(( got - t0 )) -lt 235 ]'
+        kill "$monpid" 2>/dev/null; rm -f "$mon" $log
+        [ -z "$sp" ] || mmcli -m any --messaging-delete-sms="$sp" >/dev/null 2>&1 || true
+        [ -n "$json" ] || printf '\n%d FAIL (%d s, --sms-sleep)\n' "$fails" "$(( $(date +%s) - started ))"
         exit $(( fails > 0 ))
       fi
 
