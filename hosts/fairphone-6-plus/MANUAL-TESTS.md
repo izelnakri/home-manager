@@ -15,6 +15,9 @@ make fp6-hwtest     # every part of the hardware: pass / FAIL / known (sos-fp6-c
 - **Texts, end to end (one SMS, the plan's price):** `sudo sos-fp6-check --sms` texts the
   phone's own number and waits for it to come back (20:32: back in 1 s, in Chats). Run it after
   a modem, ModemManager or Chats change, not every time.
+- **Sleep logic, fast:** `nix build .#checks.aarch64-linux.fp6-quiet-wake` (seconds, no phone):
+  which wakes are quiet, back to sleep or not, the call guard. After a sleep, the power key:
+  mobile data and Bluetooth back within ~10 s (`journalctl -t sos-fp6-sleep`).
 - **Texts while asleep, quiet wakes:** `sudo sos-fp6-check --sms-sleep` (one SMS, ~9 min, the
   phone sleeps twice): a texts-check wake goes back to sleep with the screen off and mobile data
   paused; a text sent as the phone falls asleep is in Chats within 3 min. `journalctl -t

@@ -88,7 +88,9 @@ compiling the kernel with 8 jobs, the day before a trip. Build it on the Pi (`--
   (imsd's keepalive every 30 min) lit the screen. Done: a sleep hook names the wakeup sources of
   every wake ("woke by: ..." in the journal); a timer's wake (RTC + timer machinery) is quiet: the
   patched gsd-power leaves the panel off, sos-fp6-quiet-wake takes the texts in and puts the
-  phone back to sleep. To measure next: %/h on battery overnight (upower history) with it.
+  phone back to sleep. Measured 2026-12-15 03:20-05:00 on battery: ~4.2 %/h (from 10-12),
+  asleep 79 %; then each quiet wake ~6 s shorter (the return of data and Bluetooth waits for the
+  wake's kind). Next: the kernel wake (below) removes the 3-min timer, ~20 wakes an hour.
 - **Calls and texts on every network wake the phone (kernel, the long-term fix).** Now: a VoLTE
   call wakes it (IPA: `device_init_wakeup` + `dev_pm_set_wake_irq`); a text, or a call over
   2G/3G/LTE fallback (roaming without VoLTE, imsd down), doesn't: QMI over glink, whose
