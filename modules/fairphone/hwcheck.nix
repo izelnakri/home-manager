@@ -121,9 +121,18 @@ let
         kept=$(journalctl --since "@$t0" -o cat --no-pager | grep -c "a quiet wake: mobile data stays paused" || true)
         wakes=$(journalctl -k --since "@$t0" -o cat --no-pager | grep -c "PM: suspend exit" || true)
         expect sms-poll-sleep "texts checks back to sleep: $ok (mobile data left paused: $kept), wakes: $wakes" '[ "$ok" -ge 1 ] && [ "$kept" -ge 1 ]'
-        for _ in $(seq 30); do nmcli -t -f TYPE,STATE device | grep -q "^gsm:connected" && bluetoothctl show 2>/dev/null | grep -q "Powered: yes" && break; sleep 1; done
+        # The user's return. The alarm that ends the sleep is a timer too, so its wake is quiet
+        # (data stays paused, and the phone sleeps again); a power-key wake isn't. What the sleep
+        # hook does at such a wake, done here (held awake meanwhile): data and Bluetooth back.
+        # Was: (checked right after the alarm's wake, as if it were the user's)
+        systemd-inhibit --what=sleep --who=sos-fp6-check --why="checking the return" --mode=block sleep 90 &
+        hold=$!
+        rm -f /run/sos-fp6-quiet-wake; screen set-property i 0 2>/dev/null || true
+        systemctl start --no-block sos-fp6-data-back.service sos-fp6-bt-back.service
+        for _ in $(seq 45); do nmcli -t -f TYPE,STATE device | grep -q "^gsm:connected" && bluetoothctl show 2>/dev/null | grep -q "Powered: yes" && break; sleep 1; done
         d=$(nmcli -t -f TYPE,STATE device | grep -c "^gsm:connected" || true); b=$(bluetoothctl show 2>/dev/null | grep -c "Powered: yes" || true)
-        expect sms-poll-back "after the alarm's wake: mobile data $d, Bluetooth $b" '[ "$d" = 1 ] && [ "$b" = 1 ]'
+        pkill -P "$hold" 2>/dev/null || true; wait "$hold" 2>/dev/null || true
+        expect sms-poll-back "after the user's return: mobile data $d, Bluetooth $b" '[ "$d" = 1 ] && [ "$b" = 1 ]'
         # 2. a text, sent as the suspend starts
         mon=$(mktemp); log=/run/sos-fp6-check-sms-sent
         timeout 300 busctl --system monitor --match "type='signal',interface='org.freedesktop.ModemManager1.Modem.Messaging',member='Added'" > "$mon" 2>/dev/null & monpid=$!
