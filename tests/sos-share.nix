@@ -22,6 +22,10 @@ let
   };
 in
 pkgs.testers.runNixOSTest {
+  # VMs, not systemd-nspawn containers (tried 2026-12-14, on the phone): there the store belongs to
+  # a mapped user, so sudo's PAM check, ssh's config-ownership check and CUPS's all refuse it; past
+  # those (setpriv, no systemd ssh proxy), the SSH pairing still never reached the other machine.
+  # KVM on the Pi.
   imports = [ ./lib/test-defaults.nix ]; # (no documentation in the test VMs: faster, same checks)
   name = "sos-share";
   node.pkgsReadOnly = false; # the nodes add pkgs.unstable (overlay-unstable)
