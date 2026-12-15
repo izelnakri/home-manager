@@ -1,0 +1,39 @@
+From d7ace10442c64d6dd848d1bb9770eec080a69782 Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Mon, 14 Dec 2026 19:24:21 +0300
+Subject: [PATCH] wwan/broadband: look up the APN also when the modem is
+ already connected
+
+With gsm.auto-config, the activation looks up the APN from the
+operator code only once the modem is exactly "registered". When another
+bearer already has the modem "connected" (an IMS PDN brought up by a
+VoLTE stack, a second APN), the state never returns to "registered" and
+the activation stays in "prepare" for good: switching mobile data off
+and on again on a phone with VoLTE left it without data.
+
+Accept any state from "registered" up.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/devices/wwan/nm-modem-broadband.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/core/devices/wwan/nm-modem-broadband.c b/src/core/devices/wwan/nm-modem-broadband.c
+index 4bd0a45..6558e50 100644
+--- a/src/core/devices/wwan/nm-modem-broadband.c
++++ b/src/core/devices/wwan/nm-modem-broadband.c
+@@ -523,7 +523,10 @@ try_create_connect_properties(NMModemBroadband *self)
+             if (s_gsm)
+                 network_id = nm_setting_gsm_get_network_id(s_gsm);
+             if (!network_id) {
+-                if (mm_modem_get_state(self->_priv.modem_iface) != MM_MODEM_STATE_REGISTERED)
++                /* Registered or beyond: another bearer (an IMS PDN, a second APN) may
++                 * already have the modem connected, and then it never goes back to
++                 * "registered" and the activation would wait forever. */
++                if (mm_modem_get_state(self->_priv.modem_iface) < MM_MODEM_STATE_REGISTERED)
+                     return FALSE;
+                 modem_3gpp = mm_object_get_modem_3gpp(priv->modem_object);
+                 network_id = mm_modem_3gpp_get_operator_code(modem_3gpp);
+-- 
+2.56.1
+

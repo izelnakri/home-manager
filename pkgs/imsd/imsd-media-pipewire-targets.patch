@@ -1,0 +1,68 @@
+From 138b33d98731de99182f1495a51be049940523b9 Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Mon, 14 Dec 2026 00:46:49 +0300
+Subject: [PATCH] imsd-media: PW_PLAY_TARGET / PW_RECORD_TARGET, and the
+ Communication role
+
+A call's pw-play and pw-record follow the session's default devices. On a
+phone whose call audio daemon (callaudiod) makes the card's raw speaker and
+microphone the defaults when a call starts, they then go past an echo
+canceller set up as the default, and the far end hears itself. The two
+variables name the nodes to use instead (a node name or serial, passed to
+--target); unset, the default as before.
+
+Both streams also carry media.role Communication, for the session
+manager's policy (ducking, routing a call apart from music).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ README.md                 |  1 +
+ implementations/media.cpp | 12 ++++++++++--
+ 2 files changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/README.md b/README.md
+index 26180d7..085291f 100644
+--- a/README.md
++++ b/README.md
+@@ -118,6 +118,7 @@ updating the firewall rules `ims-pdn-up.sh` installs.
+ | Variable | Default | Meaning |
+ |---|---|---|
+ | `MIC`, `PLAY` | `1`, `1` | uplink mic capture / downlink playout via PipeWire, as imsd passes them (`imsd-media` started by hand defaults both to off) |
++| `PW_PLAY_TARGET` / `PW_RECORD_TARGET` | *(the default)* | PipeWire node (name or serial) the call plays to / records from, e.g. an echo canceller's sink and source, in place of the session's default devices |
+ | `AUDIO_USER` | *(auto)* | account whose PipeWire session carries call audio; imsd sets it per call from logind's seat0 session. Set in imsd's own environment it pins an account instead |
+ | `GAIN`, `PLAY_GAIN` | `10`, `1.0` | uplink / downlink gain, as imsd passes them (`imsd-media` started by hand defaults `GAIN` to `1.0`) |
+ | `AMR_MODE` | `2` | AMR encoder mode of whichever AMR codec is active, as imsd passes it (12.65 kbit/s for AMR-WB; `imsd-media` started by hand defaults to 2 for AMR-WB and 7 for AMR) |
+diff --git a/implementations/media.cpp b/implementations/media.cpp
+index 04164c8..2911c65 100644
+--- a/implementations/media.cpp
++++ b/implementations/media.cpp
+@@ -41,7 +41,8 @@ Usage: imsd-media <local-ip> <rtp-port> <remote-ip> <remote-port> <pt> <secs> <o
+                                 telephone-event payload, codes and Q.23
+                                 frequency pairs)
+ Env: CODEC MIC PLAY GAIN PLAY_GAIN AMR_MODE DTX MEDIA_TIMEOUT RTP_DUMP
+-OCTET_ALIGN AUDIO_USER MIC_SRC PCM_DUMP DTMF_PT DTMF_RX_PT
++OCTET_ALIGN AUDIO_USER MIC_SRC PCM_DUMP DTMF_PT DTMF_RX_PT PW_PLAY_TARGET
++PW_RECORD_TARGET
+ (OCTET_ALIGN=0 selects RFC 4867 bandwidth-efficient payloads both ways; the
+ daemon sets it from the negotiated SDP — 1 is the default/legacy behavior.
+ AMR_MODE is the encoder mode of whichever AMR codec is active; default 2
+@@ -481,8 +482,15 @@ Child SpawnPw(bool play, bool toChild, int rate) {
+     const char* tool = play ? "pw-play" : "pw-record";
+     const char* lat = play ? "40ms" : "20ms";
+     std::string rateStr = std::to_string(rate);
+-    for (const char* a : {tool, "--raw", "--rate", rateStr.c_str(), "--channels", "1", "--format", "s16", "--latency", lat, "-"})
++    for (const char* a : {tool, "--raw", "--rate", rateStr.c_str(), "--channels", "1", "--format", "s16", "--latency", lat,
++                          "--media-role", "Communication"})
+         argv.emplace_back(a);
++    // PW_PLAY_TARGET / PW_RECORD_TARGET: a node to play to / record from (a name or serial) in place
++    // of the session's default: an echo canceller's nodes, say, on a phone whose call audio daemon
++    // (callaudiod) makes the raw card the default when a call starts.
++    std::string target = EnvOr(play ? "PW_PLAY_TARGET" : "PW_RECORD_TARGET", "");
++    if (!target.empty()) { argv.emplace_back("--target"); argv.emplace_back(target); }
++    argv.emplace_back("-");
+     pid_t pid = fork();
+     if (pid == 0) {
+         if (toChild) { dup2(pipefd[0], STDIN_FILENO); }
+-- 
+2.56.1
+
