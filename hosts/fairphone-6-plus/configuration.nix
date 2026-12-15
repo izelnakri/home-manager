@@ -64,7 +64,10 @@
   # nothing at suspend, and it draws nothing. Connected (a headset), it stays on: a call keeps the
   # phone awake anyway (imsd's inhibitor). (bt-keepalive is frozen for the sleep: no race.)
   environment.etc."systemd/system-sleep/sos-fp6-bt".source = pkgs.writeShellScript "sos-fp6-bt-sleep" ''
-    export PATH=${lib.makeBinPath (with pkgs; [ coreutils gnugrep util-linux bluez ])}
+    # (systemd: post's systemctl start. Without it, Bluetooth's return never started after a user's
+    # wake, 2026-12-15: bt-keepalive powered it on ~13 s later instead.)
+    # Was: export PATH=''${lib.makeBinPath (with pkgs; [ coreutils gnugrep util-linux bluez ])}
+    export PATH=${lib.makeBinPath (with pkgs; [ coreutils gnugrep util-linux bluez systemd ])}
     mark=/run/sos-fp6-bt-off
     case "$1" in
       pre)

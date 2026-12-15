@@ -21,5 +21,8 @@
   sos.hotspot.trustedExtra = [ "172.16.42.0/24" ];
   sos.bluetooth.access = { enable = true; network.address = "10.44.6.1"; };
   sos.bluetooth.keepalive.chipRestart = "rfkill"; # (reloading hci_uart crashes this kernel)
+  # Off on purpose for a sleep (hosts/fairphone-6-plus: the sos-fp6-bt hook's mark, removed by
+  # sos-fp6-bt-back at a wake that isn't quiet): bt-keepalive leaves it off.
+  sos.bluetooth.keepalive.holdFile = "/run/sos-fp6-bt-off";
   sos.router.ula = "fd42:5049:3406";
 }

@@ -17,12 +17,18 @@ in
     default = "reload";
     description = "How bt-keepalive restarts a hung Bluetooth chip.";
   };
+  options.sos.bluetooth.keepalive.holdFile = lib.mkOption {
+    type = lib.types.nullOr lib.types.str;
+    default = null;
+    description = "While this file exists Bluetooth is off on purpose: bt-keepalive leaves it alone.";
+  };
   config.systemd.services.bt-keepalive = {
     description = "Keep Bluetooth powered on (restart the chip if it hangs)";
     after = [ "bluetooth.service" ];
     wants = [ "bluetooth.service" ];
     wantedBy = [ "multi-user.target" ];
-    environment.CHIP_RESTART = config.sos.bluetooth.keepalive.chipRestart;
+    environment = { CHIP_RESTART = config.sos.bluetooth.keepalive.chipRestart; }
+      // lib.optionalAttrs (config.sos.bluetooth.keepalive.holdFile != null) { HOLD_FILE = config.sos.bluetooth.keepalive.holdFile; };
     serviceConfig = {
       ExecStart = lib.getExe bt-keepalive;
       Restart = "always";

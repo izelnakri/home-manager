@@ -7,6 +7,9 @@
 # unblock: its driver powers it off and loads its firmware again). Reloading hci_uart there
 # crashed the kernel (hci_qca's qca_close removes a debugfs folder already freed with the
 # adapter, 2026-12-14) and left Bluetooth dead until a reboot.
+# HOLD_FILE (the Fairphone: the sleep hook's /run/sos-fp6-bt-off): while it exists, Bluetooth is
+# off on purpose (a sleep, a quiet wake): left alone. (2026-12-15: it powered Bluetooth on at every
+# quiet wake, undoing the sleep hook's pause.)
 # Tools come from $PATH; tests/sos-bt-keepalive.nix runs this against fakes.
 set -u
 interval=${INTERVAL:-20}
@@ -23,7 +26,10 @@ restart_chip() {
 powered() { bluetoothctl show 2>/dev/null | grep -q "Powered: yes"; }
 n=0
 while true; do
-  if [ -e "${SYSFS_HCI:-/sys/class/bluetooth/hci0}" ] && ! powered; then
+  # Was: if [ -e "${SYSFS_HCI:-/sys/class/bluetooth/hci0}" ] && ! powered; then
+  if [ -n "${HOLD_FILE:-}" ] && [ -e "$HOLD_FILE" ]; then
+    : # (off on purpose)
+  elif [ -e "${SYSFS_HCI:-/sys/class/bluetooth/hci0}" ] && ! powered; then
     echo "Bluetooth is off: powering it on"
     rfkill unblock bluetooth 2>/dev/null
     bluetoothctl power on >/dev/null 2>&1

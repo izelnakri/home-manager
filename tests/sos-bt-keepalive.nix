@@ -91,6 +91,13 @@ pkgs.runCommand "sos-bt-keepalive-check" { } ''
   run hung; CHIP_RESTART=reload ROUNDS=3 ${pkgs.bash}/bin/bash ${script} > /dev/null
   calls | grep -q modprobe  # (the assertion above would have caught it)
 
+  echo "== off on purpose (HOLD_FILE there, the Fairphone's sleep): left off; gone: powered on"
+  run; HOLD_FILE=$STATE/held; touch $HOLD_FILE; HOLD_FILE=$HOLD_FILE ROUNDS=3 ${pkgs.bash}/bin/bash ${script}
+  ! calls | grep -q -E "power on|rfkill|modprobe"
+  [ ! -e $STATE/powered ]
+  rm $HOLD_FILE; HOLD_FILE=$HOLD_FILE ROUNDS=1 ${pkgs.bash}/bin/bash ${script}
+  [ -e $STATE/powered ]
+
   echo "== no adapter (VM): nothing"
   run; rm $SYSFS_HCI; ROUNDS=3 ${pkgs.bash}/bin/bash ${script}
   ! calls | grep -q -E "power on|modprobe"
