@@ -1,0 +1,31 @@
+diff '--color=auto' -ru a/src/keypad.c b/src/keypad.c
+--- a/src/keypad.c	2026-12-11 20:36:57.937614761 +0300
++++ b/src/keypad.c	2026-12-11 20:37:10.316079593 +0300
+@@ -341,9 +341,9 @@
+     self->entry = g_object_ref (entry);
+ 
+     gtk_widget_set_visible (GTK_WIDGET (self->entry), TRUE);
+-    /* Workaround: To keep the osk closed
+-     * https://gitlab.gnome.org/GNOME/gtk/merge_requests/978#note_546576 */
+-    g_object_set (self->entry, "im-module", "gtk-im-context-none", NULL);
++    /* sos: the entry keeps the default (wayland) IM. Switching it to gtk-im-context-none and
++     * back (lockscreen.c) crashed GTK3's im-wayland (re-entrant retrieve-surrounding), and
++     * without text-input on the entry phoc never raised the OSK above the lock screen. */
+   }
+ 
+   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_ENTRY]);
+diff '--color=auto' -ru a/src/lockscreen.c b/src/lockscreen.c
+--- a/src/lockscreen.c	2026-12-11 20:36:57.937614761 +0300
++++ b/src/lockscreen.c	2026-12-11 20:37:10.422323074 +0300
+@@ -436,8 +436,9 @@
+   g_assert (PHOSH_IS_LOCKSCREEN (self));
+   priv = phosh_lockscreen_get_instance_private (self);
+ 
+-  if (!phosh_osk_manager_get_visible (osk))
+-    g_object_set (priv->entry_pin, "im-module", "gtk-im-context-none", NULL);
++  /* sos: the entry keeps the default (wayland) IM: see keypad.c */
++  (void) priv;
++  (void) osk;
+ }
+ 
+ 

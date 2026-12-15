@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Sun, 13 Dec 2026 20:34:45 +0100
+Subject: [PATCH] build.sh: CRAFTER_BUILD_STD_CPPM and
+ CRAFTER_BUILD_GLSLANG_SRC for offline builds
+
+A distribution's build sandbox has no network and its libc++ need not live
+under /usr: build.sh cloned glslang from GitHub and looked for std.cppm at
+/usr/share/libc++/v1 (or under CRAFTER_BUILD_LLVM_DIR). Two overrides, both
+optional, the defaults unchanged: CRAFTER_BUILD_STD_CPPM names libc++'s
+std.cppm, CRAFTER_BUILD_GLSLANG_SRC a glslang source tree, copied into
+build/glslang in place of the clone.
+
+Used by the Nix package of crafter-build 6.5.0 (LLVM 23, aarch64), which
+otherwise had to rewrite the path in build.sh and fake build/glslang/.git.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ AGENTS.template.md |  1 +
+ build.sh           | 12 +++++++++++-
+ 2 files changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/AGENTS.template.md b/AGENTS.template.md
+index 6e4b9f7..7b2040a 100644
+--- a/AGENTS.template.md
++++ b/AGENTS.template.md
+@@ -54,6 +54,7 @@ Three things to know about this loop:
+ - A new exported symbol that a `project.cpp` reaches on its default path also needs `./build.sh`: the old binary does not export it, and loading `project.cpp` fails with an undefined symbol.
+ 
+ `./build.sh` clones and builds glslang on first run and takes several minutes; later runs are faster. `./bin/crafter-build clean` deletes `bin/` and `build/` without loading `project.cpp`. That takes `bin/crafter-build` itself with it, and `build/flatpak`, the state of the local Flatpak build (see "CI and publishing"): about 4 GB after a first run, and the next `run flatpak` rebuilds LLVM. Set `CRAFTER_BUILD_HOME` only when running a binary from outside this tree; `CRAFTER_BUILD_MARCH` and `CRAFTER_BUILD_MTUNE` default to `native`.
++Distribution and offline builds can name what the script would otherwise look up or fetch: `CRAFTER_BUILD_STD_CPPM` (libc++'s `std.cppm`) and `CRAFTER_BUILD_GLSLANG_SRC` (a glslang source tree, copied in place of the clone).
+ 
+ ## Build, test and style commands
+ 
+diff --git a/build.sh b/build.sh
+index 6e48b9f..a7ff069 100755
+--- a/build.sh
++++ b/build.sh
+@@ -36,6 +36,11 @@ else
+     STD_CPPM=/usr/share/libc++/v1/std.cppm
+ fi
+ 
++# Distribution and offline builds name the libc++ std module source and a
++# glslang source tree themselves, instead of the default path and the clone
++# below (a build sandbox has no network).
++STD_CPPM="${CRAFTER_BUILD_STD_CPPM:-$STD_CPPM}"
++
+ # The version baked into the binary: the environment (CI sets it), else the
+ # nearest tag, else a development marker.
+ VERSION="${CRAFTER_BUILD_VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo 0.0.0-dev)}"
+@@ -54,7 +59,12 @@ for p in $PARTITIONS; do
+     cp "interfaces/Crafter.Build-$p.cppm" share/crafter-build/
+ done
+ 
+-if [ ! -d build/glslang/.git ]; then
++if [ -n "${CRAFTER_BUILD_GLSLANG_SRC:-}" ]; then
++    if [ ! -d build/glslang ]; then
++        cp -R "$CRAFTER_BUILD_GLSLANG_SRC" build/glslang
++        chmod -R u+w build/glslang
++    fi
++elif [ ! -d build/glslang/.git ]; then
+     git clone --depth 1 https://github.com/KhronosGroup/glslang.git build/glslang
+ fi
+ 
+-- 
+2.56.1
+

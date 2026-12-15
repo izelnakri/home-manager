@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Memory used% [used/total GB] for the tmux status bar.
 # Universal: Linux (/proc/meminfo) + macOS (vm_stat). Plain ASCII, POSIX-sh.
-# Output: "MEM 7.2% [2.2/30 GB]"
+# Output: "MEM 7.2% [2.2/30 GB]"; "MEM 80.1% 🟠 [...]" over 75%, 🔴 over 90%
 
 if [ "$(uname -s)" = "Darwin" ]; then
 	page=$(sysctl -n hw.pagesize)
@@ -25,4 +25,7 @@ percent=$(awk -v u="$used" -v t="$total" 'BEGIN { printf "%.1f", (u / t) * 100 }
 used_gb=$(awk -v b="$used" 'BEGIN { printf "%.1f", b / 1073741824 }')
 total_gb=$(awk -v b="$total" 'BEGIN { printf "%.0f", b / 1073741824 }')
 
-echo "MEM $percent% [$used_gb/$total_gb GB]"
+p=${percent%.*}
+mark=""
+if [ "$p" -gt 90 ]; then mark=" 🔴"; elif [ "$p" -gt 75 ]; then mark=" 🟠"; fi # ironbar: orange, red
+echo "MEM $percent%$mark [$used_gb/$total_gb GB]"

@@ -1,0 +1,43 @@
+#!/usr/bin/env sh
+# This config on a machine that has never run it (a newly flashed Pi, a new laptop): installs
+# every plugin, builds them and compiles the treesitter parsers into an empty home, then fails
+# on any error. Needs internet; ~10 min on the Pi 4. `make test-fresh-install`.
+#
+# stdin is /dev/null, so a plugin that asks a question (a build step like `:Codeium Auth`) shows
+# up as a failure instead of waiting forever.
+set -eu
+config=$(cd "$(dirname "$0")/.." && pwd)
+home=$(mktemp -d "${TMPDIR:-/tmp}/nvim-fresh-install.XXXXXX")
+trap 'rm -rf "$home"' EXIT
+mkdir -p "$home/config"
+cp -r "$config" "$home/config/nvim"
+# A home of its own too: nothing from this one (~/Github checkouts, ~/.gitconfig) may help.
+export HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_STATE_HOME="$home/state" XDG_CACHE_HOME="$home/cache"
+log="$home/nvim.log"
+
+fail() {
+	sed 's/\x1b\[[0-9;]*m//g' "$log" | tr '\r' '\n' | grep -iE -A2 "error|fail|ENOENT|Type number" | head -40 >&2
+	echo "fresh-install: $1 (the log's errors above)" >&2
+	exit 1
+}
+
+started=$(date +%s)
+# Clone + build every plugin at the versions in lazy-lock.json (`restore`, not `sync`: no updates).
+# Up to 3 rounds, as nvim itself retries at its next start: GitHub drops a clone now and then
+# ("Connection reset by peer"); only the last round's errors count.
+for round in 1 2 3; do
+	timeout 1500 nvim --headless "+Lazy! restore" +qa </dev/null >"$log" 2>&1 || fail "the plugin install failed or hung"
+	grep -q "Connection reset\|could not fetch\|unable to access" "$log" || break
+	echo "fresh-install: round $round lost a download to the network, again" >&2
+done
+# A normal start: nvim-treesitter.lua compiles its 10 parsers in the background; wait for them.
+timeout 600 nvim --headless \
+	"+lua vim.wait(540000, function() return #vim.fn.glob(vim.fn.stdpath('data') .. '/site/parser/*.so', false, true) >= 10 end, 1000)" \
+	"+sleep 5" +qa </dev/null >>"$log" 2>&1 || fail "nvim's first start failed or hung"
+
+if sed 's/\x1b\[[0-9;]*m//g' "$log" | tr '\r' '\n' | grep -qiE "\berror\b|failed|ENOENT|Type number"; then
+	fail "errors during the install"
+fi
+parsers=$(find "$XDG_DATA_HOME/nvim/site/parser" -name '*.so' 2>/dev/null | wc -l)
+[ "$parsers" -ge 10 ] || fail "only $parsers treesitter parsers compiled (expected 10)"
+echo "fresh-install: ok, $(find "$XDG_DATA_HOME/nvim/lazy" -mindepth 1 -maxdepth 1 | wc -l) plugins and $parsers parsers in $(( $(date +%s) - started ))s"

@@ -27,7 +27,7 @@ shorten_time_format() {
 
 get_battery_status() {
 	# If there is no laptop battery, render nothing.
-	[ -d "$BAT" ] || return
+	[ -d "$BAT" ] || return 0 # (0: no battery isn't an error)
 
 	battery_percent=$(cat "$BAT/capacity")
 	battery_status=$(cat "$BAT/status")

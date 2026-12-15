@@ -1,0 +1,22 @@
+[package]
+name = "sos-dashboard"
+description = "Status dashboard for a small SPI screen: clock, users, CPU/GPU/memory/disk, Wi-Fi, Bluetooth"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# The window for Wayland desktops/phones (--wayland): winit + softbuffer, Wayland only (no X11).
+wayland = ["dep:winit", "dep:softbuffer"]
+
+[dependencies]
+winit = { version = "0.30", optional = true, default-features = false, features = ["wayland", "wayland-dlopen", "rwh_06"] }
+softbuffer = { version = "0.4", optional = true, default-features = false, features = ["wayland", "wayland-dlopen"] }
+anyhow = "1"
+fontdue = "0.9"
+libc = "0.2"
+serde_json = "1"
+taffy = { version = "0.9", default-features = false, features = ["std", "flexbox", "taffy_tree"] }
+tokio = { version = "1", features = ["rt", "macros", "time", "net", "io-util"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }

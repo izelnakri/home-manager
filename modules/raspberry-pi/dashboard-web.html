@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>izels-pi4</title>
+<style>html,body{margin:0;height:100%;background:#000e14}picture,img{display:block;width:100%;height:100%;object-fit:contain}</style>
+</head><body>
+<picture><source media="(orientation: portrait)" srcset="portrait.png"><img src="landscape.png" alt="izels-pi4 dashboard"></picture>
+<script>
+// Swap in a fresh frame every 5 s, only once it has loaded (no flicker, no blank on a slow link).
+setInterval(() => {
+  const portrait = matchMedia("(orientation: portrait)").matches, img = document.querySelector("img");
+  const next = new Image(); next.src = (portrait ? "portrait.png" : "landscape.png") + "?" + Date.now();
+  next.onload = () => { document.querySelector("source").srcset = portrait ? next.src : "portrait.png"; img.src = portrait ? img.src : next.src; };
+}, 5000);
+</script></body></html>

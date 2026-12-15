@@ -1,0 +1,30 @@
+# izels-pi4 by name from a phone (Termux), on whatever link reaches it: ~/.ssh/config
+#
+#   ssh izels-pi4                     the main system
+#   ssh -p 2222 unlock@izels-pi4      the disk password prompt (while it's locked)
+#
+# Install once in Termux (bash comes with it):
+#   mkdir -p ~/.ssh && curl -fsSL https://raw.githubusercontent.com/izelnakri/home-manager/pi4-reliable-boot/hosts/izels-pi4/termux-ssh-config >> ~/.ssh/config
+#   (once merged: .../home-manager/main/...; see hosts/izels-pi4/README.md "A phone on a plain USB cable")
+#
+# Why: the name is answered by the phone's main network (home Wi-Fi, mobile data) or by
+# Tailscale, which knows only the main system. While the disk is locked, or with no internet,
+# the Pi is reachable only on its own links, at fixed addresses; each is tried (1 s) first.
+#
+# The prompt has a host key of its own: kept apart from the main system's.
+Match host izels-pi4 exec "test %p = 2222"
+  HostKeyAlias izels-pi4-unlock
+Match host izels-pi4
+  HostKeyAlias izels-pi4
+# The USB cable (adb reverse: the phone's localhost:2222 → the Pi's SSH, phone-ssh.nix)
+Match host izels-pi4 exec "timeout 1 bash -c 'exec 3<>/dev/tcp/127.0.0.1/2222' 2>/dev/null"
+  HostName 127.0.0.1
+  Port 2222
+# The Pi's Bluetooth network, its hotspot, its USB-C port
+Match host izels-pi4 exec "timeout 1 bash -c 'exec 3<>/dev/tcp/10.44.0.1/%p' 2>/dev/null"
+  HostName 10.44.0.1
+Match host izels-pi4 exec "timeout 1 bash -c 'exec 3<>/dev/tcp/10.42.4.1/%p' 2>/dev/null"
+  HostName 10.42.4.1
+Match host izels-pi4 exec "timeout 1 bash -c 'exec 3<>/dev/tcp/10.45.0.1/%p' 2>/dev/null"
+  HostName 10.45.0.1
+# Else: the name as the phone resolves it (Tailscale, home Wi-Fi).

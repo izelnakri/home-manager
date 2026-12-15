@@ -34,4 +34,4 @@ main() {
 }
 
 # Call the main function
-main
+main | compact_if_narrow

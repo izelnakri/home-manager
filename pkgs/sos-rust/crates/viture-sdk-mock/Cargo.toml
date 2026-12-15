@@ -1,0 +1,11 @@
+[package]
+name = "viture-sdk-mock"
+description = "Stand-in for VITURE's libglasses.so: same C API, synthetic head motion, call log"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "glasses_mock"
+crate-type = ["cdylib"]

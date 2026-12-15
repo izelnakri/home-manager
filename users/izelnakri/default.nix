@@ -98,26 +98,15 @@ let
   wrapNixGL = import ../../modules/functions/wrap-nix-gl.nix { inherit pkgs lib; };
   replaceColorReferences =
     import ../../modules/functions/replace-color-references.nix;
-  # tuicr 0.28 (unstable has 0.26), shared by home.packages, `cr` and the Claude Code skill below:
-  tuicr = pkgs.callPackage ../../pkgs/tuicr.nix { };
+  # tuicr (26.11: 0.30), shared by home.packages, `cr` and the Claude Code skill below.
+  # (Before 26.11, 0.28 packaged here: tuicr = pkgs.callPackage ../../pkgs/tuicr.nix { };)
+  inherit (pkgs) tuicr;
 in rec {
   imports = [
-    inputs.ironbar.homeManagerModules.default
-    {
-      programs.ironbar = {
-        enable = true;
-        # systemd = true; # probably remove
-        config = "";
-        # style = "";
-        # Set explicitly (non-deprecated `stdenv.hostPlatform.system`) so the module's
-        # default value — `self.packages.${pkgs.hostPlatform.system}.default` in
-        # ironbar/flake.nix:147 — is never evaluated; that default reads the deprecated
-        # `pkgs.hostPlatform` alias and prints an evaluation warning on every rebuild.
-        package = inputs.ironbar.packages.${pkgs.stdenv.hostPlatform.system}.default;
-        # package = inputs.ironbar; # NOTE: does this point to master branch(?)
-        # features = [];
-      }; # NOTE: Try to move this below
-    }
+    ../../home/git.nix # git + delta, shared with the Pi
+    ../../home/notifications.nix # mako + notify-send, shared with the Pi (imports ../../home/colors.nix: colorScheme)
+    ../../home/ironbar.nix # the top bar + wlogout, shared with the Pi
+    ../../home/claude-code.nix # Claude Code from its own installer, kept current (shared with the Pi)
     inputs.ragenix.homeManagerModules.default
     {
       age = {
@@ -130,13 +119,9 @@ in rec {
     inputs.stylix.homeModules.stylix
     inputs.nix-flatpak.homeManagerModules.nix-flatpak
     # hyprland.homeManagerModules.default
-    inputs.nix-colors.homeManagerModules.default
     inputs.xremap-flake.homeManagerModules.default
     # ../../modules/alacritty.nix
   ];
-
-  colorScheme = inputs.nix-colors.lib.schemeFromYAML "parrots-of-paradise"
-    (builtins.readFile ../../static/parrots-of-paradise.yaml);
 
   # TODO: add stylix | https://stylix.danth.me/configuration.html
   # stylix.base16Scheme = "../../static/parrots-of-paradise.yaml"
@@ -201,10 +186,11 @@ in rec {
     bluetui # `bt`: BlueZ manager (scan/pair/trust/connect, battery %), replaces bluetoothctl
     unstable.systemctl-tui # `sct`: systemd units + live journal. unstable = 0.8.x (26.05 ships 0.5.2)
     (callPackage ../../pkgs/wifui.nix { }) # `wifi`: NetworkManager Wi-Fi TUI, not in nixpkgs yet
-    # herdr: tmux successor built for coding agents (Rust). 0.9.3 overrides unstable's 0.9.0, see pkgs/herdr.nix.
+    # herdr: tmux successor built for coding agents (Rust). 26.11: 0.9.5.
     # Config: static/.config/herdr/config.toml | Runs inside Ghostty (images); alacritty keeps running tmux.
-    (callPackage ../../pkgs/herdr.nix { })
-    # Code review for agent-written changes: GitHub-style diff + PR comments in the terminal, see pkgs/tuicr.nix.
+    herdr
+    # (callPackage ../../pkgs/herdr.nix { }) # (before 26.11: 0.9.3 packaged here)
+    # Code review for agent-written changes: GitHub-style diff + PR comments in the terminal, 26.11's.
     # `tuicr pr <n>` / `:submit` posts real GitHub reviews (via gh). Config: static/.config/tuicr/
     tuicr
     (callPackage ../../pkgs/cr { inherit tuicr; }) # `cr`: tuicr review, then `y` sends it to the repo's Claude Code pane
@@ -275,7 +261,7 @@ in rec {
     # maybe add system-monitor, image-viewer | switcheroo, document-viewer, VLC, document scanner, gaphor, graphs(?)/plots, health, khronos, secrets, warp
     lightdm
 
-    acpi
+    # acpi, htop, vnstat, wl-clipboard: ../../home/ironbar.nix (the bar widgets use them)
     asdf-vm
     atuin
     # avahi (network discovery & connection)
@@ -336,7 +322,6 @@ in rec {
     # groff
     # joplin
     heaptrack
-    htop
     # (wrapNixGL hyprland) # TODO: Maybe turn this for windowManager.hyprland
     hyprpicker
     # hyperfine # Command-line benchmarking tool
@@ -362,8 +347,7 @@ in rec {
     # ktop
     # lens
     libevdev
-    libnotify
-    (wrapNixGL libreoffice-fresh)
+    (wrapNixGL libreoffice) # was libreoffice-fresh: upstream's versioning changed (26.11)
     # unstable.lmstudio
     localsend
     # unstable.local-ai # NOTE: marked as broken once, thats why commented out
@@ -399,7 +383,6 @@ in rec {
     noto-fonts
     noto-fonts-color-emoji
     inputs.omnidiff.packages.${system}.default # content-aware diffs: `git review` below
-    mako
     unstable.manix
     # mpd
     monolith # Save entire web page as one html
@@ -450,7 +433,8 @@ in rec {
     syncthing
     unstable.tailscale
     # taskchampion-sync-server
-    taskopen # NOTE: how does this play with mail attachments/events(?)
+    # taskopen # NOTE: how does this play with mail attachments/events(?)
+    # (taskopen: broken in nixpkgs 26.11 and unstable: needs PCRE2, Nim only has PCRE 1)
     taskwarrior3 # https://github.com/flickerfly/taskwarrior-notifications # https://github.com/DCsunset/taskwarrior-webui
     taskwarrior-tui
     nerd-fonts.terminess-ttf # replaces terminus-nerdfont
@@ -480,7 +464,6 @@ in rec {
     watchman
     wget
     wlr-randr # Monitor cli for wayland
-    wl-clipboard
     wl-screenrec
     # wl-screenrec # high-perf screen recording tool
     whois
@@ -489,7 +472,6 @@ in rec {
     viu # image viewer
     # visidata # => terminal based spreadsheet & DB tool
     vlc
-    vnstat
     volta
     unstable.yazi
 
@@ -680,6 +662,9 @@ in rec {
     fzf = {
       enable = true;
       enableZshIntegration = true;
+      # Ctrl-R is Atuin's (its zsh integration loads after fzf's and took it anyway); said
+      # explicitly, as Home Manager 26.11 asks.
+      historyWidget.command = "";
     };
 
     gh = {
@@ -687,65 +672,7 @@ in rec {
       settings.git_protocol = "ssh";
     };
 
-    delta = {
-      enable = true;
-      enableGitIntegration = true;
-      options = {
-        features = "decorations line-numbers";
-        decorations = {
-          hunk-header-style = "omit";
-          line-numbers-left-format = "";
-          line-numbers-right-format = "{np:^4}";
-          file-style = "#EFAA32 #0d372d bold";
-          file-decoration-style = "";
-          hunk-header-decoration-style = "";
-          navigate = true;
-          hyperlinks = true;
-          paging = "always";
-          pager = "bat";
-          # maybe add pager
-          # tabs [maybe, default: 8]
-        };
-      };
-    };
-
-    git = {
-      enable = true;
-
-      attributes = [ "*.sqlite diff=sqlite3" ];
-      settings = {
-        user = {
-          name = "Izel Nakri";
-          email = "contact@izelnakri.com";
-        };
-        alias = {
-          pu = "push";
-          co = "checkout";
-          cm = "commit";
-          # git review <target> [base] (base...target, base defaults to origin/main), or git review A..B
-          review = ''!f() { git fetch -q origin; case "$1" in *..*) r="$1" ;; *) r="''${2:-origin/main}...''${1:-HEAD}" ;; esac; git difftool -y --tool=omnidiff "$r"; }; f'';
-        };
-        difftool = {
-          prompt = false;
-          omnidiff.cmd = ''omnidiff "$LOCAL" "$REMOTE"'';
-        };
-        diff = {
-          colorMoved = "default";
-          sqlite3 = {
-            binary = true;
-            textconv = "echo .dump | sqlite3";
-          };
-        };
-      };
-      # signing = {
-      #   # key = "";
-      #   signByDefault = true;
-      # };
-      # commit = {
-
-      # };
-      # TODO: enable signed commits
-    };
+    # git + delta: ../../home/git.nix (shared with the Pi)
 
     go.enable = true;
     # gpg.enable = true; # NOTE: publicKeys ?
@@ -891,7 +818,7 @@ in rec {
       };
     };
 
-    wlogout = { enable = true; };
+    # wlogout: ../../home/ironbar.nix
 
     yt-dlp.enable = true;
     zathura.enable = true; # mappings, options
@@ -1275,6 +1202,17 @@ in rec {
   dconf = {
     enable = true;
 
+    # GNOME (the Pi's GNOME entry, any GNOME session): the same keys and mouse as Hyprland
+    # (hyprland.lua input): repeat after 200 ms held, then 50/s; every mouse/touchpad the fastest.
+    settings = {
+      "org/gnome/desktop/peripherals/keyboard" = {
+        repeat = true;
+        delay = lib.hm.gvariant.mkUint32 200;
+        repeat-interval = lib.hm.gvariant.mkUint32 20; # ms between repeats: 50/s
+      };
+      "org/gnome/desktop/peripherals/mouse".speed = 1.0;
+      "org/gnome/desktop/peripherals/touchpad".speed = 1.0;
+    };
     # settings = {}
   };
 
@@ -1389,7 +1327,7 @@ in rec {
           fi
         '';
       };
-      "ironbar".source = ../../static/.config/ironbar;
+      # "ironbar", "wlogout": ../../home/ironbar.nix
       # Out-of-store so `:theme`/edits are live; only the palette-templated theme is generated:
       "tuicr/config.toml".source = config.lib.file.mkOutOfStoreSymlink
         "${config.home.homeDirectory}/.config/home-manager/static/.config/tuicr/config.toml";
@@ -1398,9 +1336,6 @@ in rec {
         config.colorScheme.palette);
       "lazygit".source = config.lib.file.mkOutOfStoreSymlink
         "${config.home.homeDirectory}/.config/home-manager/static/.config/lazygit";
-      "mako/config".text = (replaceColorReferences
-        (builtins.readFile ../../static/.config/mako/config)
-        config.colorScheme.palette);
       "nvim".source = config.lib.file.mkOutOfStoreSymlink
         "${config.home.homeDirectory}/.config/home-manager/static/.config/nvim";
       "swappy/config".source = ../../static/.config/swappy/config;
@@ -1410,7 +1345,6 @@ in rec {
         config.colorScheme.palette);
       # "wlogout/config".source = ../../static/.config/wlogout/config; # https://github.com/nabakdev/dotfiles/blob/main/.config/wlogout/style.css
       "waybar".source = ../../static/.config/waybar;
-      "wlogout".source = ../../static/.config/wlogout;
       "yazi".source = config.lib.file.mkOutOfStoreSymlink
         "${config.home.homeDirectory}/.config/home-manager/static/.config/yazi";
 

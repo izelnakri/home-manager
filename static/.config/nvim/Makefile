@@ -17,3 +17,7 @@ clean:
 	rm /tmp/lua_*
 
 pr-ready: fmt lint test
+
+# Installs everything into an empty home, as a newly flashed machine does; fails on any error.
+test-fresh-install:
+	./scripts/fresh-install

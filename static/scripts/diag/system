@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Machine, OS, kernel, uptime, and whether it runs virtualized or emulated
+
+#  sd diag system
+. "$(dirname "$0")/.lib.sh"
+section system
+kv host "$(hostname 2>/dev/null || cat /proc/sys/kernel/hostname)"
+kv model "$(read1 /proc/device-tree/model || read1 /sys/class/dmi/id/product_name)"
+kv os "$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}")"
+kv kernel "$(uname -srm)"
+kv uptime "$(human_secs "$(cut -d' ' -f1 /proc/uptime)")"
+virt=$(systemd-detect-virt 2>/dev/null); kv virtualization "${virt:-none}"
+# Emulated (QEMU TCG, e.g. Limbo on Android) vs hardware-accelerated: TCG reports no hypervisor flags.
+if grep -qi 'hypervisor' /proc/cpuinfo 2>/dev/null; then kv cpu-hypervisor-flag yes; fi
+kv init "$(ps -o comm= -p 1 2>/dev/null || echo ?)"
+kv "nixos generation" "$(readlink /nix/var/nix/profiles/system 2>/dev/null || echo -)"

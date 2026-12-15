@@ -34,9 +34,9 @@ main() {
     memory_percent=$(get_memory_percent)
     memory_used=$(get_memory_used)
     memory_total=$(get_memory_total)
-    load_color=$(get_load_color $memory_percent)
+    load_color=$(get_load_color "${memory_percent%.*}") # an integer: 24.5 -> 24
 
     echo "<span color='$load_color'>📟 $memory_percent% [$memory_used GB / $memory_total GB]</span>"
 }
 
-main
+main | compact_if_narrow

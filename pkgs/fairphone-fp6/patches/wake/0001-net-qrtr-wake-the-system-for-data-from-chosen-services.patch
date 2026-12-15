@@ -1,0 +1,179 @@
+From: Izel Nakri <contact@izelnakri.com>
+Subject: [PATCH] net: qrtr: wake the system for data from chosen services
+
+On Qualcomm SoCs the modem talks QMI to the application processor over
+QRTR, on glink-smem, whose interrupt is IRQF_NO_SUSPEND without a wakeup:
+during s2idle the message is handled, but nothing tells the PM core, so the
+system stays asleep. A text (QMI WMS) or a circuit-switched call (QMI
+voice) waits in the modem until something else wakes the system.
+
+Waking for every glink interrupt is too much: ~30 a minute on a sleeping
+Fairphone 6, mostly network status. Instead, learn the ports of chosen
+services from the remote's NEW_SERVER announcements (forget them on
+DEL_SERVER and on the node's BYE), and on data from such a port report a
+hard wakeup event, held a moment so the reader runs before the next
+suspend. The services are a parameter, qrtr.wake_services= (default 5,9:
+WMS and voice); an empty list turns it off.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+--- a/net/qrtr/af_qrtr.c
++++ b/net/qrtr/af_qrtr.c
+@@ -10,6 +10,7 @@
+ #include <linux/spinlock.h>
+ #include <linux/wait.h>
+ #include <linux/workqueue.h>
++#include <linux/pm_wakeup.h>
+ 
+ #include <net/sock.h>
+ 
+@@ -451,6 +452,113 @@
+  *
+  * Return: 0 on success; negative error code on failure
+  */
++/*
++ * Wake the system for data from chosen services: by default QMI's WMS (0x05, texts) and voice
++ * (0x09, calls outside IMS). Their messages come over transports whose interrupt is
++ * IRQF_NO_SUSPEND (glink-smem): handled during s2idle, but nothing woke the system, so a text
++ * or a circuit-switched call waited in the modem until the next wake. Other services' chatter
++ * (network status, signal reports: ~30 messages a minute on a Fairphone 6 asleep) doesn't wake
++ * it. Ports are learnt from the remote's NEW_SERVER announcements, forgotten on DEL_SERVER and
++ * on the node's BYE (a modem restart can reuse them).
++ */
++static unsigned int qrtr_wake_services[8] = { 0x05, 0x09 };
++static unsigned int qrtr_wake_services_count = 2;
++module_param_array_named(wake_services, qrtr_wake_services, uint,
++			 &qrtr_wake_services_count, 0444);
++MODULE_PARM_DESC(wake_services,
++		 "Services whose data wakes the system (default 5,9: QMI WMS, voice)");
++
++#define QRTR_WAKE_PORTS 16
++#define QRTR_WAKE_HOLD_MS 1000
++
++static struct {
++	u32 node;
++	u32 port;
++} qrtr_wake_ports[QRTR_WAKE_PORTS];
++static unsigned int qrtr_wake_nports;
++static DEFINE_SPINLOCK(qrtr_wake_lock);
++static struct wakeup_source *qrtr_ws;
++
++static bool qrtr_wake_service(u32 service)
++{
++	unsigned int i;
++
++	for (i = 0; i < qrtr_wake_services_count; i++)
++		if (qrtr_wake_services[i] == service)
++			return true;
++	return false;
++}
++
++/* Called with qrtr_wake_lock held. */
++static int qrtr_wake_find(u32 node, u32 port)
++{
++	unsigned int i;
++
++	for (i = 0; i < qrtr_wake_nports; i++)
++		if (qrtr_wake_ports[i].node == node &&
++		    qrtr_wake_ports[i].port == port)
++			return i;
++	return -1;
++}
++
++static void qrtr_wake_ctrl(u32 type, u32 src_node,
++			   const struct qrtr_ctrl_pkt *pkt)
++{
++	unsigned long flags;
++	u32 node, port;
++	unsigned int i;
++	int idx;
++
++	spin_lock_irqsave(&qrtr_wake_lock, flags);
++	switch (type) {
++	case QRTR_TYPE_NEW_SERVER:
++		if (!qrtr_wake_service(le32_to_cpu(pkt->server.service)))
++			break;
++		node = le32_to_cpu(pkt->server.node);
++		port = le32_to_cpu(pkt->server.port);
++		if (qrtr_wake_find(node, port) < 0 &&
++		    qrtr_wake_nports < QRTR_WAKE_PORTS) {
++			qrtr_wake_ports[qrtr_wake_nports].node = node;
++			qrtr_wake_ports[qrtr_wake_nports].port = port;
++			qrtr_wake_nports++;
++		}
++		break;
++	case QRTR_TYPE_DEL_SERVER:
++		idx = qrtr_wake_find(le32_to_cpu(pkt->server.node),
++				     le32_to_cpu(pkt->server.port));
++		if (idx >= 0)
++			qrtr_wake_ports[idx] =
++				qrtr_wake_ports[--qrtr_wake_nports];
++		break;
++	case QRTR_TYPE_BYE:
++		for (i = 0; i < qrtr_wake_nports;) {
++			if (qrtr_wake_ports[i].node == src_node)
++				qrtr_wake_ports[i] =
++					qrtr_wake_ports[--qrtr_wake_nports];
++			else
++				i++;
++		}
++		break;
++	}
++	spin_unlock_irqrestore(&qrtr_wake_lock, flags);
++}
++
++static void qrtr_wake_data(u32 node, u32 port)
++{
++	unsigned long flags;
++	bool wake;
++
++	spin_lock_irqsave(&qrtr_wake_lock, flags);
++	wake = qrtr_wake_find(node, port) >= 0;
++	spin_unlock_irqrestore(&qrtr_wake_lock, flags);
++
++	/* Hard: leaves s2idle, and aborts a suspend under way; held a moment
++	 * so the reader gets the message before a new suspend freezes it.
++	 */
++	if (wake && qrtr_ws)
++		pm_wakeup_ws_event(qrtr_ws, QRTR_WAKE_HOLD_MS, true);
++}
++
+ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len)
+ {
+ 	struct qrtr_node *node = ep->node;
+@@ -543,6 +651,15 @@
+ 		qrtr_node_assign(node, le32_to_cpu(pkt->server.node));
+ 	}
+ 
++	if ((cb->type == QRTR_TYPE_NEW_SERVER ||
++	     cb->type == QRTR_TYPE_DEL_SERVER) &&
++	    size >= sizeof(struct qrtr_ctrl_pkt))
++		qrtr_wake_ctrl(cb->type, cb->src_node, data + hdrlen);
++	else if (cb->type == QRTR_TYPE_BYE)
++		qrtr_wake_ctrl(cb->type, cb->src_node, NULL);
++	else if (cb->type == QRTR_TYPE_DATA)
++		qrtr_wake_data(cb->src_node, cb->src_port);
++
+ 	if (cb->type == QRTR_TYPE_HELLO) {
+ 		/* Pairs with smp_load_acquire() in qrtr_hello_work() */
+ 		smp_store_release(&node->hello_rcvd, true);
+@@ -1422,6 +1539,11 @@
+ 	if (rc)
+ 		goto err_sock;
+ 
++	/* Without it texts and non-IMS calls just don't wake the system. */
++	qrtr_ws = wakeup_source_register(NULL, "qrtr");
++	if (!qrtr_ws)
++		pr_warn("qrtr: no wakeup source: data won't wake the system\n");
++
+ 	return 0;
+ 
+ err_sock:
+@@ -1434,6 +1556,7 @@
+ 
+ static void __exit qrtr_proto_fini(void)
+ {
++	wakeup_source_unregister(qrtr_ws);
+ 	qrtr_ns_remove();
+ 	sock_unregister(qrtr_family.family);
+ 	proto_unregister(&qrtr_proto);

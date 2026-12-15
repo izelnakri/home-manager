@@ -44,4 +44,4 @@ main() {
     fi
 }
 
-main
+main | compact_if_narrow

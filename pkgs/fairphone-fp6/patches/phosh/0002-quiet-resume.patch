@@ -1,0 +1,31 @@
+From: Izel Nakri <noreply@example.invalid>
+Date: Tue, 15 Dec 2026 02:30:00 +0300
+Subject: [PATCH] screen-saver-manager: Leave the screen off on a quiet resume
+
+Every resume signals WakeUpScreen, so a phone woken by a timer (to fetch
+texts, a keepalive) lights its screen, and gnome-settings-daemon keeps it
+on for 15 s. When the file named by PHOSH_QUIET_RESUME_FILE exists (the
+system marks a timer's wake), don't. Notifications still wake the screen
+through the screensaver.wakeup-screen action.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+--- a/src/screen-saver-manager.c
++++ b/src/screen-saver-manager.c
+@@ -557,8 +557,15 @@
+     phosh_lockscreen_manager_set_locked (self->lockscreen_manager, TRUE);
+   } else {
+     PhoshIdleManager *idle_manager;
++    const char *quiet = g_getenv ("PHOSH_QUIET_RESUME_FILE");
+ 
+-    phosh_screen_saver_manager_wakeup_screen (self);
++    /* A resume the system marked as one the user didn't make (a timer's: the file exists
++     * while it's handled) leaves the screen as it was. A notification that comes in meanwhile
++     * still wakes it (screensaver.wakeup-screen). */
++    if (quiet == NULL || !g_file_test (quiet, G_FILE_TEST_EXISTS))
++      phosh_screen_saver_manager_wakeup_screen (self);
++    else
++      g_debug ("Quiet resume (%s): not waking the screen", quiet);
+ 
+     idle_manager = phosh_idle_manager_get_default ();
+     phosh_idle_manager_reset_timers (idle_manager);

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# What this user may do here: root/sudo, groups, devices, namespaces, limits
+
+#  sd diag access
+. "$(dirname "$0")/.lib.sh"
+section access
+kv user "$(id -un) (uid $(id -u)), groups: $(id -Gn | tr ' ' ',')"
+kv sudo "$(sudo -n true 2>/dev/null && echo 'yes, no password' || { have sudo && echo 'with password' || echo no; })"
+for dev in /dev/kvm /dev/dri/card0 /dev/fb0 /dev/fb1 /dev/uinput /dev/uhid /dev/video0 /dev/snd/controlC0 /dev/net/tun; do
+  [ -e "$dev" ] && kv "$dev" "$([ -r "$dev" ] && echo r)$([ -w "$dev" ] && echo w) $(stat -c '%U:%G %a' $dev)"
+done
+kv "user namespaces" "$(unshare -U true 2>/dev/null && echo yes || echo no)"
+kv "cgroup limits" "$(cat /sys/fs/cgroup/user.slice/memory.max 2>/dev/null || echo none) mem, $(ulimit -n) files"
+kv "nix daemon" "$(nix store ping 2>/dev/null >/dev/null && echo reachable || echo '?')"

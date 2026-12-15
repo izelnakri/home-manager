@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# CPU model, cores, frequencies, temperature, load, throttling, KVM
+
+#  sd diag cpu
+. "$(dirname "$0")/.lib.sh"
+section cpu
+kv arch "$(uname -m)"
+kv cores "$(nproc 2>/dev/null) online / $(nproc --all 2>/dev/null) total"
+model=$(grep -m1 -E 'model name|Model|Hardware' /proc/cpuinfo | cut -d: -f2- | sed 's/^ //')
+[ -z "$model" ] && have lscpu && model=$(lscpu | sed -n 's/^Model name: *//p' | head -1)
+kv model "$model"
+f=/sys/devices/system/cpu/cpu0/cpufreq
+[ -d $f ] && kv "freq (cur/min/max)" "$(( $(cat $f/scaling_cur_freq)/1000 ))/$(( $(cat $f/scaling_min_freq)/1000 ))/$(( $(cat $f/scaling_max_freq)/1000 )) MHz ($(cat $f/scaling_governor))"
+# One line per sensor type, the hottest of its zones.
+for z in /sys/class/thermal/thermal_zone*/; do [ -r "$z/temp" ] && echo "$(cat $z/type) $(cat $z/temp)"; done |
+  awk '$2 > max[$1] { max[$1] = $2 } END { for (t in max) printf "  %-22s %d °C\n", "temp " t, max[t] / 1000 }' | sort
+kv load "$(cut -d' ' -f1-3 /proc/loadavg)"
+for h in /sys/class/hwmon/hwmon*; do
+  [ "$(cat $h/name 2>/dev/null)" = rpi_volt ] && kv "undervoltage (now)" "$([ "$(cat $h/in0_lcrit_alarm)" = 1 ] && echo YES || echo no)"
+done
+kv kvm "$([ -e /dev/kvm ] && { [ -r /dev/kvm ] && echo 'yes, usable' || echo 'present, no access'; } || echo no)"
+flags=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo | cut -d: -f2- | wc -w)
+kv "cpu feature flags" "$flags"

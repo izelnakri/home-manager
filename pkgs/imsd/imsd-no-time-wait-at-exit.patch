@@ -1,0 +1,78 @@
+From 79692c8989a9777a6a7a15a7bfa17c6c3d5e56dc Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Mon, 14 Dec 2026 10:05:46 +0300
+Subject: [PATCH] imsd: no TIME_WAIT on the SIP flow at exit, so a restart
+ resumes at once
+
+At exit the engine closed its TCP flow to the P-CSCF with close(): our
+end then sat in TIME_WAIT for 60 s. The next start resumes the
+registration over the kept SAs, from the same protected client port to
+the same P-CSCF, and its connect() was refused with EADDRNOTAVAIL until
+the kernel let go of the old 4-tuple: six retries 10 s apart, the phone
+unreachable for 64 s after every `systemctl restart imsd` with the ims
+PDN up.
+
+Now the flow drains what was sent (a BYE for a call released at exit,
+up to 1 s, by SIOCOUTQ) and is closed with SO_LINGER 0, as Abort()
+already does for a dead flow: no TIME_WAIT, and the next start connects
+on its first try.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ implementations/main.cpp | 22 +++++++++++++++++++++-
+ 1 file changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/implementations/main.cpp b/implementations/main.cpp
+index 72543b5..6e0cbce 100644
+--- a/implementations/main.cpp
++++ b/implementations/main.cpp
+@@ -42,10 +42,12 @@ its subscriber set on the main thread too.
+ #include <pthread.h>
+ #include <pwd.h>
+ #include <signal.h>
++#include <sys/ioctl.h>
+ #include <sys/socket.h>
+ #include <sys/stat.h>
+ #include <sys/timerfd.h>
+ #include <sys/wait.h>
++#include <linux/sockios.h>
+ #include <time.h>
+ #include <unistd.h>
+ 
+@@ -698,6 +700,24 @@ public:
+         if (fd_ >= 0) { linger l{1, 0}; setsockopt(fd_, SOL_SOCKET, SO_LINGER, &l, sizeof l); }
+         Close();
+     }
++    // The daemon's exit: what was sent goes out and is acknowledged first (up
++    // to `secs`: a BYE for the call being released), then Abort(). A plain
++    // Close() left our end in TIME_WAIT for 60 s, and the next start, which
++    // resumes the registration from the same protected port to the same
++    // P-CSCF, was refused its connect (EADDRNOTAVAIL) all that time: 64 s
++    // unreachable after every restart (dev phone 2026-12-14).
++    void CloseForExit(double secs) {
++        if (fd_ >= 0 && transport_ == Transport::Tcp) {
++            for (int i = 0; i < static_cast<int>(secs * 50); i++) {
++                int queued = 0;
++                if (ioctl(fd_, SIOCOUTQ, &queued) != 0 || queued <= 0) break;
++                usleep(20000);
++            }
++            Abort();
++            return;
++        }
++        Close();
++    }
+ private:
+     // One read of the socket once poll(2) has named it: `m` is the message a
+     // datagram held (UDP); on TCP the bytes go to the frame buffer. False
+@@ -1893,7 +1913,7 @@ public:
+         }
+         // shutdown: release an active call, keep the SA/registration for resume
+         if (call_) { Execute(call_->OnHangup()); MaybeDropCall(); }
+-        sip_.Close();
++        sip_.CloseForExit(1.0);
+         Log("engine stopped (SA left up for resume)");
+     }
+ 
+-- 
+2.56.1
+

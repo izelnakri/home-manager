@@ -30,12 +30,19 @@ hl.config({
 	},
 
 	input = {
+		-- Keys: repeat after 200 ms held (a normal press is ~100 ms, so never doubled), then 50/s.
 		repeat_delay = 200,
+		repeat_rate = 50,
+		-- Mouse: the fastest (-1.0..1.0), every device.
 		sensitivity = 1.0,
 		natural_scroll = true,
+		-- Wheel: 1.5x the lines per notch (round 11: scrolling felt slow), in every app.
+		scroll_factor = 1.5,
 
 		touchpad = {
 			natural_scroll = true,
+			-- Two-finger scroll: 2x (a touchpad sends many small steps; 1.0 crawled).
+			scroll_factor = 2.0,
 		},
 	},
 

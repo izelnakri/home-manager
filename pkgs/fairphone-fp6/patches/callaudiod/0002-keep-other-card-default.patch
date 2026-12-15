@@ -1,0 +1,151 @@
+From 29d9e765faf7c222a2c330854e6f1bb7a13438cc Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Mon, 14 Dec 2026 02:20:13 +0300
+Subject: [PATCH] pulse: don't take the default from another card's device
+
+callaudiod makes its card's sink and source the defaults whenever they
+appear, a profile switch included. When the user picked a headset (a
+Bluetooth or USB card) as the default, a call then went to the phone's
+own earpiece and microphone instead, the headset left silent.
+
+Make the card's devices the default only when the current default is
+unset, gone, or the card's own; a device of another card stays.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cad-pulse.c | 105 +++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 99 insertions(+), 6 deletions(-)
+
+diff --git a/src/cad-pulse.c b/src/cad-pulse.c
+index 2b4ea74..808d764 100644
+--- a/src/cad-pulse.c
++++ b/src/cad-pulse.c
+@@ -178,6 +178,103 @@ static void process_new_source(CadPulse *self, const pa_source_info *info)
+     g_debug("SOURCE: idx=%u name='%s'", info->index, info->name);
+ }
+ 
++/*
++ * Make this card's sink (or source) the default, unless the default is a
++ * device of another card the user chose (a headset): taking it away would
++ * send a call's audio back to the phone's own speaker and microphone.
++ */
++typedef struct {
++    CadPulse *pulse;
++    gboolean sink;
++    gchar *name;
++} CadDefaultOperation;
++
++static void default_operation_free(CadDefaultOperation *op)
++{
++    g_free(op->name);
++    g_free(op);
++}
++
++static void set_default_if_ours(CadDefaultOperation *op, uint32_t card)
++{
++    pa_operation *o = NULL;
++
++    if (card != PA_INVALID_INDEX && card != (uint32_t)op->pulse->card_id) {
++        g_debug("default %s is another card's, keeping it", op->sink ? "sink" : "source");
++        return;
++    }
++    if (op->sink)
++        o = pa_context_set_default_sink(op->pulse->ctx, op->name, NULL, NULL);
++    else
++        o = pa_context_set_default_source(op->pulse->ctx, op->name, NULL, NULL);
++    if (o)
++        pa_operation_unref(o);
++}
++
++static void default_sink_cb(pa_context *ctx, const pa_sink_info *info, int eol, void *data)
++{
++    CadDefaultOperation *op = data;
++
++    if (eol < 0) {           /* no such sink (the default is gone): take it */
++        set_default_if_ours(op, PA_INVALID_INDEX);
++        default_operation_free(op);
++    } else if (eol > 0) {
++        default_operation_free(op);
++    } else if (info) {
++        set_default_if_ours(op, info->card);
++    }
++}
++
++static void default_source_cb(pa_context *ctx, const pa_source_info *info, int eol, void *data)
++{
++    CadDefaultOperation *op = data;
++
++    if (eol < 0) {
++        set_default_if_ours(op, PA_INVALID_INDEX);
++        default_operation_free(op);
++    } else if (eol > 0) {
++        default_operation_free(op);
++    } else if (info) {
++        set_default_if_ours(op, info->card);
++    }
++}
++
++static void default_server_cb(pa_context *ctx, const pa_server_info *info, void *data)
++{
++    CadDefaultOperation *op = data;
++    const char *current = info ? (op->sink ? info->default_sink_name : info->default_source_name) : NULL;
++    pa_operation *o = NULL;
++
++    if (!current || !*current) {
++        set_default_if_ours(op, PA_INVALID_INDEX);
++        default_operation_free(op);
++        return;
++    }
++    if (op->sink)
++        o = pa_context_get_sink_info_by_name(ctx, current, default_sink_cb, op);
++    else
++        o = pa_context_get_source_info_by_name(ctx, current, default_source_cb, op);
++    if (o)
++        pa_operation_unref(o);
++    else
++        default_operation_free(op);
++}
++
++static void set_default_unless_other_card(CadPulse *self, gboolean sink, const char *name)
++{
++    CadDefaultOperation *op = g_new0(CadDefaultOperation, 1);
++    pa_operation *o;
++
++    op->pulse = self;
++    op->sink = sink;
++    op->name = g_strdup(name);
++    o = pa_context_get_server_info(self->ctx, default_server_cb, op);
++    if (o)
++        pa_operation_unref(o);
++    else
++        default_operation_free(op);
++}
++
+ static void init_source_info(pa_context *ctx, const pa_source_info *info, int eol, void *data)
+ {
+     CadPulse *self = data;
+@@ -196,9 +293,7 @@ static void init_source_info(pa_context *ctx, const pa_source_info *info, int eo
+     if (self->source_id < 0 || self->source_id != info->index)
+         return;
+ 
+-    op = pa_context_set_default_source(ctx, info->name, NULL, NULL);
+-    if (op)
+-        pa_operation_unref(op);
++    set_default_unless_other_card(self, FALSE, info->name);
+ 
+     if (self->mic_state == CALL_AUDIO_MIC_UNKNOWN) {
+         if (info->mute)
+@@ -374,9 +469,7 @@ static void init_sink_info(pa_context *ctx, const pa_sink_info *info, int eol, v
+     if (self->sink_id < 0 || self->sink_id != info->index)
+         return;
+ 
+-    op = pa_context_set_default_sink(ctx, info->name, NULL, NULL);
+-    if (op)
+-        pa_operation_unref(op);
++    set_default_unless_other_card(self, TRUE, info->name);
+ 
+     if (self->speaker_state == CALL_AUDIO_SPEAKER_UNKNOWN) {
+         self->speaker_state = CALL_AUDIO_SPEAKER_OFF;
+-- 
+2.56.1
+
