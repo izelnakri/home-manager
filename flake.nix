@@ -191,6 +191,18 @@
       #   sos-menu          the boot menu alone in a terminal: every key, a tap, search, the count (seconds, no VM)
       #   sos-keypad        the touch password keypad alone in a terminal: keys, taps, layers, bounce, show (seconds)
       #   fp6-boot          the Fairphone 6's boot image and its flash guard, on stand-ins (no phone, no VM)
+      #   fp6-imei          the IMEIs from traceability into the modem: parsing and NV 550 encoding (seconds, no VM)
+      #   fp6-timezone      the time zone from the network's country (Spain -> Europe/Madrid), offline: seconds
+      #   fp6-modem-guard   ModemManager restarted when it loses a running modem (once per backoff): seconds
+      #   fp6-quiet-wake    sleeping like a phone: which wakes are quiet, back to sleep or not, the call guard: seconds
+      #   (fp6-sms-receive, not yet wired: texts from abroad, Unicode, two-part, a company sender,
+      #    through the real ModemManager, only the modem emulated on a USB gadget: free)
+      #   fp6-calls-survive-suspend  the config that keeps calls up in suspend (MM, NM patch, sleep hook): evaluation only
+      #   fp6-carrier       the carrier profile from the firmware's own lists (the SIM's network -> its MCFG, else ROW): seconds
+      #   fp6-voice         calls through imsd: imsd-ofonod on D-Bus for GNOME Calls, the bring-up, firewall (VM, real programs)
+      #   fp6-data-usage    mobile data per billing cycle: the warning, the limit (data off), resume, new cycles: seconds
+      #   fp6-call-audio    a call's audio measured: clipping, echo, double talk, gain (real PipeWire, WebRTC, imsd-media, AMR-WB): ~2 min
+      #   fp6-call-wake     the screen on for every incoming call (Calls', the modem's own line + a notification): seconds
       #   fp6-firmware      the Fairphone 6+ firmware is where its kernel asks for it (device tree, GPU driver): seconds
       #   pi4-host          the real host config (what `nixos-rebuild switch --flake .#izels-pi4`
       #                     deploys) in a VM, only the Pi platform swapped: run it before switching
@@ -216,6 +228,19 @@
         sos-bt-keepalive = import ./tests/sos-bt-keepalive.nix { inherit pkgs; };
         sos-headset = import ./tests/sos-headset.nix { inherit pkgs; };
         fp6-boot = import ./tests/fp6-boot.nix { inherit pkgs; };
+        fp6-imei = import ./tests/fp6-imei.nix { inherit pkgs; };
+        fp6-carrier = import ./tests/fp6-carrier.nix { inherit pkgs; };
+        fp6-timezone = import ./tests/fp6-timezone.nix { inherit pkgs; };
+        fp6-modem-guard = import ./tests/fp6-modem-guard.nix { inherit pkgs; };
+        fp6-quiet-wake = import ./tests/fp6-quiet-wake.nix { inherit pkgs; };
+        # Not yet a check: on the Pi 4 its VM takes 4-8 min to boot and udev runs no rules on the
+        # gadget's ttyACM0 there (no ID_MM_CANDIDATE: ModemManager skips it). To finish on an x86
+        # host with KVM. (2026-12-14, nine runs.)
+        # fp6-sms-receive = import ./tests/fp6-sms-receive.nix { inherit pkgs; };
+        fp6-voice = import ./tests/fp6-voice.nix { inherit pkgs overlay-unstable; };
+        fp6-data-usage = import ./tests/fp6-data-usage.nix { inherit pkgs; };
+        fp6-call-audio = import ./tests/fp6-call-audio.nix { inherit pkgs overlay-unstable; };
+        fp6-call-wake = import ./tests/fp6-call-wake.nix { inherit pkgs; };
         sos-menu = import ./tests/sos-menu.nix { inherit pkgs; };
         sos-keypad = import ./tests/sos-keypad.nix { inherit pkgs; };
         pi4-host = import ./tests/pi4-host.nix { inherit pkgs inputs pi4Modules pi4FullModule overlay-unstable; };
@@ -332,6 +357,65 @@
         fp6-firmware = import ./tests/fp6-firmware.nix { pkgs = armPkgs; system = self.nixosConfigurations.fairphone-6-plus; };
         # The phone's storage scripts on virtual disks (formats, keys, copy, backups, sos-boot).
         fp6-storage = import ./tests/fp6-storage.nix { pkgs = armPkgs; };
+        # Every system the phone deploys keeps boot_a on the unlock system (round 14: the card's
+        # deploy wrote its own image there): the same unlock system, never its own image flashed.
+        fp6-boot-a = let
+          c = n: self.nixosConfigurations.${n}.config;
+          ok = n: !(c n).sos.fp6.flashOnRebuild && (c n).sos.fp6.unlock.system == self.nixosConfigurations.fairphone-6-plus-unlock.config.system.build.toplevel;
+          bad = builtins.filter (n: !ok n) [ "fairphone-6-plus" "fairphone-6-plus-sd" ];
+        in armPkgs.runCommand "fp6-boot-a" { } (if bad == [ ] then "touch $out"
+          else "echo 'these would write their own image to boot_a: ${toString bad}' >&2; exit 1");
+        # Calls survive a suspend (2026-12-14: a sleeping phone answered "busy"), the parts a
+        # config change could lose: ModemManager leaves the modem alone at suspend (it removed it,
+        # and aborted), NetworkManager disconnects only its own bearer (it took the IMS PDN down
+        # with mobile data), and the sleep hook keeps the CPU cluster wakeable by the modem. The
+        # check of the check: nixpkgs' NetworkManager, unpatched, must fail the patch test. On the
+        # phone itself: `sudo sos-fp6-check --suspend` (a real 30 s suspend).
+        fp6-calls-survive-suspend = let
+          c = self.nixosConfigurations.fairphone-6-plus.config;
+          lib = armPkgs.lib;
+          has = name: nm: builtins.any (p: lib.hasSuffix name (toString p)) (nm.patches or [ ]);
+          patched = nm: has "disconnect-only-own-bearer.patch" nm && has "keep-modems-up-across-suspend.patch" nm && has "apn-lookup-when-connected.patch" nm;
+          checks = {
+            "ModemManager --test-no-suspend-resume" = lib.hasInfix "--test-no-suspend-resume" (toString c.systemd.services.ModemManager.serviceConfig.ExecStart);
+            "NetworkManager disconnects only its own bearer and keeps the modem up at suspend" = patched c.networking.networkmanager.package;
+            "the sos-fp6-call-wake sleep hook" = c.environment.etc ? "systemd/system-sleep/sos-fp6-call-wake";
+            "check of the check: nixpkgs' NetworkManager is not patched" = !(patched armPkgs.networkmanager);
+          };
+          bad = builtins.attrNames (lib.filterAttrs (_: ok: !ok) checks);
+        in armPkgs.runCommand "fp6-calls-survive-suspend" { } (if bad == [ ] then "echo ok: ${lib.escapeShellArg (toString (builtins.attrNames checks))}; touch $out"
+          else "echo 'calls would not survive a suspend; missing: ${lib.concatStringsSep "; " bad}' >&2; exit 1");
+        # Monado's VITURE driver on aarch64 too (round 15: the phone and the Pi run it; it was
+        # x86-only): a virtual VITURE One on USB, the mock SDK, the builder opens it.
+        monado-viture = import ./pkgs/monado-viture/test.nix {
+          pkgs = armPkgs;
+          monado-viture = armPkgs.callPackage ./pkgs/monado-viture { withHeavyInputs = false; };
+        };
+        # Monado's compositor with a real OpenXR app, then Stardust XR's server (simulated headset,
+        # null compositor, lavapipe): what xr-stardust runs, minus the glasses.
+        xr-runtime = import ./tests/xr-runtime.nix { pkgs = armPkgs; };
+        # The screen-mode choice, each host's own script and budget, on recorded monitor lists (seconds).
+        # The Fairphone's Wi-Fi calibration packer, on linux-firmware's real WCN6750 board-2.bin: it
+        # reads every entry, appends the Fairphone's (a stand-in for its data: the real one is on the
+        # phone only), lists it back, and refuses a second one. Seconds.
+        ath11k-board-add = armPkgs.runCommand "ath11k-board-add-test" { nativeBuildInputs = [ armPkgs.python3 armPkgs.zstd ]; } ''
+          a=${./pkgs/fairphone-fp6/ath11k-board-add.py}
+          cp ${armPkgs.linux-firmware}/lib/firmware/ath11k/WCN6750/hw1.0/board-2.bin in.bin  # (compressed only in the system)
+          python3 -I $a list in.bin > before
+          grep -q "qmi-board-id=255" before && ! grep -q Fairphone before
+          head -c 60000 /dev/zero | tr '\\0' x > data
+          python3 -I $a add in.bin out.bin "bus=ahb,qmi-chip-id=1,qmi-board-id=255,variant=Fairphone_Gen_6" data
+          python3 -I $a list out.bin > after
+          [ "$(head -n -1 after)" = "$(cat before)" ]   # (everything before untouched)
+          tail -1 after | grep -q "^board	bus=ahb,qmi-chip-id=1,qmi-board-id=255,variant=Fairphone_Gen_6	60000	$(sha256sum data | cut -c1-12)$"
+          ! python3 -I $a add out.bin twice.bin "bus=ahb,qmi-chip-id=1,qmi-board-id=255,variant=Fairphone_Gen_6" data
+          touch $out
+        '';
+        sos-display-modes = import ./tests/sos-display-modes.nix {
+          pkgs = armPkgs;
+          pi = self.nixosConfigurations.izels-pi4.config.system.build.sos-display-modes;
+          phone = self.nixosConfigurations.fairphone-6-plus.config.system.build.sos-display-modes;
+        };
       };
       checks.x86_64-linux = pi4Checks (import nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; }) // {
         # NixOS VM: virtual VITURE One on USB -> Monado's VITURE builder opens it
@@ -410,7 +494,10 @@
         #  each with unl0kr's prompt in its initrd. Now the unlock system asks for both, and the
         #  phone's system installs it: round 13b.)
         fairphone-6-plus = fp6 [ { sos.fp6.storage.root = "ufs"; } fp6UnlockMain ];
-        fairphone-6-plus-sd = fp6 [ { sos.fp6.storage.root = "sd"; sos.fp6.unlock.role = "main"; } ];
+        # The card's too (round 14): without it, `make fp6-deploy` from the card wrote the card's own
+        # image to boot_a in place of the unlock system's (no menu, no unlocking over USB next start).
+        # (Was: fairphone-6-plus-sd = fp6 [ { sos.fp6.storage.root = "sd"; sos.fp6.unlock.role = "main"; } ];)
+        fairphone-6-plus-sd = fp6 [ { sos.fp6.storage.root = "sd"; } fp6UnlockMain ];
         fairphone-6-plus-unlock = fp6Unlock;
         fairphone-6-plus-image = fp6 [ ./hosts/fairphone-6-plus/image.nix ];
         # (Was: fairphone-6-plus = nixpkgs.lib.nixosSystem { ...configuration.nix }: the image.)
