@@ -75,10 +75,11 @@
         timeout 5 bluetoothctl power off >/dev/null 2>&1 && touch $mark && logger -t sos-fp6-sleep "Bluetooth off for the sleep (nothing connected)"
         ;;
       post)
-        # On a few seconds after the wake (sos-fp6-bt-back), unless it's a quiet wake
-        # (a timer: modules/fairphone/sleep.nix).
+        # On after the wake (sos-fp6-bt-back), unless it's a quiet wake (a timer:
+        # modules/fairphone/sleep.nix; bt-back waits for the wake's kind).
         [ -e $mark ] || exit 0
-        systemd-run --no-block --collect --on-active=4 systemctl start --no-block sos-fp6-bt-back.service >/dev/null 2>&1
+        # Was: systemd-run --no-block --collect --on-active=4 systemctl start --no-block sos-fp6-bt-back.service
+        systemctl start --no-block sos-fp6-bt-back.service >/dev/null 2>&1
         ;;
     esac
     exit 0
@@ -88,7 +89,9 @@
     serviceConfig.Type = "oneshot";
     path = with pkgs; [ coreutils gnugrep util-linux bluez ];
     script = ''
-      [ -e /run/sos-fp6-quiet-wake ] && { echo "a quiet wake: Bluetooth stays off"; exit 0; }
+      # (Was: [ -e /run/sos-fp6-quiet-wake ] && ..., 4 s after the wake)
+      for _ in $(seq 50); do [ -e /run/sos-fp6-wake.decided ] && break; sleep 0.2; done
+      [ "$(cat /run/sos-fp6-wake.decided 2>/dev/null)" = quiet ] && { echo "a quiet wake: Bluetooth stays off"; exit 0; }
       [ -e /run/sos-fp6-bt-off ] || exit 0
       rm -f /run/sos-fp6-bt-off
       timeout 10 bluetoothctl power on >/dev/null 2>&1

@@ -351,9 +351,10 @@ in
             log "mobile data paused for the sleep ($dev; the IMS PDN stays)"
           fi
         elif [ -s $mark ]; then
-          # Data back a few seconds after the wake (sos-fp6-data-back), unless the wake is a quiet
-          # one (a timer: sos-fp6-quiet-wake, modules/fairphone/sleep.nix, decides).
-          systemd-run --no-block --collect --on-active=4 systemctl start --no-block sos-fp6-data-back.service >/dev/null 2>&1
+          # Data back after the wake (sos-fp6-data-back), unless the wake is a quiet one (a timer:
+          # sos-fp6-wake-reason decides, modules/fairphone/sleep.nix; data-back waits for it).
+          # Was: systemd-run --no-block --collect --on-active=4 systemctl start --no-block sos-fp6-data-back.service
+          systemctl start --no-block sos-fp6-data-back.service >/dev/null 2>&1
           log "mobile data back after the sleep, unless it's a quiet wake ($(cat $mark))"
         fi
         exit 0
@@ -365,7 +366,10 @@ in
         description = "Mobile data back after a sleep";
         serviceConfig.Type = "oneshot";
         script = ''
-          [ -e /run/sos-fp6-quiet-wake ] && { echo "a quiet wake: mobile data stays paused"; exit 0; }
+          # The wake's kind (sos-fp6-wake-reason writes it at every resume; at most 10 s, then back).
+          # Was: [ -e /run/sos-fp6-quiet-wake ] && ... (looked 4 s after the wake)
+          for _ in $(seq 50); do [ -e /run/sos-fp6-wake.decided ] && break; sleep 0.2; done
+          [ "$(cat /run/sos-fp6-wake.decided 2>/dev/null)" = quiet ] && { echo "a quiet wake: mobile data stays paused"; exit 0; }
           [ -s /run/sos-fp6-data-paused ] || exit 0
           set -- "$(cat /run/sos-fp6-data-paused)"; rm -f /run/sos-fp6-data-paused
             export PATH=${lib.makeBinPath (with pkgs; [ coreutils gnugrep gnused gawk util-linux ])}

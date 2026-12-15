@@ -58,6 +58,8 @@ pkgs.runCommand "fp6-quiet-wake-test" {
     bash $H pre; bump "$@"; bash $H post
     if [ -e run/sos-fp6-quiet-wake ]; then got=1; else got=0; fi
     [ "$got" = "$want" ] || fail "wake $name: quiet $got, wanted $want"
+    k=$([ "$want" = 1 ] && echo quiet || echo user)
+    [ "$(cat run/sos-fp6-wake.decided 2>/dev/null)" = "$k" ] || fail "wake $name: decided '$(cat run/sos-fp6-wake.decided 2>/dev/null)', wanted $k"
     if [ "$want" = 1 ]; then
       grep -q "^start --no-block sos-fp6-quiet-wake.service" calls || fail "wake $name: the quiet-wake service not started"
       grep -q "a timer: quiet wake" log || fail "wake $name: log"
@@ -79,14 +81,15 @@ pkgs.runCommand "fp6-quiet-wake-test" {
   touch run/sos-fp6-quiet-wake.off
   wake "timer, measurement switch on" 0 c400000.spmi:pmic@0:rtc@6100 eventpoll
   rm run/sos-fp6-quiet-wake.off
-  touch run/sos-fp6-quiet-wake; bash $H pre
+  touch run/sos-fp6-quiet-wake run/sos-fp6-wake.decided; bash $H pre
   [ ! -e run/sos-fp6-quiet-wake ] || fail "pre: a quiet mark left over"
+  [ ! -e run/sos-fp6-wake.decided ] || fail "pre: the last wake's kind left over"
   echo "ok: pre clears a quiet mark left over"
 
   # ---- sos-fp6-quiet-wake --------------------------------------------------------------------
   Q=${../modules/fairphone/fp6-quiet-wake.sh}
   mkdir -p ps/battery ps/usb snd/card0/pcm0p/sub0
-  export SOS_POWER_SUPPLY=$T/ps SOS_ASOUND=$T/snd SOS_SETTLE=0 SOS_SOUND=0 SOS_SMS_TRIES=20
+  export SOS_POWER_SUPPLY=$T/ps SOS_ASOUND=$T/snd SOS_SETTLE=0 SOS_SOUND=3 SOS_SMS_TRIES=20
   cat > bin/mmcli <<'EOF'
   #!/bin/sh
   echo "$*" >> "$T/mmcli"
@@ -113,23 +116,26 @@ pkgs.runCommand "fp6-quiet-wake-test" {
   delays='["sleep","NetworkManager","x","delay",0,1],["handle-power-key","izel","x","block",1000,2],["handle-power-key:handle-suspend-key:handle-hibernate-key","izel","x","block",1000,3]'
   # after <name> <back to sleep: 1|0> [what the log must say]
   after() {
-    rm -f log calls mmcli; touch calls run/sos-fp6-quiet-wake
-    bash $Q
+    rm -f log calls mmcli; touch calls run/sos-fp6-quiet-wake; echo quiet > run/sos-fp6-wake.decided
+    s0=$(date +%s.%N); bash $Q; took=$(awk -v a="$(date +%s.%N)" -v b="$s0" 'BEGIN { print a - b }')
     [ ! -e run/sos-fp6-quiet-wake ] || fail "after $1: the quiet mark kept"
     s=$(grep -c "^suspend" calls || true); b=$(grep -c "sos-fp6-data-back.service sos-fp6-bt-back.service" calls || true)
     if [ "$2" = 1 ]; then
       [ "$s" = 1 ] && [ "$b" = 0 ] && grep -q "quiet wake: back to sleep" log || fail "after $1: wanted back to sleep (suspend $s, data back $b)"
+      [ "$(cat run/sos-fp6-wake.decided)" = quiet ] || fail "after $1: the wake's kind changed"
     else
       [ "$s" = 0 ] || [ -n "''${REFUSE:-}" ] || fail "after $1: suspended"
       [ "$b" = 1 ] && grep -q "staying awake" log || fail "after $1: wanted staying awake, data back (suspend $s, data back $b)"
+      [ "$(cat run/sos-fp6-wake.decided)" = awake ] || fail "after $1: data and Bluetooth would see '$(cat run/sos-fp6-wake.decided)', wanted awake"
     fi
     [ -z "''${3:-}" ] || grep -qF "$3" log || fail "after $1: the log lacks '$3'"
-    echo "ok: after $1 ($(cat log))"
+    echo "ok: after $1 ($(cat log); $took s)"
   }
   base() { SCREEN=3; INHIBITORS=$delays; echo 0 > ps/battery/online; echo 0 > ps/usb/online
            echo "state: SETUP" > snd/card0/pcm0p/sub0/status; rm -f run/sos-fp6-quiet-wake.as-on-battery kept; }
   export SCREEN INHIBITORS
   base; after "screen off, battery, silent" 1
+  awk -v t="$took" 'BEGIN { exit !(t < 3) }' || fail "no texts: took $took s (the 3 s text sound wait, with no text)"
   base; SCREEN=0; after "screen on" 0 "screen power: 0"
   base; NOSESSION=1 after "no session (screen unknown)" 0 "screen power: unknown"
   base; echo 1 > ps/usb/online; after "on the charger" 0 "charger: 1"
@@ -140,6 +146,7 @@ pkgs.runCommand "fp6-quiet-wake-test" {
   base; INHIBITORS='["sleep","phosh","x","delay",1000,4]'; after "delay inhibitors only" 1
   base; REFUSE="Action suspend already in progress" after "a suspend refused" 0 "suspend refused: Action suspend already in progress"
   base; echo 3 > kept; after "texts the modem kept" 1
+  awk -v t="$took" 'BEGIN { exit !(t >= 3) }' || fail "texts kept: took $took s, no wait for the text's sound"
   [ "$(grep -c messaging-list-sms mmcli)" -ge 4 ] || fail "texts kept: asked ModemManager $(grep -c . mmcli) times, wanted >= 4"
   echo "ok: texts kept: waited for ModemManager ($(grep -c . mmcli) looks)"
 

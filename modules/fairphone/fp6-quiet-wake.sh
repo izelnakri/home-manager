@@ -3,19 +3,24 @@
 # charger is in, sound plays, or something blocks sleep (named in the log). Otherwise mobile data
 # and Bluetooth come back. tests/fp6-quiet-wake.nix runs it with stand-ins for the peers.
 #   SOS_RUN (/run), SOS_POWER_SUPPLY (/sys/class/power_supply), SOS_ASOUND (/proc/asound),
-#   SOS_SETTLE (6 s), SOS_SOUND (2 s), SOS_SMS_TRIES (20): the tests' directories and timings.
+#   SOS_SETTLE (2 s), SOS_SOUND (2 s), SOS_SMS_TRIES (20): the tests' directories and timings.
 RUN=${SOS_RUN:-/run}
 PS=${SOS_POWER_SUPPLY:-/sys/class/power_supply}
 SND=${SOS_ASOUND:-/proc/asound}
 log() { logger -t sos-fp6-sleep "$*"; }
 
-sleep "${SOS_SETTLE:-6}" # (after mobile data's and Bluetooth's return, at 4 s, has seen the mark and passed)
+# (ModemManager takes the modem's news in after the resume. Was 6 s: mobile data's and Bluetooth's
+# return ran at 4 s and had to see the mark first; they wait for the wake's kind now.)
+# Was: sleep 6
+sleep "${SOS_SETTLE:-2}"
 # What the modem kept: ModemManager reads each text, Chats stores it and deletes it there.
+texts=0
 for _ in $(seq "${SOS_SMS_TRIES:-20}"); do
   timeout 5 mmcli -m any --messaging-list-sms 2>/dev/null | grep -q "(received)" || break
-  sleep 1
+  texts=1; sleep 1
 done
-sleep "${SOS_SOUND:-2}" # (a new text's sound)
+# (a new text's sound; only when one came. Was: always 2 s)
+[ "$texts" = 0 ] || sleep "${SOS_SOUND:-2}"
 sess=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$4 == "seat0" { print $2 " " $3; exit }')
 screen=""
 if [ -n "$sess" ]; then
@@ -48,4 +53,5 @@ if [ -n "$screen" ] && [ "$screen" != 0 ] && [ "$ac" = 0 ] && [ "$playing" = 0 ]
   fi
 fi
 log "quiet wake: staying awake (screen power: ${screen:-unknown}, charger: $ac, playing: $playing$refused)"
+echo awake > "$RUN/sos-fp6-wake.decided" # (so mobile data's and Bluetooth's return go ahead)
 systemctl start --no-block sos-fp6-data-back.service sos-fp6-bt-back.service

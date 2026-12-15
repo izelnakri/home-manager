@@ -1,7 +1,9 @@
 # sos-fp6-wake-reason: a sleep hook (modules/fairphone/sleep.nix). Which wakeup sources fired, from
 # the kernel's per-source counters (this kernel has no pm_wakeup_irq), logged at every wake. A
 # timer's wake (the RTC, and nothing but timer machinery with it) is quiet: $RUN/sos-fp6-quiet-wake,
-# and sos-fp6-quiet-wake.service does the rest. tests/fp6-quiet-wake.nix runs it on fake counters.
+# and sos-fp6-quiet-wake.service does the rest. Every wake's kind goes to $RUN/sos-fp6-wake.decided
+# (quiet | user): mobile data's and Bluetooth's return wait for it (not a fixed delay).
+# tests/fp6-quiet-wake.nix runs it on fake counters.
 #   $1: pre | post (systemd-sleep's)
 #   SOS_WAKEUP (/sys/class/wakeup), SOS_RUN (/run): the tests' directories.
 WAKEUP=${SOS_WAKEUP:-/sys/class/wakeup}
@@ -17,7 +19,7 @@ counts() {
 
 case "$1" in
   pre)
-    rm -f "$quiet"
+    rm -f "$quiet" "$RUN/sos-fp6-wake.decided"
     counts > "$RUN/sos-fp6-wake.counts"
     ;;
   post)
@@ -37,10 +39,11 @@ case "$1" in
     done < <(echo "$fired" | tr ',' '\n' | grep -v '^$')
     # (Off for sos-fp6-check --suspend's own measurement.)
     if [ "$timer" = 1 ] && [ "$other" = 0 ] && [ ! -e "$RUN/sos-fp6-quiet-wake.off" ]; then
-      touch "$quiet"
+      touch "$quiet"; echo quiet > "$RUN/sos-fp6-wake.decided"
       systemctl start --no-block sos-fp6-quiet-wake.service
       logger -t sos-fp6-sleep "woke by: $fired (a timer: quiet wake, the screen stays as it was)"
     else
+      echo user > "$RUN/sos-fp6-wake.decided"
       logger -t sos-fp6-sleep "woke by: ${fired:-nothing counted}"
     fi
     ;;

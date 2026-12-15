@@ -127,7 +127,7 @@ let
         # Was: (checked right after the alarm's wake, as if it were the user's)
         systemd-inhibit --what=sleep --who=sos-fp6-check --why="checking the return" --mode=block sleep 90 2>/dev/null &
         hold=$!
-        rm -f /run/sos-fp6-quiet-wake; screen set-property i 0 2>/dev/null || true
+        rm -f /run/sos-fp6-quiet-wake; echo user > /run/sos-fp6-wake.decided; screen set-property i 0 2>/dev/null || true
         systemctl start --no-block sos-fp6-data-back.service sos-fp6-bt-back.service
         for _ in $(seq 45); do nmcli -t -f TYPE,STATE device | grep -q "^gsm:connected" && bluetoothctl show 2>/dev/null | grep -q "Powered: yes" && break; sleep 1; done
         d=$(nmcli -t -f TYPE,STATE device | grep -c "^gsm:connected" || true); b=$(bluetoothctl show 2>/dev/null | grep -c "Powered: yes" || true)
