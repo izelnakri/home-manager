@@ -1,6 +1,10 @@
 { pkgs, config, lib, inputs, ... }:
 {
   imports = [
+    ../../modules/sos-tzupdate.nix # tzupdate: a zone two of three asks agree on (shared with the Fairphone)
+    ../../modules/sos-display.nix # each screen's mode: the sharpest ~60 Hz one within the Pi's budget (1440p)
+    ../../modules/wifi-country.nix # the Wi-Fi country of the time zone
+    ../../modules/claude-code-policy.nix # Claude Code may never read ~/.ssh, ~/.gnupg, ~/.password-store
     ../../modules/raspberry-pi/firmware.nix
     ../../modules/raspberry-pi/rootfs.nix # fileSystems."/": pi4.rootFs = "ext4" | "btrfs"
     ../../modules/raspberry-pi/encryption.nix # pi4.encryption: the whole disk LUKS2, its own unlock system
@@ -13,6 +17,8 @@
     ../../modules/raspberry-pi/bt-access.nix # sos.bluetooth.access: phone pairing, serial console, SSH over Bluetooth
     ../../modules/raspberry-pi/usb-access.nix # sos.usb.access: SSH + serial console over the USB-C cable
     ../../modules/raspberry-pi/phone-ssh.nix # sos.usb.phoneSsh: SSH from a phone on a plain USB cable (adb)
+    ../../modules/raspberry-pi/usb-phone-net.nix # internet both ways with the Fairphone on a USB-A port
+    ../../modules/sos-unlock-tailscale.nix # the unlock system on the tailnet too, as izels-pi4
     ../../modules/sos-route.nix # sos.route: peer names on their fastest link (`sos-route`)
     ../../modules/sos-share.nix # sos.share: keyboard + mouse and audio with the Omnibook (`sos-share`)
     ../../modules/printing.nix # sos.printing: any printer, by cable or wirelessly
@@ -28,6 +34,8 @@
     # (No CPU throttling module: the firmware already throttles from 80-85 °C under mainline too;
     # measured 1.1-1.2 GHz real at 84-85 °C while the kernel shows 1800 MHz. A kernel trip at 80 °C
     # would only lower the hot clock further. Faster builds when hot: a heatsink + fan.)
+    # ^ Wrong on 2026-12-12: past 90 °C anyway in a long build, a hardware-protection power-off.
+    ../../modules/raspberry-pi/thermal.nix # throttles the CPU from 80 °C (no heatsink here) (mainline only powers off at 90)
     ../../modules/raspberry-pi/passwords.nix # sos.password: the one password (login, sudo, root, disk, ...)
     ../../modules/raspberry-pi/mhs-screen.nix # pi4.screen: MHS SPI screen + sos-dashboard dashboard
     ../../modules/raspberry-pi/crash-log.nix # the kernel log kept through a reset (pstore): sos-crash-log
@@ -45,7 +53,13 @@
   ];
 
   nix.settings = {
-    experimental-features = lib.mkDefault [ "nix-command" "flakes" ]; # (26.11: a list; repl-flake: built in since Nix 2.19, now an unknown feature)
+    # (auto-allocate-uids, cgroups: NixOS tests in systemd-nspawn containers, as on the phone:
+    # sos-printing/share/sync ask for "uid-range"; VM tests keep KVM.)
+    # Was: experimental-features = lib.mkDefault [ "nix-command" "flakes" ];
+    experimental-features = lib.mkDefault [ "nix-command" "flakes" "auto-allocate-uids" "cgroups" ]; # (26.11: a list; repl-flake: built in since Nix 2.19, now an unknown feature)
+    auto-allocate-uids = true;
+    use-cgroups = true;
+    system-features = [ "uid-range" ]; # (added to the defaults: nixos-test, benchmark, big-parallel, kvm)
     # One build at a time on all 4 cores: 4 compilers, what the memory cap below fits (GCC 16 on
     # Hyprland: 0.3-1.5 GB each). "auto" x 0 (all cores) allowed 16 and froze the Pi; 2 x 2 left
     # half the CPU idle on the big builds (Hyprland, the kernel, Sunshine) that take the time.
@@ -89,6 +103,12 @@
   systemd.services.nix-daemon.serviceConfig = {
     MemoryHigh = "65%"; # of RAM: ~5 GB on this 8 GB Pi, and right on any other machine
     MemoryMax = "72%"; # ~5.5 GB here (pi4-host's test VM alone has 4 GB)
+    # And the CPU: builds get what the desktop leaves. Throttled hot (thermal.nix) a build fills
+    # every core at a low clock; without these, typing in a terminal waited behind 4 compilers.
+    # (No core limit: at the same temperature 4 cores at a lower clock do more than 3 at a higher.)
+    CPUWeight = 20; # of 100 (the default): the session and SSH come first
+    IOWeight = 20;
+    Nice = 10;
   };
   # And if the Pi hangs anyway (a kernel lockup, a stuck driver): the hardware watchdog reboots it
   # after a minute without systemd's heartbeat, instead of waiting for a power cycle.
@@ -431,35 +451,7 @@
       if [ "$2" = up ]; then ${pkgs.systemd}/bin/systemctl start --no-block tzupdate.service; fi
     '';
   } ];
-  # The Wi-Fi rules (channels, power; a 5 GHz hotspot needs them) of the country of that time
-  # zone (the system's zone.tab: Europe/Istanbul is TR): at boot, and whenever the zone changes.
-  systemd.services.wifi-country = {
-    description = "Wi-Fi country of the time zone";
-    wantedBy = [ "multi-user.target" ];
-    before = [ "NetworkManager.service" ]; # the hotspot starts under the right rules
-    path = with pkgs; [ iw kmod gawk coreutils ];
-    serviceConfig.Type = "oneshot";
-    script = ''
-      # (A fresh system has no zone yet: no /etc/localtime.)
-      zone=$(readlink /etc/localtime || true); zone=''${zone#*zoneinfo/}
-      cc=""
-      [ -z "$zone" ] || cc=$(awk -v z="$zone" '!/^#/ && $3 == z { print $1; exit }' /etc/zoneinfo/zone.tab)
-      if [ -z "$cc" ]; then echo "no country for time zone \"$zone\" (none yet, or UTC): keeping the Wi-Fi rules"; exit 0; fi
-      modprobe cfg80211
-      # Only a real change: this runs on every change in /etc (below), and setting the country
-      # makes the Wi-Fi recheck its channels.
-      now=$(iw reg get | awk '/^global/ { g = 1; next } g && /^country/ { print substr($2, 1, 2); exit }')
-      if [ "$now" = "$cc" ]; then exit 0; fi
-      iw reg set "$cc" && echo "Wi-Fi country: $cc"
-    '';
-  };
-  # /etc, not /etc/localtime: that is a symlink, and the watch follows it to the zone file, which
-  # a new zone never touches (timedatectl replaces the link; only the first zone was seen).
-  systemd.paths.wifi-country = {
-    wantedBy = [ "multi-user.target" ];
-    pathConfig.PathChanged = "/etc";
-    # pathConfig.PathChanged = "/etc/localtime";
-  };
+  # The Wi-Fi country of the time zone: modules/wifi-country.nix (shared with the Fairphone).
   i18n.defaultLocale = "en_US.UTF-8";
 
   users.users.izelnakri = {
@@ -562,6 +554,12 @@
   sos.bluetooth.access.enable = true;
   # A laptop on the USB-C cable: `mosh izels-pi4` (10.45.0.1), or `screen /dev/ttyACM0` → login.
   sos.usb.access.enable = true;
+  # The unlock system on the tailnet as izels-pi4 itself (this system's Tailscale identity, copied to it).
+  sos.unlockTailscale = {
+    enable = true;
+    isUnlock = config.pi4.encryption.role == "unlock";
+    partition = "/dev/disk/by-partlabel/${config.pi4.diskLabels.unlock}";
+  };
   # A phone on a plain USB cable into a USB-A port (USB debugging on): in Termux,
   # `ssh -p 2222 izelnakri@localhost` (the unlock system: `unlock@localhost`). phone-ssh.nix.
   sos.usb.phoneSsh.enable = true;
@@ -572,6 +570,15 @@
     { route = "hotspot"; lease = "/run/sos-netd/leases /var/lib/NetworkManager/dnsmasq-*.leases"; }
     { route = "bluetooth"; lease = "/run/bt-pan/leases"; }
     { route = "wifi"; mdns = "omnibook.local"; }
+  ];
+  # `izels-fp6-plus` from the Pi on its fastest link: its USB cable (the phone's own network, it
+  # gives no DNS), the Pi's hotspot and Bluetooth by lease, mDNS on a shared Wi-Fi, else
+  # Tailscale. So `ssh -p 2222 unlock@izels-fp6-plus` works however they're connected (round 15).
+  sos.route.peers.izels-fp6-plus = [
+    { route = "usb"; tier = 1; address = "172.16.42.1"; }
+    { route = "hotspot"; lease = "/run/sos-netd/leases /var/lib/NetworkManager/dnsmasq-*.leases"; }
+    { route = "bluetooth"; lease = "/run/bt-pan/leases"; }
+    { route = "wifi"; mdns = "izels-fp6-plus.local"; }
   ];
   # Keyboard + mouse both ways, and audio (`sos-share`; pair once: `sos-share pair omnibook`).
   # Its screen is to the left of this one: the pointer crosses over the left edge.

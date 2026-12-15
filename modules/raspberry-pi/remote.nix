@@ -72,7 +72,7 @@ let
       band=$(nmcli -g 802-11-wireless.band connection show "$con")
       width=$(nmcli -g 802-11-wireless.channel-width connection show "$con")
       echo "hotspot on: Wi-Fi \"$ssid\", password $(psk), $([ "$band" = a ] && echo 5 GHz || echo 2.4 GHz)$([ "$width" = 0 ] || echo ", $width MHz")"
-      echo "the Pi there: izels-pi4 = $ip   (ssh / mosh izels-pi4)"
+      echo "the ${config.networking.hostName} there: $ip   (ssh / mosh ${config.networking.hostName})"
       echo "devices on it:"; clients | grep . || echo "  (none yet)"
     }
     up() {
@@ -103,7 +103,7 @@ let
         # in the background (detached, so the drop doesn't stop it halfway).
         if [ -n "''${SSH_CONNECTION:-}" ] && ip route get "$(cut -d' ' -f1 <<<"$SSH_CONNECTION")" 2>/dev/null | grep -q " dev $ifc "; then
           echo "This SSH session runs over Wi-Fi: it ends now. Join Wi-Fi \"$ssid\" (password: $(psk))"
-          echo "and reconnect with: mosh izels-pi4   (or the Bluetooth serial console: sos-hotspot)"
+          echo "and reconnect with: mosh ${config.networking.hostName}   (or the Bluetooth serial console: sos-hotspot)"
           setsid -f "$0" _up >/dev/null 2>&1 </dev/null
           exit 0
         fi
@@ -151,7 +151,7 @@ let
   btAddress = config.sos.bluetooth.access.network.address or "10.44.0.1";
   usbAddress = config.sos.usb.access.address or "10.45.0.1";
   # trustedNets = [ "100.64.0.0/10" "fd7a:115c:a1e0::/48" (net24 ip) (net24 btAddress) "127.0.0.0/8" "::1" ];
-  trustedNets = [ "100.64.0.0/10" "fd7a:115c:a1e0::/48" (net24 ip) (net24 btAddress) (net24 usbAddress) "127.0.0.0/8" "::1" ];
+  trustedNets = [ "100.64.0.0/10" "fd7a:115c:a1e0::/48" (net24 ip) (net24 btAddress) (net24 usbAddress) "127.0.0.0/8" "::1" ] ++ cfg.trustedExtra;
 
   # `sos-access`: every way into this Pi right now, with addresses and states (and the hotspot's
   # QR code with `sos-access qr`). The human-facing overview; sos-links shows who's connected.
@@ -263,8 +263,10 @@ in
   options.sos.hotspot = {
     ssid = lib.mkOption {
       type = lib.types.str;
-      default = "izels-pi4";
-      description = "Name of the Pi's own Wi-Fi network (sos-hotspot).";
+      # The machine's name (izels-pi4, izels-fp6-plus). Was: "izels-pi4".
+      default = config.networking.hostName;
+      defaultText = lib.literalExpression "config.networking.hostName";
+      description = "Name of the machine's own Wi-Fi network (sos-hotspot).";
     };
     password = lib.mkOption {
       type = lib.types.strMatching ".{8,63}"; # what WPA2 allows
@@ -280,6 +282,11 @@ in
         The Pi's address on its hotspot, and the hotspot's subnet. Not NetworkManager's default
         10.42.0.0/24, which other NetworkManager hotspots (a laptop's) use too.
       '';
+    };
+    trustedExtra = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "More of your own networks where SSH takes the password too (the Fairphone's USB cable: 172.16.42.0/24).";
     };
     fallbackAfter = lib.mkOption {
       type = lib.types.ints.positive;
@@ -300,10 +307,7 @@ in
   };
 
   config = {
-    assertions = [ {
-      assertion = !config.networking.nftables.enable;
-      message = "remote.nix's hotspot firewall rule is written for the iptables firewall";
-    } ];
+    # (Was: an assertion that the firewall is iptables'. The Fairphone's is nftables: its rules below.)
 
     environment.systemPackages = [ sos-hotspot sos-tether sos-links sos-access mosh-server (pkgs.callPackage ./sos-uplink.nix { }) ];
 
@@ -384,7 +388,11 @@ in
     # `mosh izels-pi4` on the hotspot too (sos-netd's, alongside Wi-Fi, passes --address itself).
     environment.etc."NetworkManager/dnsmasq-shared.d/sos-name.conf".text =
       "address=/${config.networking.hostName}/${ip}\n";
-    networking.firewall.extraCommands = ''
+    networking.firewall.extraInputRules = lib.mkIf config.networking.nftables.enable ''
+      iifname { "wl*", "uap0" } udp dport 67 accept
+      iifname { "wl*", "uap0" } ip saddr ${cfg.address} ip daddr ${ip} meta l4proto { tcp, udp } th dport 53 accept
+    '';
+    networking.firewall.extraCommands = lib.mkIf (!config.networking.nftables.enable) ''
       for i in wl+ uap0; do
         iptables -I nixos-fw -i "$i" -p udp --dport 67 -j nixos-fw-accept
         iptables -I nixos-fw -i "$i" -s ${cfg.address} -d ${ip} -p udp --dport 53 -j nixos-fw-accept

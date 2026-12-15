@@ -31,9 +31,18 @@ in
       default = [ "Touchscreen" "touchscreen" "ADS7846" ];
       description = "Input device names (or parts of them) xremap never takes.";
     };
+    onlyWithKeyboard = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Run xremap only while a real keyboard (Bluetooth, USB) is connected. For a touch device:
+        xremap's own virtual keyboard counts as an attached keyboard to phoc, and Phosh's
+        on-screen keyboard (Stevia) then never shows (round 13b, the Fairphone's lock screen).
+      '';
+    };
   };
 
-  config = lib.mkIf cfg.enable {
+  config = lib.mkIf cfg.enable (lib.mkMerge [ {
     hardware.uinput.enable = true; # /dev/uinput for the uinput group (+ the module)
     users.users.${cfg.user}.extraGroups = [ "input" "uinput" ];
     systemd.user.services.xremap = {
@@ -48,5 +57,30 @@ in
         RestartSec = 2;
       };
     };
-  };
+  }
+  {
+    systemd.user.services.xremap.wantedBy = lib.mkIf cfg.onlyWithKeyboard (lib.mkForce [ ]);
+    # Starts xremap when a real keyboard is there and stops it when the last one goes (udev's
+    # events, no polling). "Real": udev's ID_INPUT_KEYBOARD, not xremap's own device.
+    systemd.user.services.sos-xremap-guard = lib.mkIf cfg.onlyWithKeyboard {
+      description = "xremap only while a keyboard is connected";
+      wantedBy = [ "default.target" ];
+      unitConfig.ConditionUser = cfg.user;
+      path = with pkgs; [ systemd gnugrep coreutils ];
+      script = ''
+        decide() {
+          for d in /dev/input/event*; do
+            p=$(udevadm info -q property "$d" 2>/dev/null) || continue
+            echo "$p" | grep -q '^ID_INPUT_KEYBOARD=1' || continue
+            echo "$p" | grep -qi '^NAME=.*xremap' && continue
+            systemctl --user start xremap.service; return
+          done
+          systemctl --user stop xremap.service
+        }
+        decide
+        udevadm monitor --udev --subsystem-match=input | while read -r _; do decide; done
+      '';
+      serviceConfig = { Restart = "always"; RestartSec = 3; };
+    };
+  } ]);
 }

@@ -89,12 +89,15 @@ let
                   # (Was: >/dev/null 2>&1, which hid round 13's failing adb: the journal shows why now.)
                   "$gn" install "$serial" 2>&1 | tail -n 3 || true
                 fi
-                if "$gn" start "$serial" >/dev/null 2>&1; then
+                # (-d: the Pi's relay DNS, below, not gnirehtet's 8.8.8.8, which has never heard of
+                # izels-pi4. Was: "$gn" start "$serial")
+                if "$gn" start "$serial" -d "''${RELAY_DNS:-${cfg.relayDns}}" >/dev/null 2>&1; then
                   online[$serial]=1
                   tell "$serial" "phone $serial: online through the Pi (allow the VPN on the phone the first time); ssh -p $phone_port <user>@localhost"
                 fi
               fi ;;
-            unauthorized) tell "$serial" "phone $serial: tap Allow on its \"Allow USB debugging?\"" ;;
+            # (authorizing: what adb says while the phone shows the prompt, before "unauthorized")
+            unauthorized|authorizing) tell "$serial" "phone $serial: tap Allow on its \"Allow USB debugging?\"" ;;
             *) tell "$serial" "phone $serial: $state (USB debugging on? the phone unlocked?)" ;;
           esac
         done < <("$adb" devices 2>/dev/null | awk 'NR > 1 && NF >= 2 { print $1, $2 }')
@@ -109,6 +112,11 @@ in
 {
   options.sos.usb.phoneSsh = {
     enable = lib.mkEnableOption "SSH from an Android phone over a USB cable (adb reverse)";
+    relayDns = lib.mkOption {
+      type = lib.types.str;
+      default = "10.47.0.1";
+      description = "The phone's DNS through gnirehtet: a dnsmasq on this address (a dummy interface) that answers the Pi's name with it and asks the internet for the rest.";
+    };
     phonePort = lib.mkOption {
       type = lib.types.port;
       default = 2222;
@@ -174,6 +182,38 @@ in
         RestartSec = 5;
       };
     };
+
+    # The phone's DNS through the relay (round 14). gnirehtet hands its VPN 8.8.8.8, which knows
+    # nothing of izels-pi4: `ssh -p 2222 unlock@izels-pi4` over the cable failed while
+    # unlock@localhost worked. The relay makes the phone's connections from the Pi itself, so any
+    # address of the Pi's works; one of its own, on a dummy interface that's always up (the
+    # hotspot's and the cable's come and go): izels-pi4 (and anything under it, the sites) is
+    # 10.47.0.1 there, Tailscale names go to MagicDNS, the rest to the internet.
+    systemd.services.sos-relay-dns = lib.mkIf cfg.internet {
+      description = "DNS for a phone online through the USB relay (izels-pi4 included)";
+      wantedBy = [ "multi-user.target" ];
+      before = [ "sos-phone-ssh.service" ];
+      path = [ pkgs.iproute2 ];
+      preStart = ''
+        ip link add sosrelay0 type dummy 2>/dev/null || true
+        ip addr replace ${cfg.relayDns}/32 dev sosrelay0
+        ip link set sosrelay0 up
+      '';
+      serviceConfig = {
+        ExecStart = lib.escapeShellArgs [
+          "${pkgs.dnsmasq}/bin/dnsmasq" "--keep-in-foreground" "--conf-file=/dev/null"
+          "--listen-address=${cfg.relayDns}" "--bind-dynamic" # (no --except-interface=lo: the relay asks from this Pi itself, so the queries come in on lo)
+          "--no-hosts" "--no-resolv" "--server=/ts.net/100.100.100.100" "--server=9.9.9.9" "--server=1.1.1.1"
+          "--address=/${config.networking.hostName}/${cfg.relayDns}"
+        ];
+        Restart = "always";
+        RestartSec = 3;
+      };
+    };
+    networking.networkmanager.unmanaged = lib.mkIf cfg.internet [ "interface-name:sosrelay0" ];
+    # (dhcpcd, where it runs (the tests' VMs): it put a link-local address on it and the DNS went
+    # silent. --bind-dynamic above: the address coming back is picked up, too.)
+    networking.dhcpcd.denyInterfaces = lib.mkIf cfg.internet [ "sosrelay0" ];
 
     # A phone's own USB tethering (its "USB tethering" switch: the phone is the router, RNDIS on
     # Android, ipheth on an iPhone), round 12. Two things went wrong with it:

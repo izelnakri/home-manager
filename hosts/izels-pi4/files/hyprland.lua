@@ -166,5 +166,8 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("command -v sos-session-start >/dev/null && sos-session-start")
 	-- pi4: XR glasses plug-and-play on any output (sos.xrGlasses: modules/raspberry-pi/xr-glasses.nix)
 	hl.exec_cmd("command -v sos-display-watch >/dev/null && sos-display-watch")
+	-- Each screen's mode within what this machine draws smoothly (modules/sos-display.nix), then on
+	-- every plug. (The rule at the top stays the default until it runs.)
+	hl.exec_cmd("command -v sos-display-modes >/dev/null && sos-display-modes")
 	hl.exec_cmd("alacritty") -- a terminal (herdr) ready behind the lock screen
 end)

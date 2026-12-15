@@ -92,8 +92,9 @@ fn print(s: &model::Snapshot) {
     println!("mem {}", fmt::usage(s.mem.used, s.mem.total));
     println!("disk {}", fmt::usage(s.disk.space.used, s.disk.space.total));
     println!(
-        "net {:?} {} signal {:?} ip {:?} tailscale {:?}",
-        s.net.kind, s.net.name, s.net.signal_pct, s.net.ip, s.net.tailscale_ip
+        "net {:?} {} signal {:?} ip {:?} tailscale {:?} ↑{} ↓{}",
+        s.net.kind, s.net.name, s.net.signal_pct, s.net.ip, s.net.tailscale_ip,
+        fmt::rate(s.net.tx_bps), fmt::rate(s.net.rx_bps)
     );
     if let Some(h) = &s.net.hotspot {
         println!("hotspot {h}");

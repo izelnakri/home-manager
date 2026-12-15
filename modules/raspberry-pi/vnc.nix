@@ -17,9 +17,22 @@ let
   cfg = config.sos.vnc;
   # neatvnc links FFmpeg (optional H.264 encoding); the full FFmpeg drags in SDL + ibus, whose
   # cross build fails. The headless FFmpeg (also Sunshine's) has the same encoders.
-  wayvnc = pkgs.wayvnc.override {
+  wayvnc0 = pkgs.wayvnc.override {
     neatvnc = pkgs.neatvnc.override { ffmpeg = pkgs.ffmpeg-headless; };
   };
+  # preferScreencopy: wlr-screencopy before ext-image-copy-capture, which wayvnc 0.10 always takes
+  # when offered: Phosh's phoc (0.4x) offers it with frame formats wayvnc can't use ("No supported
+  # buffer formats were found", the viewer disconnects); grim's screencopy works there.
+  wayvnc = if !cfg.preferScreencopy then wayvnc0 else wayvnc0.overrideAttrs (o: {
+    postPatch = (o.postPatch or "") + ''
+      sed -i '0,/return desktop_capture_impl.create(source, render_cursor);/s//&\n\tif (wayland->zwlr_screencopy_manager_v1)\n\t\treturn wlr_screencopy_impl.create(source, render_cursor);/' src/screencopy-interface.c
+      # The cursor's own capture (ext only, 0x0 on a phone without a pointer) off: no cursor, as wayvnc
+      # handles when a compositor lacks it.
+      sed -i 's/return ext_image_copy_capture_impl.create_cursor(source, seat);/return NULL;/' src/screencopy-interface.c
+      [ "$(grep -c 'return wlr_screencopy_impl.create' src/screencopy-interface.c)" = 2 ]
+      ! grep -q 'ext_image_copy_capture_impl.create_cursor' src/screencopy-interface.c
+    '';
+  });
   webKey = rec {
     dir = "${config.users.users.${cfg.user}.home}/.local/state/wayvnc";
     file = "${dir}/web-rsa.pem";
@@ -38,6 +51,7 @@ in
       default = "izelnakri";
       description = "User whose Hyprland session is shared.";
     };
+    preferScreencopy = lib.mkEnableOption "wlr-screencopy over ext-image-copy-capture (for Phosh's phoc)";
     port = lib.mkOption {
       type = lib.types.port;
       default = 5900;
