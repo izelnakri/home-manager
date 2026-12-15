@@ -30,6 +30,17 @@ let
 in
 {
   config = lib.mkIf phosh.enable {
+    # The on-screen keyboard, started when Phosh first asks for it (round 13b: after the unlock's
+    # hand-over Phosh asked 1.5 s before Stevia was up, "sm.puri.OSK0 ... is not activatable", and
+    # the lock screen had no keyboard: no password could be typed). D-Bus now starts its unit.
+    services.dbus.packages = [
+      (pkgs.writeTextDir "share/dbus-1/services/sm.puri.OSK0.service" ''
+        [D-BUS Service]
+        Name=sm.puri.OSK0
+        Exec=${pkgs.coreutils}/bin/false
+        SystemdService=mobi.phosh.OSK.service
+      '')
+    ];
     programs.hyprland.enable = true;
     environment.systemPackages = [ sos-session pkgs.kitty ]; # (Hyprland's default config opens kitty)
 
@@ -38,6 +49,11 @@ in
     # stopped Phosh through it, though Hyprland then skipped itself: a phone with no shell, at
     # random, caught by fp6-host). sos-session stops one and starts the other itself.
     systemd.services.phosh.unitConfig.ConditionPathExists = "!${flag}";
+    # Unlocked on the phone's own screen a moment ago (modules/fairphone/unlock.nix writes it): this
+    # first Phosh starts unlocked (GDMSESSION=phosh: "a display manager logged you in"), and the
+    # file goes, so any later start (a crash, sos-session) is locked. Remotely unlocked: locked.
+    systemd.services.phosh.serviceConfig.EnvironmentFile = "-/run/sos-unlock/phosh-unlocked.env";
+    systemd.services.phosh.serviceConfig.ExecStartPost = [ "+${pkgs.coreutils}/bin/rm -f /run/sos-unlock/phosh-unlocked.env" ];
     systemd.services.sos-hyprland = {
       description = "Hyprland on the phone's screen (sos-session)";
       wantedBy = [ "graphical.target" ];

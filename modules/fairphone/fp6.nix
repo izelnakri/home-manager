@@ -8,6 +8,7 @@
 #   /boot/fp6/boot.img       written at every rebuild (with the one before it, previous.img)
 #   sos.fp6.flashOnRebuild   also write it to the running slot's boot partition (off by default)
 #   sos.fp6.kernelCcache     compile the kernel through the builder's ccache (hosts/izels-pi4)
+#   sos.fp6.kernelWakeOnTexts texts and non-VoLTE calls wake the phone (kernel patch; off for now)
 #
 # Never, anywhere: switching the A/B slot (qbootctl on this phone bricks it: postmarketOS's wiki;
 # only Fairphone's repair centre can recover it), or writing any partition but the running slot's
@@ -17,9 +18,9 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.sos.fp6;
-  kernel = import ../../pkgs/fairphone-fp6/kernel.nix { inherit (pkgs) linuxManualConfig fetchFromGitHub llvmPackages buildPackages writeShellScript ccache; useCcache = cfg.kernelCcache; extraConfig = cfg.kernelExtraConfig; };
+  kernel = import ../../pkgs/fairphone-fp6/kernel.nix { inherit (pkgs) linuxManualConfig fetchFromGitHub llvmPackages buildPackages writeShellScript ccache; useCcache = cfg.kernelCcache; extraConfig = cfg.kernelExtraConfig; wakeOnTexts = cfg.kernelWakeOnTexts; };
   firmware = pkgs.callPackage ../../pkgs/fairphone-fp6/firmware.nix { };
-  inherit (import ../../pkgs/fairphone-fp6/tools.nix { inherit pkgs; flash = cfg.flashOnRebuild; }) sos-fp6-bootimg sos-fp6-install dtb;
+  inherit (import ../../pkgs/fairphone-fp6/tools.nix { inherit pkgs; flash = cfg.flashOnRebuild; }) sos-fp6-bootimg sos-fp6-install sos-fp6-mark-good dtb;
 in
 {
   options.sos.fp6 = {
@@ -32,6 +33,10 @@ in
         processors' services. tests/fp6-host.nix turns it off to boot the rest of the phone's
         configuration (Phosh, Waydroid, SSH over USB...) in a test VM, as pi4-host does the Pi's.
       '';
+    };
+    markBootSuccessful = lib.mkOption {
+      type = lib.types.bool; default = true;
+      description = "A minute into each boot, mark the running A/B slot successful in the GPT (as Android does), so the bootloader never counts it down to unbootable.";
     };
     flashOnRebuild = lib.mkOption {
       type = lib.types.bool;
@@ -48,6 +53,18 @@ in
       description = ''
         Kernel config lines added to the phone's (tests/fp6-host.nix: QEMU's virtio devices, so
         the phone's own kernel, source and config, boots in a NixOS test VM). Empty on the phone.
+      '';
+    };
+    kernelWakeOnTexts = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Texts, and calls outside IMS (2G/3G, LTE without VoLTE), wake the phone: the kernel reports
+        a wakeup for QRTR data from QMI's WMS and voice services (pkgs/fairphone-fp6/patches/wake;
+        kernel parameter qrtr.wake_services=, default 5,9). Off until built and tested (a kernel
+        build: not on the phone); then sos-fp6-sms-poll and sos-fp6-call-guard can go. Tests:
+        `sos-fp6-check --sms-sleep` with the 3-min timer stopped receives within seconds; journal
+        "woke by: ... qrtr"; wakes per hour asleep stay near imsd's 2 plus the texts.
       '';
     };
     kernelCcache = lib.mkOption {
@@ -75,12 +92,48 @@ in
     system.build.bootImage = pkgs.runCommand "fp6-boot.img" { nativeBuildInputs = [ sos-fp6-bootimg ]; } ''
       sos-fp6-bootimg ${config.system.build.toplevel} $out
     '';
-    environment.systemPackages = [ sos-fp6-bootimg sos-fp6-install pkgs.android-tools ];
+    environment.systemPackages = [ sos-fp6-bootimg sos-fp6-install sos-fp6-mark-good pkgs.android-tools ];
   } (lib.mkIf cfg.hardware {
-    boot.kernelPackages = pkgs.linuxPackagesFor kernel;
+    # boot.kernelPackages = pkgs.linuxPackagesFor kernel;
+    boot.kernelPackages = (pkgs.linuxPackagesFor kernel).extend (_: super: {
+      # This kernel is built with clang (and so is everything built for it); evdi (DisplayLink,
+      # modules/fairphone/dock.nix) adds a GCC-only flag that clang refuses ("unknown warning
+      # option -Werror=discarded-qualifiers"), and its Python binding has a VLA that clang's
+      # C++ only warns about, under -Werror.
+      evdi = super.evdi.overrideAttrs (o: {
+        postPatch = (o.postPatch or "") + ''
+          sed -i 's/-Werror=discarded-qualifiers//' Makefile module/Makefile
+          sed -i 's/^FLAGS_CXX=$(FLAGS)$/FLAGS_CXX=$(FLAGS) -Wno-vla-cxx-extension/' Makefile
+        '';
+      });
+    });
     hardware.deviceTree = { enable = true; name = dtb; };
     hardware.firmware = [ firmware ];
     hardware.enableRedistributableFirmware = true; # (ath11k: Wi-Fi's board files, linux-firmware)
+    # Speed (audited 2026-12-12: all 8 cores reach their top clocks under schedutil, the GPU
+    # scales to 1150 MHz, DDR and the system cache are voted to their maximum). Two were missing:
+    # UFS used mq-deadline, while "none" is faster on flash with hardware queues (and the microSD
+    # too)...
+    services.udev.extraRules = ''
+      ACTION=="add|change", KERNEL=="sd[a-z]|mmcblk[0-9]", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
+    '';
+    # (udev acts when a disk appears: at boot, or a card put in. A deploy: this, once.)
+    systemd.services.sos-io-scheduler = {
+      description = "No I/O scheduler on flash (UFS, microSD)";
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig.Type = "oneshot";
+      script = ''
+        for q in /sys/block/sd*/queue /sys/block/mmcblk*/queue; do
+          [ -e "$q/scheduler" ] && [ "$(cat "$q/rotational")" = 0 ] && echo none > "$q/scheduler" || true
+        done
+      '';
+    };
+    # ...and no swap at all: zram, compressed in RAM (zstd, ~3x), as on the Pi; room for spikes
+    # (Waydroid, builds, a browser) without wearing the UFS.
+    zramSwap = {
+      enable = true;
+      memoryPercent = 50;
+    };
     # This kernel's modules only (NixOS's default initrd list has PC drivers it doesn't build).
     boot.initrd.includeDefaultModules = false;
     # Nor the SD image profile's "all hardware" list (PC RAID cards, SATA, virtio...): the first
@@ -105,6 +158,19 @@ in
     # (round 13: "No default controller available", sos-fp6-check's bluetooth FAIL). As
     # postmarketOS's bootmac does: a fixed address from the phone's serial number, locally
     # administered (02:..), the same at every boot; set before bluetoothd starts.
+    # This boot worked: mark the running slot "successful" in the GPT, as Android does each boot, so
+    # the bootloader stops counting its retries down to "unbootable" (the START -> logo ->
+    # bootloader loop of round 13-14; pkgs/fairphone-fp6/tools.nix, sos-fp6-mark-good). A minute
+    # after the kernel started: a system that crashes at once is left counting down, as it should.
+    systemd.services.sos-fp6-mark-good = lib.mkIf cfg.markBootSuccessful {
+      description = "Tell the phone's bootloader this boot worked (A/B slot 'successful')";
+      serviceConfig = { Type = "oneshot"; ExecStart = lib.getExe sos-fp6-mark-good; };
+    };
+    systemd.timers.sos-fp6-mark-good = lib.mkIf cfg.markBootSuccessful {
+      wantedBy = [ "timers.target" ];
+      timerConfig.OnBootSec = "60";
+    };
+
     systemd.services.sos-fp6-btaddr = {
       description = "Bluetooth's address, from the phone's serial number";
       before = [ "bluetooth.service" ];

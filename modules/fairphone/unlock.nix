@@ -26,7 +26,7 @@ let
 
   sos-fp6-unlock = pkgs.writeShellApplication {
     name = "sos-fp6-unlock";
-    runtimeInputs = with pkgs; [ coreutils util-linux cryptsetup gawk gnused gnugrep systemd findutils iproute2 ];
+    runtimeInputs = with pkgs; [ coreutils util-linux cryptsetup gawk gnused gnugrep systemd findutils iproute2 networkmanager diffutils ];
     text = ''
       ufs=''${SOS_UNLOCK_UFS:-/dev/disk/by-partlabel/userdata}
       sd=''${SOS_UNLOCK_SD:-/dev/disk/by-partlabel/CRYPT_FP6_SD}
@@ -36,12 +36,37 @@ let
       # The keypad and the menu (shared with the Pi: modules/raspberry-pi/).
 ${builtins.readFile ../raspberry-pi/sos-keypad.bash}
 ${builtins.readFile ../raspberry-pi/sos-menu.bash}
-      # Where else the password can be typed: the cable's address, and Wi-Fi's when it's up.
-      notes=("or: ssh -p 2222 unlock@172.16.42.1 (USB cable)")
-      addr=$(ip -4 -o addr show scope global 2>/dev/null | awk '{ split($4, a, "/"); if (a[1] != "172.16.42.1") { print a[1]; exit } }' || true)
-      [ -z "$addr" ] || notes+=("or on Wi-Fi: ssh -p 2222 unlock@$addr")
-      first=$ufs; [ -b "$first" ] || first=$sd
-      [ -b "$first" ] || { echo "  No encrypted system on this phone ($ufs, $sd)."; sleep 30; exit 1; }
+      # What the Pi's prompt says too: the battery and time, where else the password can be typed
+      # (the cable; Wi-Fi with its network's name and the address there), and whether it's online.
+      # (Was: one line, the cable's command.)
+      # (The Fairphone's battery is qcom-battmgr-bat, once the ADSP is up. Was: .../battery/, a
+      # name it doesn't have: the battery never showed.)
+      # bat=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null || true)
+      # chg=$(cat /sys/class/power_supply/battery/status 2>/dev/null || true)
+      psy=""; for p in /sys/class/power_supply/*bat*; do [ -e "$p" ] && { psy=$p; break; }; done
+      bat=$(cat "$psy/capacity" 2>/dev/null || true)
+      chg=$(cat "$psy/status" 2>/dev/null || true)
+      notes=("$(date '+%a %d %b %H:%M')''${bat:+ · battery $bat%}''${chg:+ ($chg)}")
+      # By name first: it works everywhere (Tailscale, its hotspot and Bluetooth answer it, the Pi
+      # maps it over the cable); the addresses below, should a name not resolve (round 15).
+      notes+=("Anywhere: ssh -p 2222 unlock@${config.networking.hostName}")
+      notes+=("USB cable: ssh -p 2222 unlock@172.16.42.1")
+      # Its own Wi-Fi network and Bluetooth (modules/fairphone/net.nix), as the Pi's prompt says.
+      notes+=("Hotspot ${config.sos.hotspot.ssid or "izels-fp6-plus"} (password ${config.sos.hotspot.password or "izelnakri"}): ssh -p 2222 unlock@${lib.head (lib.splitString "/" (config.sos.hotspot.address or "10.42.6.1/24"))}")
+      notes+=("Bluetooth ${config.sos.bluetooth.access.name or "izels-fp6-plus"} (pair, then): ssh -p 2222 unlock@${config.sos.bluetooth.access.network.address or "10.44.6.1"}")
+      # (The Wi-Fi interface's own address: the first global one was the Bluetooth network's,
+      # "Wi-Fi Moris_2.4GHz: unlock@10.44.6.1", round 15.)
+      # addr=$(ip -4 -o addr show scope global 2>/dev/null | awk '{ split($4, a, "/"); if (a[1] != "172.16.42.1") { print a[1]; exit } }' || true)
+      addr=$(ip -4 -o addr show dev wlan0 scope global 2>/dev/null | awk '{ split($4, a, "/"); print a[1]; exit }' || true)
+      ssid=$(nmcli -t -f active,ssid dev wifi 2>/dev/null | awk -F: '$1 == "yes" { print $2; exit }' || true)
+      if [ -n "$addr" ]; then notes+=("Wi-Fi''${ssid:+ $ssid}: ssh -p 2222 unlock@$addr")
+      else notes+=("Wi-Fi: not connected (the networks saved on the phone come here after its first start)"); fi
+      if ip route show default 2>/dev/null | grep -q .; then notes+=("Online"); else notes+=("Offline"); fi
+      # The password is checked against the first of them that is encrypted: after a factory image
+      # userdata exists but holds Android's data (or nothing), and the card's system starts.
+      # (Was: first=$ufs; [ -b "$first" ] || first=$sd: every password "wrong" with UFS wiped.)
+      first=$ufs; cryptsetup isLuks "$first" 2>/dev/null || first=$sd
+      cryptsetup isLuks "$first" 2>/dev/null || { echo "  No encrypted system on this phone ($ufs, $sd)."; sleep 30; exit 1; }
       keypad_status="" pw=""
       for try in 1 2 3 4 5 6; do
         if [ -t 0 ] && [ -t 1 ]; then
@@ -92,7 +117,7 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
 
       # The phone's system (UFS), open; the card's, peeked at (read-only) for its generations.
       have_ufs=""; have_sd=""
-      if [ -b "$ufs" ] && open "$ufs" fp6-ufs; then mountroot fp6-ufs "$mnt"; have_ufs=1; fi
+      if cryptsetup isLuks "$ufs" 2>/dev/null && open "$ufs" fp6-ufs; then mountroot fp6-ufs "$mnt"; have_ufs=1; fi
       if [ -b "$sd" ] && open "$sd" fp6-sd-peek --readonly 2>/dev/null; then
         if mountroot fp6-sd-peek "$peek" ro 2>/dev/null; then have_sd=1; else umount -R "$peek" 2>/dev/null || true; fi
       fi
@@ -136,10 +161,11 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
           r_where+=("$1") r_sys+=("$s") items+=("$4 $n · $d") menu_info+=("$info")
         done < <(gens "$2")
       }
-      [ -z "$have_ufs" ] || add ufs "$mnt" "internal storage" "Phone"
-      [ -z "$have_sd" ] || add sd "$peek" "microSD card" "Card"
+      [ -z "$have_ufs" ] || add ufs "$mnt" "UFS (internal)" "UFS"
+      [ -z "$have_sd" ] || add sd "$peek" "microSD card" "microSD"
       r_where+=(off) r_sys+=("") items+=("Power off") menu_info+=("the phone turns off; hold power to start it again")
       menu_back=0 menu_ctrl_c=$(( ''${#items[@]} - 1 ))
+      [ -n "''${SSH_CONNECTION:-}''${1:-}" ] || menu_keypad=1 # (the screen: a touch screen; over SSH, a keyboard)
       if [ -t 0 ] && [ -t 1 ] && [ "$menu_timeout" -gt 0 ] && [ "''${#items[@]}" -gt 2 ]; then
         while :; do
           rc=0; sos_menu "izels-fp6-plus unlocked: start which one?" "$menu_timeout" "$marked" "''${items[@]}" || rc=$?
@@ -177,7 +203,7 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
         if [ -n "$mods" ]; then echo "  Built for another kernel: on this one ($rel), its drivers from $mods."
         else echo "  $(basename "$system") is built for another kernel, and no generation on the disk has this one's drivers: starting it anyway."; fi
       fi
-      echo "  Starting $(basename "$system")$( [ "$where" = sd ] && echo " · microSD card" || echo " · internal storage" )$(c=$(city "$mnt" "$system"); [ -z "$c" ] || echo " · $c") · $(kver "$mnt$system")..."
+      echo "  Starting $(basename "$system")$( [ "$where" = sd ] && echo " · microSD card" || echo " · UFS (internal)" )$(c=$(city "$mnt" "$system"); [ -z "$c" ] || echo " · $c") · $(kver "$mnt$system")..."
       if [ -n "''${SOS_UNLOCK_DRY:-}" ]; then cleanup; exit 0; fi # (tests: up to here)
 
       # The hand-over (as the Pi's): its activation in a chroot of its root, then soft-reboot.
@@ -199,6 +225,15 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
       fi
       for m in dev sys proc; do umount -R "$mnt/$m" 2>/dev/null || true; done
       touch /run/sos-unlock/handed-over /run/sos-unlock/devices
+      # Tailscale (modules/sos-unlock-tailscale.nix): one machine on the tailnet at a time, and a
+      # key the unlock system renewed goes back to the main system.
+      systemctl stop tailscaled.service 2>/dev/null || true
+      tsf=/var/lib/tailscale/tailscaled.state
+      if [ -s "$tsf" ] && [ "$tsf" -nt "$mnt$tsf" ] && ! cmp -s "$tsf" "$mnt$tsf"; then install -D -m 600 "$tsf" "$mnt$tsf"; fi
+      # Unlocked here, on the phone's own screen: Phosh starts unlocked this once (the password was
+      # just typed; a second one at Phosh's lock screen asked for nothing new). From SSH, or Phosh
+      # starting again later (a crash, sos-session): locked as always. (sessions.nix reads it.)
+      if [ -z "''${SSH_CONNECTION:-}" ]; then echo GDMSESSION=phosh > /run/sos-unlock/phosh-unlocked.env; fi
       # This start's log onto the disk (the unlock system's journal is in RAM): the last 10.
       ( umask 077; d="$mnt/var/log/sos-unlock"; mkdir -p "$d" &&
         journalctl -b -o short-monotonic --no-pager > "$d/$(date +%Y-%m-%d_%H%M%S).log" 2>&1 &&
@@ -207,7 +242,16 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
         read -r _ _ a _ <<<"$1"
         echo "  The connection ends now. In about a minute: ssh izelnakri@''${a:-172.16.42.1}"
       fi
-      exec systemctl soft-reboot
+      # (--check-inhibitors=no: from a terminal (the screen's) systemctl refuses while other
+      # sessions are logged in, and exited 1: the first hand-over on the phone stopped right here,
+      # half done, and the screen's prompt restarted every 2 s (round 13b). Failing anyway: a full
+      # restart, never a half-handed-over system.)
+      # Straight to systemd itself (PID 1), not through logind: with systemd 262, logind refuses
+      # root's --check-inhibitors=no without polkit, which the unlock system doesn't run ("Call to
+      # Reboot failed: Access denied", the sos-unlock VM test, round 14): the full restart below
+      # every time, likely generation 10's hang too. Units still stop in order; no inhibitors asked.
+      # (Was: systemctl soft-reboot --check-inhibitors=no || { echo "  The hand-over failed: restarting."; sleep 2; exec systemctl reboot --check-inhibitors=no --force; })
+      systemctl start soft-reboot.target --job-mode=replace-irreversibly --no-block || { echo "  The hand-over failed: restarting."; sleep 2; exec systemctl reboot --check-inhibitors=no --force; }
     '';
   };
 
@@ -224,7 +268,7 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
   # Main (UFS) role: the unlock system built with it onto `super`, and its boot image into boot_a.
   sos-fp6-unlock-install = pkgs.writeShellApplication {
     name = "sos-fp6-unlock-install";
-    runtimeInputs = with pkgs; [ coreutils util-linux e2fsprogs config.system.build.nixos-install nixos-enter config.nix.package sos-fp6-install ];
+    runtimeInputs = with pkgs; [ coreutils gawk util-linux e2fsprogs config.system.build.nixos-install nixos-enter config.nix.package sos-fp6-install ];
     text = ''
       unlock=$1
       # (In nixos-install's chroot: it installs this one itself; nothing to do from there.)
@@ -252,7 +296,7 @@ ${builtins.readFile ../raspberry-pi/sos-menu.bash}
   };
 in
 {
-  imports = [ ../sos-unlock-main.nix ];
+  imports = [ ../sos-unlock-main.nix ../sos-unlock-tailscale.nix ];
   options.sos.fp6.unlock = {
     role = lib.mkOption {
       type = lib.types.enum [ "none" "main" "unlock" ];
@@ -278,6 +322,15 @@ in
 
   config = lib.mkMerge [
     { system.build.sosFp6Unlock = sos-fp6-unlock; } # (tests/fp6-storage.nix runs it on virtual disks)
+    # Tailscale in the unlock phase, as izels-fp6-plus itself (modules/sos-unlock-tailscale.nix):
+    # the main system keeps its identity copied onto super, the unlock system runs it.
+    (lib.mkIf (cfg.role != "none") {
+      sos.unlockTailscale = {
+        enable = true;
+        isUnlock = cfg.role == "unlock";
+        partition = lib.mkIf (cfg.role == "main") "/dev/disk/by-partlabel/super";
+      };
+    })
     (lib.mkIf (cfg.role == "main") {
       sos.unlockMain = {
         enable = true;
@@ -336,7 +389,10 @@ in
           Restart = "always";
           RestartSec = 2;
           User = "unlock";
-          ExecStart = "${import ../raspberry-pi/kiosk.nix { inherit pkgs; } { name = "sos-unlock-screen"; fontSize = 10; displayLinkWait = 0; acceptUnknown = true; }}/bin/sos-unlock-screen ${lib.getExe unlock-shell}";
+          # fitColumns 39: the width the keypad's grid fills edge to edge with every label centred
+          # (sos-keypad.bash); the font size follows the screen (the Fairphone: 35; 30 gave 46
+          # columns, 7 cells of margin). fontSize: a screen not phone-shaped. Was: fontSize = 30.
+          ExecStart = "${import ../raspberry-pi/kiosk.nix { inherit pkgs; } { name = "sos-unlock-screen"; fontSize = 30; fitColumns = 39; displayLinkWait = 0; acceptUnknown = true; phonePad = true; }}/bin/sos-unlock-screen ${lib.getExe unlock-shell}";
           PAMName = "login";
           TTYPath = "/dev/tty1";
           TTYReset = "yes";

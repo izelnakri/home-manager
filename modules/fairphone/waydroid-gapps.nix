@@ -54,5 +54,46 @@ in
         systemctl restart waydroid-container.service
       '';
     };
+
+    # Android's graphics in software (SwiftShader), round 13b: Waydroid's image has Mesa 26.0.8,
+    # which doesn't know this phone's Adreno ("unsupported GPU id 0x0 / chip id 0xf244010000"; the
+    # phone's own Mesa 26.3 does), so its gralloc allocated nothing and SurfaceFlinger crashed in a
+    # loop: a black Waydroid. Apps work; heavy 3D is slow. Back to the GPU (delete these two) once
+    # a Waydroid image brings a Mesa that knows it. waydroid.cfg's [properties] survive upgrades.
+    systemd.services.sos-waydroid-props = {
+      description = "Waydroid's Android properties (software graphics)";
+      wantedBy = [ "multi-user.target" ];
+      before = [ "waydroid-container.service" ];
+      unitConfig.ConditionPathExists = "/var/lib/waydroid/waydroid.cfg";
+      path = [ waydroid pkgs.gnugrep pkgs.gnused pkgs.coreutils ];
+      serviceConfig.Type = "oneshot";
+      script = ''
+        cfg=/var/lib/waydroid/waydroid.cfg changed=0
+        grep -q '^\[properties\]' "$cfg" || printf '\n[properties]\n' >> "$cfg"
+        for kv in "ro.hardware.gralloc = default" "ro.hardware.egl = swiftshader"; do
+          k=''${kv%% =*}
+          grep -qxF "$kv" "$cfg" && continue
+          sed -i "/^$k[ =]/d" "$cfg"; sed -i "/^\[properties\]/a $kv" "$cfg"; changed=1
+        done
+        if [ $changed = 1 ] && [ -e /var/lib/waydroid/images/system.img ]; then waydroid upgrade --offline; fi
+      '';
+    };
+
+    # Android running from login on (round 13b: "Waydroid should boot on startup"), so the swipe
+    # right shows it at once. Costs ~1 GB of RAM while it runs; `waydroid session stop` ends it.
+    systemd.user.services.sos-waydroid-session = {
+      description = "Waydroid's Android session, from login on";
+      wantedBy = [ "default.target" ];
+      unitConfig.ConditionUser = "izelnakri";
+      environment.WAYLAND_DISPLAY = "wayland-0";
+      serviceConfig = {
+        ExecStartPre = "${pkgs.bash}/bin/bash -c 'for _ in $(seq 300); do [ -S \"$XDG_RUNTIME_DIR/wayland-0\" ] && [ -e /var/lib/waydroid/images/system.img ] && exit 0; sleep 1; done; exit 1'";
+        ExecStart = "${lib.getExe waydroid} session start";
+        ExecStop = "${lib.getExe waydroid} session stop";
+        TimeoutStartSec = 310;
+        Restart = "on-failure";
+        RestartSec = 30;
+      };
+    };
   };
 }

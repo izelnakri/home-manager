@@ -35,7 +35,7 @@ have no sound. This repo now builds that kernel and its firmware for NixOS:
   `--slot=other`. postmarketOS's wiki says it bricks the FP6, and only Fairphone's repair centre
   recovers it (EDL). Nothing in this repo does it. The install writes only the *running* slot's
   `boot`, and only after checking its size and that it holds a boot image (`ANDROID!`).
-- Never flash `modem`, `persist`, `fsg`, `modemst*` (IMEI, calibration), `xbl*`, `abl*`, `tz*`.
+- Never flash `modem`, `persist`, `fsg`, `modemst*` (calibration), `traceability` (the IMEIs), `xbl*`, `abl*`, `tz*`.
 - Never relock the bootloader on anything but Fairphone's stock image.
 
 ## Step 1: on stock Android, no unlocking (today)
@@ -62,6 +62,45 @@ Done on the Fairphone 6+ on 2026-12-10 (Android 17, FP6.QREL.17.43.0). What it t
    keys, power to confirm. **Wipes.** ("START" on that screen only starts Android again.)
 5. In fastboot again: `fastboot flashing unlock_critical`, confirmed the same way. **Wipes again.**
    Needed for the factory image to restore every partition (its script refuses otherwise).
+
+**The IMEI comes from `traceability`, at every boot** (found 2026-12-13): the modem keeps no IMEI
+of its own. Android's vendor daemon `tctd` reads both from the factory `traceability` partition
+and writes them into the modem at each start (Fairphone's QMI service 0x2ff); NixOS's
+`sos-fp6-imei` does the same (`modules/fairphone/fp6-imei.py`). Without it the modem reports none
+and networks refuse the phone ("illegal ME"). Check: `systemctl status sos-fp6-imei` ("SIM slot 1:
+written") and `mmcli -m any` (an IMEI line; never paste the number anywhere).
+If the networks still refuse the phone with the IMEI right ("roaming not allowed in this area" or
+"no suitable cells" in ModemManager's log, on every network type): power off, take the SIM out,
+put it back, start. The modem and SIM kept the refusals from the time without an IMEI; restarting
+the modem alone (SIM still powered) didn't clear them (2026-12-13).
+(Was: "After Fairphone's factory script, boot Android once before anything else: the script
+erases `modemst1/2`, with the IMEI". Wrong: an Android boot made Android show the IMEI, but NixOS
+still had none afterwards, because it is written again at every boot and never stored.)
+
+**Booting Android once later, keeping NixOS** (done 2026-12-13, chasing the IMEI; not needed for it): Fairphone's
+script with `DATA_WIPE="false"` (the zip verified, then every image against its `SHA256SUMS`;
+`super.img` unpacked sparse, `dd conv=sparse`, 7 GB in about 6). It rewrites both slots' firmware,
+`boot`, `vendor_boot`, `dtbo`, `vbmeta` and `super` (the unlock system: gone), erases `modemst1/2`,
+sets slot a (the running one) and leaves `userdata` alone. Android then stops at its recovery
+("can't load Android system": it can't read the LUKS disk; never pick "Factory data reset").
+Back: Volume Down + Power, `fastboot flash boot_a` the main system's own image
+(`/boot/fp6/boot.img`, copied off first), `fastboot erase dtbo_a`, then from NixOS
+`sos-fp6-storage unlock-format` and a rebuild put the unlock system back.
+- That image's prompt needs a keyboard on the phone: its touch keyboard doesn't react (the touch
+  driver is in the initrd; why it gets no touches is open) and the dock's USB doesn't work there
+  (the Type-C controller starts with the ADSP, later). So copy the main image off **and** keep a
+  way to type: a wired USB-C keyboard, or (2026-12-13's way) the same image with a USB network
+  in its initrd, the password sent over the cable.
+- Each boot that doesn't finish costs slot a a try; when they're gone ABL stays in fastboot
+  ("slot-unbootable:a: yes"): `fastboot set_active a` (the same slot) refills them.
+- **Never flash a boot image whose ramdisk is over 23,388,667 bytes** (`maxRamdisk`,
+  `pkgs/fairphone-fp6/tools.nix`), nor one larger than `boot_a` (33,333,248 bytes: fastboot
+  writes it cut off, without an error), not even once to try. After one failed start every
+  NixOS image fails within ~9 s, even known-good ones, warm or after a power-off, **until stock
+  Android's boot.img has started once**: `make fp6-recover` (that, then the NixOS image).
+  2026-12-13: hand-built images too large, then one with an `etc/systemd/system` entry (it
+  replaced the initrd's link to its units: no units, so the initrd died); 7 failed starts
+  and two power-offs, then the stock boot.img once and the next image booted.
 
 **Never relock** on anything but the stock image just flashed: Fairphone warns that relocking on
 an older security patch can brick the phone. **Never switch slots** (`fastboot set_active`,
@@ -119,6 +158,12 @@ make fp6-hwtest     # sos-fp6-check on the phone: every part, pass / FAIL / know
 `sos-fp6-check` is the hardware's regression test: run it before and after any kernel, firmware or
 package upgrade. "known" parts don't work in mainline yet (and never fail it); one that starts
 working shows "now-works".
+
+**Boots confirm themselves** (round 14): the bootloader gives a slot a few tries (GPT bits 51–53 of
+`boot_a`) and marks it unbootable when they run out unless something sets "successful" (bit 54);
+Android did that, NixOS didn't, so after a few restarts the phone went to fastboot by itself.
+`sos-fp6-mark-good` (a timer, 60 s after each boot) sets bit 54 on the running slot only, and
+nothing else. Already in that loop: `fastboot set_active a` (same slot) refills the tries.
 
 **Once, on the phone** (a terminal, or SSH from the Pi):
 
