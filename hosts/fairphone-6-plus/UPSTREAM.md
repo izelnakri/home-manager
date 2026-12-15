@@ -73,7 +73,7 @@ open the pull request from it (`tea pr create --repo Catcrafts/Crafter.Build --h
 - Crafter.Build patch: the Nix build of crafter-build itself (offline, LLVM 23), and imsd's nine
   test suites through it (`pkgs/imsd/imsd.nix`, checkPhase).
 
-## Linux net/qrtr: wake for texts and calls (written 2026-12-15, not yet built)
+## Linux net/qrtr: wake for texts and calls (written 2026-12-15; compiles clean, not yet booted)
 
 pkgs/fairphone-fp6/patches/wake/0001-net-qrtr-wake-the-system-for-data-from-chosen-services.patch.
 QMI over glink-smem doesn't wake a suspended Qualcomm phone: a text or a circuit-switched call

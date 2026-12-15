@@ -97,7 +97,8 @@ compiling the kernel with 8 jobs, the day before a trip. Build it on the Pi (`--
   interrupt is out: 270 in 526 s, mostly asleep (~30/min). Design: in net/qrtr, when a packet
   arrives from a port the remote announced (NEW_SERVER) for a chosen service (qrtr.wake_services=,
   default WMS 0x05 and voice 0x09), a hard `pm_wakeup_ws_event()` on a "qrtr" wakeup source.
-  Written: pkgs/fairphone-fp6/patches/wake (applies to v7.3.7-milos), behind
+  Written: pkgs/fairphone-fp6/patches/wake (applies to v7.3.7-milos and compiles without a
+  warning with the phone's config and clang: net/qrtr/af_qrtr.o, 2026-12-15), behind
   `sos.fp6.kernelWakeOnTexts` (off: the kernel is unchanged until it's built and tested; the
   glink handler runs in hard IRQ context during s2idle, as the 270 counted show, so the event
   is raised where the message lands). Then send it to netdev / linux-arm-msm (UPSTREAM.md). Bridges until
