@@ -25,89 +25,18 @@ let
   });
 in
 {
+  # (Was: the script inline here; now a file, so tests/fp6-quiet-wake.nix runs the same one.)
   environment.etc."systemd/system-sleep/sos-fp6-wake-reason".source = pkgs.writeShellScript "sos-fp6-wake-reason" ''
     export PATH=${lib.makeBinPath (with pkgs; [ coreutils gnugrep gawk util-linux systemd ])}
-    counts() { for w in /sys/class/wakeup/wakeup*; do printf '%s\t%s\n' "$(cat "$w/name" 2>/dev/null)" "$(cat "$w/event_count" 2>/dev/null)"; done; }
-    case "$1" in
-      pre)
-        rm -f ${quiet}
-        counts > /run/sos-fp6-wake.counts
-        ;;
-      post)
-        fired=$(counts | awk -F'\t' 'NR == FNR { c[$1] = $2; next } ($1 in c) && $2 > c[$1] { print $1 }' /run/sos-fp6-wake.counts - | sort -u | paste -sd, -)
-        # A timer's wake: the RTC fired, and nothing but timer machinery with it. The power key
-        # (pon@1300:pwrkey), a call (3f40000.ipa), a charger (qcom-battmgr-usb/wls), a nameless
-        # source: a wake for the user.
-        timer=0; other=0
-        while IFS= read -r n; do
-          case "$n" in
-            *rtc*) timer=1 ;;
-            # (timer machinery; and what any resume counts: the microSD the root is on, the
-            # battery's status. 2026-12-15: rtc, eventpoll, mmc0, [timerfd], qcom-battmgr-bat)
-            alarmtimer*|"[timerfd]"|eventpoll|mmc[0-9]*|qcom-battmgr-bat) ;;
-            *) other=1 ;;
-          esac
-        done < <(echo "$fired" | tr ',' '\n' | grep -v '^$')
-        # (Off for sos-fp6-check --suspend's own measurement.)
-        if [ "$timer" = 1 ] && [ "$other" = 0 ] && [ ! -e /run/sos-fp6-quiet-wake.off ]; then
-          touch ${quiet}
-          systemctl start --no-block sos-fp6-quiet-wake.service
-          logger -t sos-fp6-sleep "woke by: $fired (a timer: quiet wake, the screen stays as it was)"
-        else
-          logger -t sos-fp6-sleep "woke by: ''${fired:-nothing counted}"
-        fi
-        ;;
-    esac
-    exit 0
+    exec ${pkgs.bash}/bin/bash ${./fp6-wake-reason.sh} "$@"
   '';
 
   systemd.services.sos-fp6-quiet-wake = {
     description = "After a quiet wake (a timer): texts in, then back to sleep";
     serviceConfig.Type = "oneshot";
     path = with pkgs; [ coreutils gnugrep gawk jq systemd util-linux config.networking.modemmanager.package ];
-    script = ''
-      log() { logger -t sos-fp6-sleep "$*"; }
-      sleep 6 # (after mobile data's and Bluetooth's return, at 4 s, has seen the mark and passed)
-      # What the modem kept: ModemManager reads each text, Chats stores it and deletes it there.
-      for _ in $(seq 20); do
-        timeout 5 mmcli -m any --messaging-list-sms 2>/dev/null | grep -q "(received)" || break
-        sleep 1
-      done
-      sleep 2 # (a new text's sound)
-      sess=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$4 == "seat0" { print $2 " " $3; exit }')
-      screen=""
-      if [ -n "$sess" ]; then
-        uid=''${sess%% *}; user=''${sess#* }
-        screen=$(runuser -u "$user" -- env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/"$uid"/bus \
-          busctl --user get-property org.gnome.Mutter.DisplayConfig /org/gnome/Mutter/DisplayConfig \
-          org.gnome.Mutter.DisplayConfig PowerSaveMode 2>/dev/null | awk '{ print $2 }')
-      fi
-      ac=$(cat /sys/class/power_supply/*/online 2>/dev/null | grep -c '^1' || true)
-      [ ! -e /run/sos-fp6-quiet-wake.as-on-battery ] || ac=0 # (sos-fp6-check --sms-sleep, on the charger)
-      playing=$(cat /proc/asound/card*/pcm*p/sub*/status 2>/dev/null | grep -c "state: RUNNING" || true)
-      rm -f ${quiet}
-      refused=""
-      if [ -n "$screen" ] && [ "$screen" != 0 ] && [ "$ac" = 0 ] && [ "$playing" = 0 ]; then
-        # Whoever blocks sleep keeps the phone awake (sos-fp6-call-guard, a download, a call).
-        # Checked here: systemctl's own check (--check-inhibitors=yes) also refused whenever
-        # anyone was logged in over SSH, and root's suspend without it passes over blockers.
-        # Was: systemctl suspend --check-inhibitors=yes 2>/dev/null
-        blockers=$(busctl --json=short call org.freedesktop.login1 /org/freedesktop/login1 \
-            org.freedesktop.login1.Manager ListInhibitors 2>/dev/null |
-          jq -r '.data[0][] | select(.[3] == "block" and (.[0] | split(":") | index("sleep"))) | .[1]' |
-          paste -sd, -)
-        if [ -n "$blockers" ]; then
-          refused=", sleep blocked by: $blockers"
-        elif refused=$(systemctl suspend --check-inhibitors=no 2>&1); then
-          log "quiet wake: back to sleep"
-          exit 0
-        else
-          refused=", suspend refused: $(echo "$refused" | head -1)"
-        fi
-      fi
-      log "quiet wake: staying awake (screen power: ''${screen:-unknown}, charger: $ac, playing: $playing$refused)"
-      systemctl start --no-block sos-fp6-data-back.service sos-fp6-bt-back.service
-    '';
+    # (Was: the script inline; now ./fp6-quiet-wake.sh, tested by tests/fp6-quiet-wake.nix.)
+    script = "exec ${pkgs.bash}/bin/bash ${./fp6-quiet-wake.sh}";
   };
 
   systemd.timers.sos-fp6-sms-poll = {
@@ -133,39 +62,8 @@ in
     after = [ "ModemManager.service" ];
     path = with pkgs; [ coreutils gnugrep gawk procps systemd util-linux config.networking.modemmanager.package ];
     serviceConfig = { Restart = "always"; RestartSec = 10; };
-    script = ''
-      log() { logger -t sos-fp6-call-guard "$*"; }
-      hold=""; since=""
-      while true; do
-        volte=$(timeout 5 busctl --system --json=short call net.catcrafts.IMS1 /net/catcrafts/IMS1 net.catcrafts.IMS1 GetStatus 2>/dev/null | grep -c '"registered":{"type":"b","data":true}' || true)
-        m=$(timeout 5 mmcli -m any -K 2>/dev/null || true)
-        st=$(awk -F': ' '/^modem.generic.state  / { print $2; exit }' <<<"$m")
-        case "$st" in registered|connected|connecting|disconnecting|searching) net=1 ;; *) net=0 ;; esac
-        # Only where a call can come without VoLTE: 2G/3G allowed (fp6-carrier.py: with imsd the
-        # modem is 4G/5G only, as a 2G/3G call has no sound on this phone; then without VoLTE no
-        # call reaches the phone at all, and staying awake would only drain the battery: abroad
-        # without VoLTE roaming, for the whole trip).
-        cs=$(grep -E '^modem.generic.current-modes' <<<"$m" | head -1 | grep -cE 'allowed:.*[23]g' || true)
-        # Was: if [ "$volte" = 0 ] && [ "$net" = 1 ]; then
-        if [ "$volte" = 0 ] && [ "$net" = 1 ] && [ "$cs" = 1 ]; then
-          since=''${since:-$(date +%s)}
-          if [ -z "$hold" ] && [ $(( $(date +%s) - since )) -ge 90 ]; then
-            systemd-inhibit --what=sleep --who=sos-fp6-call-guard --why="No VoLTE: a call would come over the modem's control channel, which doesn't wake the phone" --mode=block sleep infinity &
-            hold=$!
-            log "no VoLTE registration for 90 s (modem: $st): staying awake so calls ring"
-          fi
-        else
-          since=""
-          if [ -n "$hold" ]; then
-            # (Its child first: systemd-inhibit then ends by itself, nothing left behind. The script
-            # runs under set -e: wait's status for an ended process must not end it.)
-            pkill -P "$hold" 2>/dev/null || true; wait "$hold" 2>/dev/null || true; hold=""
-            log "VoLTE registered again (or no network, or 4G/5G only): sleep allowed"
-          fi
-        fi
-        sleep 30
-      done
-    '';
+    # (Was: the script inline; now ./fp6-call-guard.sh, tested by tests/fp6-quiet-wake.nix.)
+    script = "exec ${pkgs.bash}/bin/bash ${./fp6-call-guard.sh}";
   };
 
   # Phosh signals WakeUpScreen at every resume, and gsd-power keeps the panel on for 15 s on it
