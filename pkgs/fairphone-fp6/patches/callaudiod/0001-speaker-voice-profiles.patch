@@ -1,0 +1,153 @@
+From 1b12a3b8340e49404d58d207bc634e1b805fbc76 Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Mon, 14 Dec 2026 00:48:45 +0300
+Subject: [PATCH] pulse: enable the speaker by voice profile where it has one
+ of its own
+
+PipeWire makes one profile per UCM device when devices share a PCM:
+a Voice Call verb with an earpiece and a speaker on the same PCM (the
+Fairphone (Gen. 6): both are its two amplifiers, set differently) gives
+"Voice Call (Earpiece, Mic)" and "Voice Call (Mic, Speaker)", each with a
+single-port sink. Switching the sink's port to the speaker then finds no
+such port, and the speaker never comes on.
+
+In a call, when the active profile's sink lacks the port wanted, switch
+to the highest-priority available Voice Call profile with (or without)
+the speaker's port instead. Where the sink has it (both ports in one
+profile, as PulseAudio makes them), switch ports as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cad-pulse.c | 109 ++++++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 106 insertions(+), 3 deletions(-)
+
+diff --git a/src/cad-pulse.c b/src/cad-pulse.c
+index 6ea4ea6..2b4ea74 100644
+--- a/src/cad-pulse.c
++++ b/src/cad-pulse.c
+@@ -971,6 +971,104 @@ static void set_output_port(pa_context *ctx, const pa_sink_info *info, int eol,
+     }
+ }
+ 
++static gboolean port_in_profile(const pa_card_port_info *port, const char *profile)
++{
++    for (uint32_t i = 0; i < port->n_profiles; i++) {
++        if (g_strcmp0(port->profiles2[i]->name, profile) == 0)
++            return TRUE;
++    }
++
++    return FALSE;
++}
++
++/*
++ * A card whose Voice Call verb has the speaker and the earpiece on the same
++ * PCM gets one profile per device from PipeWire ("Voice Call (Earpiece, Mic)",
++ * "Voice Call (Mic, Speaker)"), each with a single-port sink: there the
++ * speaker is a profile to switch to, not a port. Where the active profile's
++ * sink has the port wanted (one profile with both ports, as PulseAudio made
++ * them), switch ports as before.
++ */
++static void set_speaker_profile(pa_context *ctx, const pa_card_info *info, int eol, void *data)
++{
++    CadPulseOperation *operation = data;
++    const pa_card_port_info *speaker = NULL;
++    const char *active, *target_profile = NULL;
++    gboolean other_output = FALSE, by_profile;
++    uint32_t target_priority = 0;
++    pa_operation *op = NULL;
++
++    if (eol != 0)
++        return;
++
++    if (!info) {
++        g_critical("PA returned no card info (eol=%d)", eol);
++        return;
++    }
++
++    if (info->index != operation->pulse->card_id)
++        return;
++
++    active = info->active_profile2 ? info->active_profile2->name : NULL;
++
++    for (uint32_t i = 0; active && i < info->n_ports; i++) {
++        const pa_card_port_info *port = info->ports[i];
++
++        if (port->direction != PA_DIRECTION_OUTPUT || !port_in_profile(port, active))
++            continue;
++        if (g_strcmp0(port->name, operation->pulse->speaker_port) == 0)
++            speaker = port;
++        else
++            other_output = TRUE;
++    }
++    for (uint32_t i = 0; !speaker && i < info->n_ports; i++) {
++        if (g_strcmp0(info->ports[i]->name, operation->pulse->speaker_port) == 0)
++            speaker = info->ports[i];
++    }
++
++    if (operation->value)
++        by_profile = speaker && active && !port_in_profile(speaker, active);
++    else
++        by_profile = speaker && active && port_in_profile(speaker, active) && !other_output;
++
++    if (!by_profile || !g_str_has_prefix(active, SND_USE_CASE_VERB_VOICECALL)) {
++        if (operation->pulse->sink_id >= 0)
++            op = pa_context_get_sink_info_by_index(ctx, operation->pulse->sink_id,
++                                                   set_output_port, operation);
++        if (op)
++            pa_operation_unref(op);
++        else
++            operation_complete_cb(ctx, 0, operation);
++        return;
++    }
++
++    for (uint32_t i = 0; i < info->n_profiles; i++) {
++        pa_card_profile_info2 *profile = info->profiles2[i];
++
++        if (!profile->available || !g_str_has_prefix(profile->name, SND_USE_CASE_VERB_VOICECALL))
++            continue;
++        if (port_in_profile(speaker, profile->name) != !!operation->value)
++            continue;
++        if (profile->priority > target_priority) {
++            target_profile = profile->name;
++            target_priority = profile->priority;
++        }
++    }
++
++    if (target_profile) {
++        g_debug("speaker %s: switching to profile '%s'", operation->value ? "on" : "off", target_profile);
++        op = pa_context_set_card_profile_by_index(ctx, operation->pulse->card_id, target_profile,
++                                                  operation_complete_cb, operation);
++    }
++
++    if (op) {
++        pa_operation_unref(op);
++    } else {
++        g_debug("%s: no voice profile %s the speaker", __func__, operation->value ? "with" : "without");
++        operation_complete_cb(ctx, 0, operation);
++    }
++}
++
+ /**
+  * cad_pulse_select_mode:
+  * @mode:
+@@ -1077,9 +1175,14 @@ void cad_pulse_enable_speaker(gboolean enable, CadOperation *cad_op)
+     operation->op = cad_op;
+     operation->value = (guint)enable;
+ 
+-    op = pa_context_get_sink_info_by_index(operation->pulse->ctx,
+-                                           operation->pulse->sink_id,
+-                                           set_output_port, operation);
++    if (operation->pulse->has_voice_profile)
++        op = pa_context_get_card_info_by_index(operation->pulse->ctx,
++                                               operation->pulse->card_id,
++                                               set_speaker_profile, operation);
++    else
++        op = pa_context_get_sink_info_by_index(operation->pulse->ctx,
++                                               operation->pulse->sink_id,
++                                               set_output_port, operation);
+     if (op)
+         pa_operation_unref(op);
+ 
+-- 
+2.56.1
+

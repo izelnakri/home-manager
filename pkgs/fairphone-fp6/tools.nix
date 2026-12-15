@@ -7,8 +7,10 @@ let
   dtb = "qcom/milos-fairphone-fp6.dtb";
   # The FP6's bootloader can't start a boot image whose ramdisk is larger than about this
   # (round 13b): a 27.1 MB one (and the known-good image padded to 27.7 MB) made Linux die
-  # within a second, ABL marked the slot unbootable, and every warm boot after that failed
-  # too until a full power-off. 23,388,667 bytes is the largest ramdisk proven to boot;
+  # within a second, ABL marked the slot unbootable, and every boot after that failed too,
+  # power-offs included, until stock Android's boot.img had started once (make fp6-recover;
+  # seen again 2026-12-13). 23,388,667 bytes is the largest ramdisk proven to boot;
+  # (Was: "every warm boot after that failed too until a full power-off": a power-off didn't help.)
   # nothing bigger is built or flashed (tests/fp6-boot.nix checks the refusal).
   maxRamdisk = 23388667;
   # (the ramdisk size in a header-2 image: bytes 16..19, little-endian)
@@ -91,5 +93,44 @@ let
       echo "sos-fp6: written to boot$slot (the running slot; the other one untouched)"
     '';
   };
+
+  # sos-fp6-mark-good: tell the bootloader this boot worked, as Android's boot_control does each boot.
+  # ABL counts down a slot's retries (GPT attribute bits 51-53 on boot_a/boot_b) on every start
+  # whose slot isn't marked "successful" (bit 54); at zero it marks the slot "unbootable" (bit 55)
+  # and loops START -> logo -> bootloader. NixOS never set bit 54, so every few boots after a
+  # `fastboot set_active a` (which refills the retries) the phone fell into that loop, whatever the
+  # image (round 14; earlier blamed on ramdisk size alone). Only the running slot's boot partition,
+  # only bits 54 (set) and 55 (cleared): the slot, priority and retry bits stay as they are.
+  sos-fp6-mark-good = pkgs.writeShellApplication {
+    name = "sos-fp6-mark-good";
+    runtimeInputs = with pkgs; [ coreutils util-linux gnugrep gnused systemd ];
+    text = ''
+      parts=''${SOS_FP6_PARTS:-/dev/disk/by-partlabel}
+      # Each partition's disk and number, looked up once: writing the attributes makes the kernel
+      # re-read the table, and udev drops and re-adds the by-partlabel links meanwhile.
+      udevadm settle 2>/dev/null || true
+      declare -A disk num
+      for s in a b; do
+        dev=$(readlink -e "$parts/boot_$s") || continue
+        disk[$s]=/dev/$(lsblk -no PKNAME "$dev"); num[$s]=$(lsblk -no PARTN "$dev" | tr -d ' ')
+      done
+      attrs_of() { [ -n "''${num[$1]:-}" ] && sfdisk --part-attrs "''${disk[$1]}" "''${num[$1]}"; }
+      bits() { tr ',' '\n' <<<"''${1#GUID:}" | grep -E '^[0-9]+$' || true; }
+      active=""
+      for s in a b; do
+        a=$(attrs_of "$s" 2>/dev/null) || continue
+        if bits "$a" | grep -qx 50; then active="$active $s"; fi
+      done
+      [ "$(wc -w <<<"$active")" = 1 ] || { echo "sos-fp6-mark-good: no single active slot ($active): leaving the GPT alone" >&2; exit 1; }
+      s=''${active# }
+      old=$(attrs_of "$s")
+      if bits "$old" | grep -qx 54 && ! bits "$old" | grep -qx 55; then echo "sos-fp6-mark-good: boot_$s already marked successful ($old)"; exit 0; fi
+      new=$( { bits "$old" | grep -vx 55; echo 54; } | sort -nu | paste -sd, )
+      sfdisk --part-attrs "''${disk[$s]}" "''${num[$s]}" "GUID:$new" >/dev/null
+      got=$(attrs_of "$s")
+      [ "$got" = "GUID:$new" ] || { echo "sos-fp6-mark-good: boot_$s reads back '$got', wanted 'GUID:$new'" >&2; exit 1; }
+      echo "sos-fp6-mark-good: boot_$s marked successful ($old -> $got)"
+    '';
+  };
 in
-{ inherit sos-fp6-bootimg sos-fp6-install dtb maxRamdisk; }
+{ inherit sos-fp6-bootimg sos-fp6-install sos-fp6-mark-good dtb maxRamdisk; }

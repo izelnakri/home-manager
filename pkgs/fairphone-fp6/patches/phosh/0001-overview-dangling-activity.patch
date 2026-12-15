@@ -1,0 +1,80 @@
+From: Izel Nakri <noreply@example.invalid>
+Date: Sun, 13 Dec 2026 02:51:07 +0300
+Subject: [PATCH] overview: Don't keep a dangling pointer to a destroyed
+ activity
+
+on_app_failed() and on_toplevel_missing() destroy an activity without
+clearing priv->activity (on_toplevel_closed() does). The next drag on the
+home bar then calls phosh_overview_refresh(), which passes the freed
+widget to gtk_widget_grab_focus() and crashes:
+
+  #0 gtk_widget_grab_focus
+  #1 phosh_overview_refresh
+  #2 on_drag_state_changed
+
+Clear it in both places, and skip an activity that already left the
+carousel in phosh_overview_refresh().
+---
+ src/overview.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/src/overview.c b/src/overview.c
+index 8fae71c..959fc88 100644
+--- a/src/overview.c
++++ b/src/overview.c
+@@ -233,9 +233,11 @@ on_app_failed (PhoshOverview   *self,
+                PhoshAppTracker *app_tracker)
+ {
+   PhoshActivity *activity;
++  PhoshOverviewPrivate *priv;
+ 
+   g_return_if_fail (PHOSH_IS_OVERVIEW (self));
+   g_return_if_fail (G_IS_APP_INFO (info));
++  priv = phosh_overview_get_instance_private (self);
+ 
+   activity = find_activity_by_app_info (self, info);
+   if (!activity) {
+@@ -248,6 +250,8 @@ on_app_failed (PhoshOverview   *self,
+ 
+   g_debug ("Activity '%s' failed to start, closing", g_app_info_get_id (info));
+   app_failed_noti (self, info);
++  if (priv->activity == activity)
++    priv->activity = NULL;
+   gtk_widget_destroy (GTK_WIDGET (activity));
+ }
+ 
+@@ -648,9 +652,11 @@ static void
+ on_toplevel_missing (PhoshOverview *self, GAppInfo *info)
+ {
+   PhoshActivity *activity;
++  PhoshOverviewPrivate *priv;
+ 
+   g_return_if_fail (PHOSH_IS_OVERVIEW (self));
+   g_return_if_fail (G_IS_APP_INFO (info));
++  priv = phosh_overview_get_instance_private (self);
+ 
+   activity = find_activity_by_app_info (self, info);
+   if (!activity)
+@@ -661,6 +667,8 @@ on_toplevel_missing (PhoshOverview *self, GAppInfo *info)
+     return;
+ 
+   g_warning ("App %s didn't present a toplevel, hiding splash", g_app_info_get_id (info));
++  if (priv->activity == activity)
++    priv->activity = NULL;
+   gtk_widget_destroy (GTK_WIDGET (activity));
+ }
+ 
+@@ -864,6 +872,10 @@ phosh_overview_refresh (PhoshOverview *self)
+   g_return_if_fail (PHOSH_IS_OVERVIEW (self));
+   priv = phosh_overview_get_instance_private (self);
+ 
++  /* A destroyed activity has left the carousel: don't touch it */
++  if (priv->activity && gtk_widget_get_parent (GTK_WIDGET (priv->activity)) == NULL)
++    priv->activity = NULL;
++
+   if (priv->activity) {
+     gtk_widget_grab_focus (GTK_WIDGET (priv->activity));
+     request_thumbnail (priv->activity, get_toplevel_from_activity (priv->activity));
+-- 
+2.56.1
+

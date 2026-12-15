@@ -1,0 +1,52 @@
+From: Izel Nakri <contact@izelnakri.com>
+Subject: [PATCH] aec-webrtc: webrtc.agc2_adaptive, WebRTC's adaptive digital level control
+
+webrtc.gain_control turns on AGC1 in its adaptive digital mode and AGC2 with its defaults (a
+fixed 0 dB gain: a limiter). AGC1's digital mode is slow and adds at most about 9 dB: a talker who
+moves from the microphone to arm's length (a phone from the ear to the table) comes out ~14 dB
+quieter. webrtc.agc2_adaptive (default false) uses AGC2's adaptive digital controller instead,
+as WebRTC's own clients do: it follows the speech level within seconds, up to 50 dB, with 5 dB of
+headroom and its limiter.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+--- a/spa/plugins/aec/aec-webrtc.cpp
++++ b/spa/plugins/aec/aec-webrtc.cpp
+@@ -126,6 +126,13 @@
+ 	// Note: AGC seems to mess up with Agnostic Delay Detection, especially with speech,
+ 	// result in very poor performance, disable by default
+ 	bool gain_control = webrtc_get_spa_bool(args, "webrtc.gain_control", false);
++#if defined(HAVE_WEBRTC1) || defined(HAVE_WEBRTC2)
++	// The adaptive digital level control (AGC2's, as in WebRTC's own clients): follows the
++	// talker's level within seconds, near or far from the microphone, a limiter after it. In
++	// place of the gain control above (AGC1's adaptive digital mode, slow and at most +9 dB, with
++	// AGC2 then a fixed 0 dB limiter).
++	bool agc2_adaptive = webrtc_get_spa_bool(args, "webrtc.agc2_adaptive", false);
++#endif
+ 
+ #if defined(HAVE_WEBRTC)
+ 	webrtc::Config config;
+@@ -183,6 +190,11 @@
+ 	config.gain_controller1.analog_level_minimum = 0;
+ 	config.gain_controller1.analog_level_maximum = 255;
+ 	config.gain_controller2.enabled = gain_control;
++	if (agc2_adaptive) {
++		config.gain_controller1.enabled = false;
++		config.gain_controller2.enabled = true;
++		config.gain_controller2.adaptive_digital.enabled = true;
++	}
+ 	config.high_pass_filter.enabled = high_pass_filter;
+ 	config.noise_suppression.enabled = noise_suppression;
+ 	config.noise_suppression.level = webrtc::AudioProcessing::Config::NoiseSuppression::kHigh;
+@@ -199,6 +211,11 @@
+ 	config.gain_controller1.enabled = gain_control;
+ 	config.gain_controller1.mode = webrtc::AudioProcessing::Config::GainController1::Mode::kAdaptiveDigital;
+ 	config.gain_controller2.enabled = gain_control;
++	if (agc2_adaptive) {
++		config.gain_controller1.enabled = false;
++		config.gain_controller2.enabled = true;
++		config.gain_controller2.adaptive_digital.enabled = true;
++	}
+ 	config.high_pass_filter.enabled = high_pass_filter;
+ 	config.noise_suppression.enabled = noise_suppression;
+ 	config.noise_suppression.level = webrtc::AudioProcessing::Config::NoiseSuppression::kHigh;

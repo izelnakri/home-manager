@@ -1,0 +1,143 @@
+From 2ed7c1d1063c5179ef475b485781bc5af4d287b4 Mon Sep 17 00:00:00 2001
+From: Izel Nakri <contact@izelnakri.com>
+Date: Mon, 14 Dec 2026 00:39:32 +0300
+Subject: [PATCH] ucm2: Qualcomm: milos: Fairphone (Gen. 6): add a Voice Call
+ verb
+
+The same PCMs as HiFi (the call's audio is the host's: a userspace IMS
+client such as imsd, or a VoIP app), with the speakers set for a call:
+Earpiece (the top speaker, the left AW88261 on its "receiver" profile, the
+bottom one off) and Speaker (speakerphone: the top speaker on the
+amplifier's "voice" profile), and the handset microphone.
+
+The bottom speaker sits beside the microphone (AMIC1): a 300-3400 Hz sweep
+reached the microphone at -18 dB through both speakers on the "music"
+profile, at -35 dB through the top one on "voice" and at -45 dB on
+"receiver" (2026-12-14). An echo canceller in the host, which has to
+remove the far end's voice from the microphone, gets 17-27 dB less to
+remove: in a double-talk test the near end's voice no longer went under.
+
+callaudiod (GNOME Calls, Phosh) switches to the verb when a call starts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../milos/Fairphone-Gen6/Fairphone-Gen6.conf  |  5 ++
+ .../milos/Fairphone-Gen6/VoiceCall.conf       | 90 +++++++++++++++++++
+ 2 files changed, 95 insertions(+)
+ create mode 100644 ucm2/Qualcomm/milos/Fairphone-Gen6/VoiceCall.conf
+
+diff --git a/ucm2/Qualcomm/milos/Fairphone-Gen6/Fairphone-Gen6.conf b/ucm2/Qualcomm/milos/Fairphone-Gen6/Fairphone-Gen6.conf
+index c66b5a0..14cd528 100644
+--- a/ucm2/Qualcomm/milos/Fairphone-Gen6/Fairphone-Gen6.conf
++++ b/ucm2/Qualcomm/milos/Fairphone-Gen6/Fairphone-Gen6.conf
+@@ -5,6 +5,11 @@ SectionUseCase."HiFi" {
+ 	Comment "HiFi quality Music"
+ }
+ 
++SectionUseCase."Voice Call" {
++	File "/Qualcomm/milos/Fairphone-Gen6/VoiceCall.conf"
++	Comment "Phone call"
++}
++
+ BootSequence [
+ 	cset "name='Amplifier L PCM Playback Volume' 352"
+ 	cset "name='Amplifier R PCM Playback Volume' 352"
+diff --git a/ucm2/Qualcomm/milos/Fairphone-Gen6/VoiceCall.conf b/ucm2/Qualcomm/milos/Fairphone-Gen6/VoiceCall.conf
+new file mode 100644
+index 0000000..a4ef66f
+--- /dev/null
++++ b/ucm2/Qualcomm/milos/Fairphone-Gen6/VoiceCall.conf
+@@ -0,0 +1,90 @@
++# Calls on the Fairphone (Gen. 6): the same PCMs as HiFi (the call's audio is
++# the host's: a userspace IMS client such as imsd, or any VoIP app), with the
++# speakers set for a call. The two AW88261 amplifiers drive the top speaker
++# (left, at the earpiece) and the bottom one (right, beside the handset
++# microphone, AMIC1): a call plays through the top one, so the far end's
++# voice reaches the microphone ~8 dB weaker than through the bottom one
++# (a sweep on each, measured at AMIC1). The amplifier at its full level, 360
++# (0 dB; its control attenuates in 0.25 dB steps): the receiver profile is
++# quiet, and the volume itself is the host's (software).
++
++SectionVerb {
++	Value {
++		TQ "Voice"
++	}
++	EnableSequence [
++		cset "name='SEN_MI2S_RX Audio Mixer MultiMedia1' 1"
++		cset "name='MultiMedia2 Mixer TX_CODEC_DMA_TX_3' 1"
++	]
++}
++
++SectionDevice."Earpiece" {
++	Comment "Earpiece (top speaker)"
++
++	# The amplifier's own receiver profile, the bottom speaker off.
++	EnableSequence [
++		cset "name='Amplifier L Profile Set' receiver"
++		cset "name='Amplifier L PCM Playback Volume' 360"
++		cset "name='Amplifier R PCM Playback Volume' 0"
++	]
++
++	DisableSequence [
++		cset "name='Amplifier L PCM Playback Volume' 0"
++		cset "name='Amplifier L Profile Set' music"
++	]
++
++	Value {
++		PlaybackPriority 500
++		PlaybackPCM "hw:${CardId},0"
++	}
++}
++
++SectionDevice."Speaker" {
++	Comment "Speakerphone (top speaker)"
++
++	# The amplifier's voice profile on the top speaker only: the bottom one,
++	# beside the microphone, would feed the far end its own voice back.
++	EnableSequence [
++		cset "name='Amplifier L Profile Set' voice"
++		cset "name='Amplifier L PCM Playback Volume' 360"
++		cset "name='Amplifier R PCM Playback Volume' 0"
++	]
++
++	DisableSequence [
++		cset "name='Amplifier L PCM Playback Volume' 0"
++		cset "name='Amplifier L Profile Set' music"
++	]
++
++	Value {
++		PlaybackPriority 300
++		PlaybackPCM "hw:${CardId},0"
++	}
++}
++
++SectionDevice."Mic" {
++	Comment "Handset microphone (AMIC1, bottom edge)"
++
++	EnableSequence [
++		cset "name='ADC1 MUX' CH1_AMIC1"
++		cset "name='ADC1 Switch' 1"
++		cset "name='ADC1 Volume' 12"
++		cset "name='TX0 MODE' ADC_NORMAL"
++		cset "name='TX0 SEQUENCER Switch' 1"
++		cset "name='TX SMIC MUX0' SWR_MIC0"
++		cset "name='TX DEC0 MUX' SWR_MIC"
++		cset "name='TX_DEC0 Volume' 84"
++		cset "name='TX_AIF1_CAP Mixer DEC0' 1"
++	]
++
++	DisableSequence [
++		cset "name='TX_AIF1_CAP Mixer DEC0' 0"
++		cset "name='TX0 SEQUENCER Switch' 0"
++		cset "name='ADC1 Switch' 0"
++		cset "name='TX SMIC MUX0' ZERO"
++	]
++
++	Value {
++		CapturePriority 100
++		CapturePCM "hw:${CardId},1"
++	}
++}
+-- 
+2.56.1
+
